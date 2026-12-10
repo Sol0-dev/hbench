@@ -1,0 +1,856 @@
+(function () {
+  "use strict";
+
+  const state = { data: null, currentId: "", tab: "overview", timer: null, livePaused: false };
+  const NS = "http://www.w3.org/2000/svg";
+
+  function esc(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function fmt(value, digits) {
+    const n = Number(value || 0);
+    if (!isFinite(n)) return "0";
+    const fixed = digits == null ? (Math.abs(n) >= 10 ? 0 : 1) : digits;
+    return n.toFixed(fixed).replace(/\.0$/, "");
+  }
+
+  function duration(seconds) {
+    const s = Math.max(0, Number(seconds || 0));
+    if (s < 60) return fmt(s, 1) + "s";
+    const m = Math.floor(s / 60);
+    const rest = Math.round(s % 60);
+    return m + "m " + rest + "s";
+  }
+
+  function runById(id) {
+    return (state.data.runs || []).find((run) => run.id === id) || null;
+  }
+
+  function current() {
+    return runById(state.currentId) || (state.data.runs || [])[0] || null;
+  }
+
+  function statusClass(status) {
+    if (["complete", "completed"].includes(status)) return "good";
+    if (["failed", "blocked"].includes(status)) return "bad";
+    if (["running", "preparing", "queued"].includes(status)) return "warn";
+    return "";
+  }
+
+  function statusLabel(status) {
+    return String(status || "unknown").replace(/_/g, " ");
+  }
+
+  function svgEl(name, attrs) {
+    const node = document.createElementNS(NS, name);
+    Object.keys(attrs || {}).forEach((key) => node.setAttribute(key, attrs[key]));
+    return node;
+  }
+
+  function clear(node) {
+    while (node && node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function emptyChart(svg, text) {
+    if (!svg) return;
+    clear(svg);
+    svg.setAttribute("viewBox", "0 0 720 230");
+    const t = svgEl("text", { x: "360", y: "112", "text-anchor": "middle", "font-size": "13" });
+    t.textContent = text || "No rounds yet";
+    svg.appendChild(t);
+  }
+
+  function chartFrame(svg, opts) {
+    const width = 720;
+    const height = 230;
+    const margin = { top: 18, right: 18, bottom: 34, left: 42 };
+    svg.setAttribute("viewBox", "0 0 " + width + " " + height);
+    svg.setAttribute("preserveAspectRatio", "none");
+    clear(svg);
+    const innerW = width - margin.left - margin.right;
+    const innerH = height - margin.top - margin.bottom;
+    const yMax = opts.yMax || 100;
+    const yMin = opts.yMin || 0;
+    for (let i = 0; i <= 4; i++) {
+      const y = margin.top + (innerH * i) / 4;
+      svg.appendChild(svgEl("line", {
+        x1: margin.left, x2: width - margin.right, y1: y, y2: y, class: "gridline"
+      }));
+      const label = svgEl("text", { x: margin.left - 8, y: y + 4, "text-anchor": "end" });
+      label.textContent = fmt(yMax - ((yMax - yMin) * i) / 4, 0);
+      svg.appendChild(label);
+    }
+    svg.appendChild(svgEl("line", {
+      x1: margin.left, x2: width - margin.right,
+      y1: height - margin.bottom, y2: height - margin.bottom, class: "axis"
+    }));
+    return { width, height, margin, innerW, innerH, yMax, yMin };
+  }
+
+  function xAt(i, count, frame) {
+    if (count <= 1) return frame.margin.left + frame.innerW / 2;
+    return frame.margin.left + (frame.innerW * i) / (count - 1);
+  }
+
+  function yAt(value, frame) {
+    const ratio = (Number(value || 0) - frame.yMin) / Math.max(1, frame.yMax - frame.yMin);
+    return frame.margin.top + frame.innerH - Math.max(0, Math.min(1, ratio)) * frame.innerH;
+  }
+
+  function lineChart(svg, rows, key, opts) {
+    if (!svg) return;
+    rows = (rows || []).filter((row) => row && row[key] != null);
+    if (!rows.length) { emptyChart(svg, opts && opts.empty); return; }
+    const frame = chartFrame(svg, opts || {});
+    const points = rows.map((row, i) => ({
+      x: xAt(i, rows.length, frame),
+      y: yAt(row[key], frame),
+      value: row[key],
+      label: row.k
+    }));
+    const line = points.map((p) => (p.x).toFixed(1) + "," + (p.y).toFixed(1)).join(" ");
+    const area = points.map((p) => p.x.toFixed(1) + "," + p.y.toFixed(1)).join(" ") +
+      " " + points[points.length - 1].x.toFixed(1) + "," + (frame.height - frame.margin.bottom) +
+      " " + points[0].x.toFixed(1) + "," + (frame.height - frame.margin.bottom);
+    const color = (opts && opts.color) || "var(--accent)";
+    svg.appendChild(svgEl("polygon", { points: area, fill: color, class: "area" }));
+    svg.appendChild(svgEl("polyline", { points: line, stroke: color, class: "series" }));
+    points.forEach((p) => {
+      const circle = svgEl("circle", { cx: p.x, cy: p.y, r: 4.5, fill: color, class: "point" });
+      const title = svgEl("title");
+      title.textContent = "k" + p.label + ": " + fmt(p.value, 1);
+      circle.appendChild(title);
+      svg.appendChild(circle);
+      const label = svgEl("text", { x: p.x, y: frame.height - 14, "text-anchor": "middle" });
+      label.textContent = "k" + p.label;
+      svg.appendChild(label);
+    });
+    if (opts && opts.label) {
+      const lab = svgEl("text", { x: frame.margin.left, y: 12 });
+      lab.textContent = opts.label;
+      svg.appendChild(lab);
+    }
+  }
+
+  function barChart(svg, rows, series, opts) {
+    if (!svg) return;
+    rows = (rows || []).filter(Boolean);
+    if (!rows.length) { emptyChart(svg, opts && opts.empty); return; }
+    const frame = chartFrame(svg, opts || {});
+    const groupW = frame.innerW / Math.max(1, rows.length);
+    const barW = Math.max(8, Math.min(34, (groupW * 0.72) / Math.max(1, series.length)));
+    rows.forEach((row, i) => {
+      const center = frame.margin.left + groupW * (i + 0.5);
+      const totalW = barW * series.length + (series.length - 1) * 3;
+      let baseY = frame.height - frame.margin.bottom;
+      series.forEach((ser, j) => {
+        const value = Number(row[ser.key] || 0);
+        const height = ((value - frame.yMin) / Math.max(1, frame.yMax - frame.yMin)) * frame.innerH;
+        const x = center - totalW / 2 + j * (barW + 3);
+        const y = baseY - Math.max(0, height);
+        const rect = svgEl("rect", {
+          x: x, y: y, width: barW, height: Math.max(0, height),
+          fill: ser.color, class: "bar"
+        });
+        const title = svgEl("title");
+        title.textContent = ser.label + " at k" + row.k + ": " + fmt(value, 1);
+        rect.appendChild(title);
+        svg.appendChild(rect);
+        if (opts && opts.stacked) baseY = y;
+      });
+      const label = svgEl("text", { x: center, y: frame.height - 14, "text-anchor": "middle" });
+      label.textContent = "k" + row.k;
+      svg.appendChild(label);
+    });
+  }
+
+  function projectProfile(run) {
+    const host = document.getElementById("profileCard");
+    if (!host) return;
+    const profile = (run && run.profile) || {};
+    if (!profile.root) {
+      host.innerHTML = '<div class="section-head"><h3>Project profile</h3><p>No project scan for this run. The domain and judge used the explicit request.</p></div>';
+      return;
+    }
+    const chips = [];
+    (profile.frameworks || []).forEach((item) => chips.push('<span class="badge">' + esc(item) + "</span>"));
+    (profile.languages || []).forEach((item) => chips.push('<span class="badge">' + esc(item) + "</span>"));
+    const goals = (profile.suggested_goals || []).map((goal) => "<li>" + esc(goal) + "</li>").join("");
+    const reasons = (profile.reasons || []).map((reason) => "<li>" + esc(reason) + "</li>").join("");
+    const adopted = (run.adoption && run.adoption.paths) || [];
+    const adoptedHtml = adopted.length
+      ? '<p style="margin:8px 0 4px;color:var(--muted);font-size:12px">Adopted harness paths</p><ul class="note-list">' + adopted.map((item) => "<li><code>" + esc(item) + "</code></li>").join("") + "</ul>"
+      : '<p style="margin:8px 0 0;color:var(--muted);font-size:12px">No harness adoption. Add --adopt project, global, or both.</p>';
+    host.innerHTML = '<div class="section-head"><h3>Project profile</h3><p>First evaluation of the directory where the harness started</p></div>' +
+      '<div style="display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:18px">' +
+      '<div><p style="margin:0 0 6px"><strong>' + esc(profile.domain_name || run.domain) + '</strong> <span class="badge good">' + esc(profile.confidence || "explicit") + ' confidence</span></p>' +
+      '<p style="margin:0 0 6px;color:var(--muted)">Root: <code>' + esc(profile.root) + '</code></p>' +
+      '<p style="margin:0 0 6px;color:var(--muted)">Judge basis: <strong>' + esc(profile.standard_name || run.standard_name || "OWASP") + '</strong></p>' +
+      '<p style="margin:0 0 8px;color:var(--muted)">Target: <code>' + esc(profile.target) + '</code></p>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap">' + chips.join("") + '</div></div>' +
+      '<div><p style="margin:0 0 4px;color:var(--muted);font-size:12px">Starting goals discovered from files</p><ul class="note-list">' + (goals || "<li>No specific goals found, using the domain starter set.</li>") + '</ul>' +
+      '<p style="margin:8px 0 4px;color:var(--muted);font-size:12px">Signals</p><ul class="note-list">' + (reasons || "<li>No strong signal, defaulting to a safe web baseline.</li>") + '</ul>' + adoptedHtml + '</div>' +
+      '</div>';
+  }
+
+  function kpis(run) {
+    const host = document.getElementById("kpis");
+    if (!host) return;
+    const overall = (run && run.overall) || {};
+    const tasks = (run && run.tasks) || [];
+    const total = overall.tasks_total || tasks.length || 0;
+    const achieved = overall.tasks_achieved || 0;
+    const running = run && ["running", "preparing"].includes(run.status);
+    const cards = [
+      {
+        cls: "accent",
+        label: "Average best score",
+        value: fmt(overall.avg_score, 1) + "/100",
+        sub: total ? "Across " + (overall.tasks_complete || 0) + " completed tasks" : "Waiting for the first round"
+      },
+      {
+        cls: "blue",
+        label: "Goals achieved",
+        value: achieved + "/" + total,
+        sub: total ? fmt((achieved / Math.max(1, total)) * 100, 0) + "% of selected goals" : "Select goals with the command"
+      },
+      {
+        cls: "amber",
+        label: "Time to result",
+        value: duration(overall.time_s),
+        sub: running ? "Run in progress" : "Total agent time in this run"
+      },
+      {
+        cls: "",
+        label: "New findings",
+        value: fmt(overall.new_total, 0),
+        sub: fmt(overall.refined_total, 0) + " harness edits adopted"
+      }
+    ];
+    host.innerHTML = cards.map((card) =>
+      '<article class="card kpi ' + card.cls + '">' +
+        '<div class="label">' + esc(card.label) + '</div>' +
+        '<div class="value">' + esc(card.value) + '</div>' +
+        '<div class="sub">' + esc(card.sub) + '</div>' +
+      '</article>'
+    ).join("");
+  }
+
+  function header(run) {
+    const title = document.getElementById("runTitle");
+    const sub = document.getElementById("runSub");
+    const meta = document.getElementById("runMeta");
+    if (!run) {
+      title.textContent = "Benchmark dashboard";
+      sub.textContent = "No run has been recorded yet. Start one with /hbench.";
+      meta.innerHTML = '<span class="dot warn"></span><span>Waiting for first run</span>';
+      rail({});
+      return;
+    }
+    title.textContent = run.domain || "Security benchmark";
+    const taskNames = (run.tasks || []).map((t) => t.title || t.task_id).slice(0, 4);
+    sub.textContent = (run.target || "no target") + " | " + taskNames.join(", ") +
+      (taskNames.length === 4 ? ", ..." : "") + " | k=" + (run.k || 0);
+    const cls = statusClass(run.status);
+    const model = run.model || "model not detected";
+    const standard = run.standard_name || "OWASP standard";
+    meta.innerHTML = '<span class="dot ' + cls + '"></span><span>' +
+      esc(statusLabel(run.status)) + " | " + esc(model) + " | " + esc(run.engine || "engine") +
+      " | " + esc(standard) + "</span>";
+    rail(run);
+  }
+
+  function rail(run) {
+    const card = document.getElementById("railStats");
+    const live = document.getElementById("railLive");
+    const dot = document.getElementById("railDot");
+    if (!card || !live || !dot) return;
+    const overall = (run && run.overall) || {};
+    if (!run) {
+      card.innerHTML = '<div class="rail-label">Run status</div><div class="rail-value">Waiting</div><div class="rail-sub">Start with /hbench</div>';
+      live.textContent = "No live run";
+      dot.className = "dot warn";
+      return;
+    }
+    card.innerHTML = '<div class="rail-label">Run status</div><div class="rail-value">' + fmt(overall.avg_score, 1) + '/100</div>' +
+      '<div class="rail-sub">' + fmt(overall.tasks_achieved, 0) + '/' + fmt(overall.tasks_total || (run.tasks || []).length, 0) + ' goals | k=' + fmt(run.k, 0) + '</div>';
+    live.textContent = isLive(run) ? "Live run in progress" : statusLabel(run.status);
+    dot.className = "dot " + (isLive(run) ? "good" : statusClass(run.status));
+  }
+
+  function overview(run) {
+    const body = document.getElementById("overviewBody");
+    const empty = document.getElementById("emptyOverview");
+    if (!run || !(run.tasks || []).length) {
+      body.style.display = "none";
+      empty.innerHTML = '<div class="empty"><strong>No run data yet</strong>' +
+        'The dashboard template is ready. Start <code>/hbench</code> with a domain, target, k budget, and goals. ' +
+        'Charts fill in after each recursion round.</div>';
+      return;
+    }
+    body.style.display = "";
+    empty.innerHTML = "";
+    const perK = run.overall.per_k || [];
+    lineChart(document.getElementById("scoreChart"), perK, "score", { yMax: 100, color: "var(--accent)", empty: "Score appears after the baseline round" });
+    barChart(document.getElementById("achievedChart"), perK,
+      [{ key: "achieved", label: "Goals achieved", color: "var(--accent-2)" }],
+      { yMax: Math.max(1, run.overall.tasks_total || 1), empty: "Goal completion appears after the baseline round" });
+    barChart(document.getElementById("timeChart"), perK,
+      [{ key: "time_s", label: "Seconds", color: "var(--accent-3)" }],
+      { yMax: Math.max(10, Math.ceil(Math.max.apply(null, perK.map((r) => Number(r.time_s || 0)).concat([1])) * 1.2)), empty: "Timing appears after the baseline round" });
+    barChart(document.getElementById("signalChart"), perK,
+      [
+        { key: "new", label: "New findings", color: "var(--accent)" },
+        { key: "refined", label: "Refined edits", color: "var(--accent-2)" },
+        { key: "improved", label: "Score gained", color: "var(--accent-3)" }
+      ],
+      { stacked: true, yMax: Math.max(5, Math.ceil(Math.max.apply(null, perK.map((r) => Number(r.new || 0) + Number(r.refined || 0) + Number(r.improved || 0)).concat([1])) * 1.15)), empty: "Signals appear after the baseline round" });
+
+    const improved = perK.filter((row) => Number(row.improved || 0) > 0 || (row.edits || []).length);
+    document.getElementById("improvedList").innerHTML = improved.length
+      ? '<ul class="note-list">' + improved.map((row) =>
+          "<li><strong>k" + esc(row.k) + "</strong>" +
+          (Number(row.improved || 0) ? " gained " + fmt(row.improved) + " points" : " adopted an edit") +
+          (row.adopted_candidate ? " via " + esc(row.adopted_candidate) : "") +
+          ((row.edits || []).length ? ": " + esc(row.edits[0]) : "") + "</li>"
+        ).join("") + "</ul>"
+      : '<p class="section-head"><p>No score movement yet. The baseline or first round will appear here.</p></p>';
+
+    const news = perK.filter((row) => Number(row.new || 0) > 0);
+    document.getElementById("newList").innerHTML = news.length
+      ? '<ul class="note-list">' + news.map((row) =>
+          "<li><strong>k" + esc(row.k) + "</strong> produced " + fmt(row.new) + " new finding(s)" +
+          ((row.notes || []).length ? " | " + esc(row.notes[0]) : "") + "</li>"
+        ).join("") + "</ul>"
+      : '<p class="section-head"><p>No new findings yet. New evidence is counted by stable finding id across rounds.</p></p>';
+
+    owaspCoverage(run);
+    runComparison();
+
+    const held = perK.filter((row) => row.status === "rejected" || (row.notes || []).some((n) => /no regression|held|negative|denied/i.test(n)));
+    document.getElementById("heldList").innerHTML = held.length
+      ? '<ul class="note-list">' + held.map((row) =>
+          "<li><strong>k" + esc(row.k) + "</strong> " + esc((row.notes || ["prior best kept"])[0]) + "</li>"
+        ).join("") + "</ul>"
+      : '<p class="section-head"><p>No regression rounds recorded. Adopted harnesses never score below the prior best.</p></p>';
+  }
+
+  function tasks(run) {
+    const host = document.getElementById("heatmap");
+    const table = document.getElementById("taskTable");
+    if (!run || !(run.tasks || []).length) {
+      host.innerHTML = '<div class="empty">Task rows appear when the run starts.</div>';
+      table.innerHTML = "";
+      return;
+    }
+    const tasks = run.tasks || [];
+    const maxK = Math.max(0, ...tasks.map((t) => Math.max(0, (t.per_k || []).length - 1)));
+    const cols = [];
+    for (let k = 0; k <= maxK; k++) cols.push(k);
+    const head = '<div class="heat-row" style="--cols:' + cols.length + '"><div class="heat-task">Task</div>' +
+      cols.map((k) => '<div class="heat-head">k' + k + "</div>").join("") + "</div>";
+    const rows = tasks.map((task) => {
+      const byK = {};
+      (task.per_k || []).forEach((row) => { byK[row.k] = row; });
+      const cells = cols.map((k) => {
+        const row = byK[k];
+        if (!row) return '<div class="heat-cell">-</div>';
+        const score = Number(row.score || 0);
+        const level = score >= 90 ? 4 : score >= 75 ? 3 : score >= 60 ? 2 : score >= 40 ? 1 : 0;
+        return '<div class="heat-cell heat-' + level + '" title="score ' + score + ' at k' + k + '">' +
+          score + (row.achieved ? " *" : "") + "</div>";
+      }).join("");
+      return '<div class="heat-row" style="--cols:' + cols.length + '"><div class="heat-task" title="' +
+        esc(task.title) + '">' + esc(task.title || task.task_id) + "</div>" + cells + "</div>";
+    }).join("");
+    host.innerHTML = head + rows;
+
+    table.innerHTML = "<thead><tr><th>Task</th><th>Best</th><th>Bar</th><th>Achieved</th><th>Best k</th><th>Time</th><th>New</th><th>Notes</th></tr></thead><tbody>" +
+      tasks.map((task) => {
+        const score = Number(task.best_score || 0);
+        const cls = task.achieved ? "good" : score > 0 ? "warn" : "";
+        const notes = (task.notes || []).slice(0, 2).join(" ");
+        return "<tr><td><strong>" + esc(task.title || task.task_id) + "</strong><br><span class=\"badge\">" +
+          esc(task.task_id) + "</span></td>" +
+          '<td class="num">' + fmt(score, 0) + "</td>" +
+          '<td><div class="scorebar"><span style="width:' + Math.max(0, Math.min(100, score)) + '%"></span></div></td>' +
+          '<td><span class="badge ' + cls + '">' + (task.achieved ? "achieved" : "open") + "</span></td>" +
+          '<td class="num">k' + fmt(task.best_k, 0) + "</td>" +
+          '<td class="num">' + duration(task.cumulative_s) + "</td>" +
+          '<td class="num">' + fmt(task.new_total, 0) + "</td>" +
+          "<td>" + esc(notes || "No notes") + "</td></tr>";
+      }).join("") + "</tbody>";
+    auditTable(run);
+  }
+
+  function runBarChart(svg, rows, value, opts) {
+    if (!svg) return;
+    rows = (rows || []).filter(Boolean);
+    if (!rows.length) { emptyChart(svg, "No runs yet"); return; }
+    const frame = chartFrame(svg, { yMax: (opts && opts.yMax) || Math.max(1, ...rows.map((row) => Number(row[value] || 0))) });
+    const slot = frame.innerW / rows.length;
+    const width = Math.max(8, Math.min(42, slot * 0.62));
+    rows.forEach((row, index) => {
+      const val = Number(row[value] || 0);
+      const x = frame.margin.left + slot * index + (slot - width) / 2;
+      const y = frame.height - frame.margin.bottom;
+      const h = (val / Math.max(1, frame.yMax)) * frame.innerH;
+      const rect = svgEl("rect", { x: x, y: y - h, width: width, height: Math.max(1, h), fill: (opts && opts.color) || "var(--accent)", class: "bar" });
+      const title = svgEl("title");
+      title.textContent = (row.id || "") + ": " + fmt(val, 1);
+      rect.appendChild(title);
+      svg.appendChild(rect);
+      const label = svgEl("text", { x: x + width / 2, y: frame.height - 14, "text-anchor": "middle" });
+      label.textContent = String(row.id || "").slice(-8);
+      svg.appendChild(label);
+    });
+  }
+
+  function runComparison() {
+    const runs = (state.data.runs || []).slice().reverse();
+    const rows = runs.map((run) => ({
+      id: run.id,
+      score: Number((run.overall || {}).avg_score || 0),
+      goals: Number((run.overall || {}).tasks_achieved || 0),
+      time: Number((run.overall || {}).time_s || 0),
+      new: Number((run.overall || {}).new_total || 0)
+    }));
+    runBarChart(document.getElementById("runScoreChart"), rows, "score", { yMax: 100, color: "var(--accent)" });
+    runBarChart(document.getElementById("runGoalChart"), rows, "goals", { color: "var(--accent-2)" });
+    runBarChart(document.getElementById("runTimeChart"), rows, "time", { color: "var(--accent-3)" });
+    runBarChart(document.getElementById("runNewChart"), rows, "new", { color: "var(--good)" });
+  }
+
+  function owaspCoverage(run) {
+    const host = document.getElementById("owaspCoverage");
+    if (!host) return;
+    const counts = (run && run.overall && run.overall.owasp) || {};
+    const codes = Object.keys(counts).sort();
+    if (!codes.length) {
+      host.innerHTML = '<p class="section-head"><p>No OWASP mapping yet. The strict judge only counts evidence backed findings.</p></p>';
+      return;
+    }
+    const catalog = (state.data.catalogs || {})[run.standard] || {};
+    host.innerHTML = '<div style="display:flex;gap:8px;flex-wrap:wrap">' + codes.map((code) => {
+      const title = catalog[code] || code;
+      return '<span class="badge good" title="' + esc(title) + '">' + esc(code) + " " + esc(title) + " x" + fmt(counts[code], 0) + "</span>";
+    }).join("") + "</div>";
+  }
+
+  function auditTable(run) {
+    const table = document.getElementById("auditTable");
+    if (!table) return;
+    if (!run) {
+      table.innerHTML = "";
+      return;
+    }
+    const rows = [];
+    (run.tasks || []).forEach((task) => {
+      (task.attempts || []).forEach((attempt) => {
+        const judge = attempt.judge || {};
+        (judge.audit || []).forEach((item) => {
+          rows.push({
+            task: task.title || task.task_id,
+            k: attempt.k,
+            candidate: attempt.candidate,
+            ...item
+          });
+        });
+      });
+    });
+    if (!rows.length) {
+      table.innerHTML = '<tbody><tr><td><div class="empty">No evidence audit yet.</div></td></tr></tbody>';
+      return;
+    }
+    const seen = new Set();
+    const unique = rows.filter((row) => {
+      const key = row.task + "|" + row.id + "|" + row.k;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).slice(0, 120);
+    table.innerHTML = "<thead><tr><th>Task</th><th>k</th><th>Finding</th><th>Quality</th><th>OWASP</th><th>Checks</th><th>Issues</th></tr></thead><tbody>" +
+      unique.map((row) => {
+        const q = Number(row.quality || 0);
+        const qcls = q >= 75 ? "good" : q >= 50 ? "warn" : "bad";
+        const checks = [
+          row.evidence_ok ? "evidence" : "",
+          row.verified_ok ? "verified" : "",
+          row.mapped ? "mapped" : ""
+        ].filter(Boolean).join(", ") || "none";
+        return "<tr><td>" + esc(row.task) + "</td>" +
+          '<td class="num">k' + esc(row.k) + "</td>" +
+          "<td>" + esc(row.title || row.id) + "</td>" +
+          '<td><span class="badge ' + qcls + '">' + fmt(q, 0) + "</span></td>" +
+          "<td>" + esc(row.owasp || "-") + "</td>" +
+          "<td>" + esc(checks) + "</td>" +
+          "<td>" + esc((row.issues || []).slice(0, 3).join("; ") || "clean") + "</td></tr>";
+      }).join("") + "</tbody>";
+  }
+
+  function harness(run) {
+    const timeline = document.getElementById("harnessTimeline");
+    const lessons = document.getElementById("lessonList");
+    if (!run) {
+      timeline.innerHTML = '<div class="empty">Harness decisions appear after the baseline round.</div>';
+      lessons.innerHTML = "";
+      return;
+    }
+    const tasks = run.tasks || [];
+    const items = [];
+    tasks.forEach((task) => {
+      (task.harness_history || []).forEach((item) => {
+        items.push({ task: task.title || task.task_id, ...item });
+      });
+    });
+    if (!items.length) {
+      timeline.innerHTML = '<div class="empty">Harness decisions appear after the baseline round.</div>';
+      lessons.innerHTML = "";
+      return;
+    }
+    timeline.innerHTML = items.map((item) =>
+      '<div class="tl-item"><div class="tl-k">k' + esc(item.k) + "</div><div class=\"tl-body\">" +
+      "<h4>" + esc(item.task) + " | " + esc(item.label || "harness") + " | score " + fmt(item.score, 0) +
+      (item.adopted ? ' <span class="badge good">adopted</span>' : ' <span class="badge">kept prior</span>') +
+      "</h4>" +
+      ((item.edits || []).length
+        ? "<ul>" + item.edits.map((edit) => "<li>" + esc(edit) + "</li>").join("") + "</ul>"
+        : "<p>Base harness, no edits.</p>") +
+      "</div></div>"
+    ).join("");
+
+    const allEdits = [];
+    tasks.forEach((task) => (task.harness_history || []).forEach((item) => {
+      (item.edits || []).forEach((edit) => allEdits.push({ task: task.title || task.task_id, k: item.k, edit: edit }));
+    }));
+    lessons.innerHTML = allEdits.length
+      ? '<ul class="note-list">' + allEdits.slice(-40).map((item) =>
+          "<li><strong>k" + esc(item.k) + "</strong> " + esc(item.task) + ": " + esc(item.edit) + "</li>"
+        ).join("") + "</ul>"
+      : '<div class="empty">No edits adopted yet. The base harness is still active.</div>';
+  }
+
+  function downloadJson(filename, value) {
+    const blob = new Blob([JSON.stringify(value, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function visibility(run) {
+    const host = document.getElementById("visibilityCard");
+    if (!host) return;
+    const vis = (run && run.visibility) || {};
+    if (!vis.agent_can_see) {
+      host.innerHTML = '<div class="empty">Visibility metadata appears after a run starts.</div>';
+      return;
+    }
+    const list = (items) => "<ul>" + (items || []).map((item) => "<li>" + esc(item) + "</li>").join("") + "</ul>";
+    const files = (items, label) => (items || []).map((item) =>
+      '<details class="file"><summary>' + esc(label) + ": " + esc(item.path) + "</summary><pre>" + esc(item.content) + "</pre></details>"
+    ).join("");
+    host.innerHTML = '<div class="section-head"><h3>Admin visibility</h3><p>Admin sees everything. This is what the solver can and cannot see.</p></div>' +
+      '<div class="vis-grid"><div class="vis-box"><h4>Agent can see</h4>' + list(vis.agent_can_see) + '</div>' +
+      '<div class="vis-box"><h4>Agent cannot see</h4>' + list(vis.agent_cannot_see) + '</div></div>' +
+      files(vis.sandbox_checks, "sandbox") +
+      files(vis.history_files, "history");
+  }
+
+  function monitoringPayload(run, reasoningOnly) {
+    const tasks = (run && run.tasks) || [];
+    const base = {
+      run_id: run ? run.id : "",
+      domain: run ? run.domain : "",
+      target: run ? run.target : "",
+      model: run ? run.model : "",
+      standard: run ? run.standard_name : "",
+      k: run ? run.k : 0,
+      status: run ? run.status : "",
+      generatedAt: new Date().toISOString()
+    };
+    const taskData = tasks.map((task) => ({
+      task_id: task.task_id,
+      title: task.title,
+      best_score: task.best_score,
+      achieved: task.achieved,
+      best_k: task.best_k,
+      attempts: (task.attempts || []).map((attempt) => ({
+        k: attempt.k,
+        candidate: attempt.candidate,
+        score: attempt.score,
+        achieved: attempt.achieved,
+        status: attempt.status,
+        duration_s: attempt.duration_s,
+        harness: attempt.harness_label,
+        reasoning: attempt.reasoning || [],
+        transcript: reasoningOnly ? [] : (attempt.transcript || []),
+        tokens: attempt.tokens || {},
+        judge: reasoningOnly ? {} : (attempt.judge || {})
+      }))
+    }));
+    const payload = { ...base, tasks: taskData };
+    if (!reasoningOnly) {
+      payload.events = (run && run.events) || [];
+      payload.mcp = (run && run.mcp) || {};
+      payload.visibility = (run && run.visibility) || {};
+      payload.overall = (run && run.overall) || {};
+    }
+    return payload;
+  }
+
+  function monitoring(run) {
+    visibility(run);
+    const mcpHost = document.getElementById("mcpStatus");
+    const timeline = document.getElementById("reasoningTimeline");
+    const ledger = document.getElementById("ledgerTable");
+    if (!mcpHost || !timeline || !ledger) return;
+    if (!run) {
+      mcpHost.innerHTML = '<div class="empty">No monitoring data yet.</div>';
+      timeline.innerHTML = "";
+      ledger.innerHTML = "";
+      return;
+    }
+    const mcp = run.mcp || {};
+    mcpHost.innerHTML = '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+      '<span class="badge good">hbench MCP ledger</span>' +
+      '<span class="badge">run ' + esc(mcp.run_id || run.id) + "</span>" +
+      '<span class="badge">' + esc(mcp.mode || "local") + "</span>" +
+      '<span class="badge">' + esc((run.events || []).length) + " ledger event(s)</span>" +
+      '<span class="badge">library ' + esc((run.improvement && run.improvement.entries) || 0) + " entries</span>" +
+      '<span class="badge">proposer ' + esc((run.improvement && run.improvement.proposer) || "rules") + "</span></div>";
+
+    const rows = [];
+    (run.tasks || []).forEach((task) => {
+      (task.attempts || []).forEach((attempt) => {
+        if ((attempt.reasoning || []).length) {
+          rows.push({
+            task: task.title || task.task_id,
+            k: attempt.k,
+            candidate: attempt.candidate,
+            score: attempt.score,
+            duration: attempt.duration_s,
+            reasoning: attempt.reasoning
+          });
+        }
+      });
+    });
+    timeline.innerHTML = rows.length ? rows.slice(-30).map((row) =>
+      '<div class="tl-item"><div class="tl-k">k' + esc(row.k) + '</div><div class="tl-body">' +
+      "<h4>" + esc(row.task) + " | " + esc(row.candidate) + " | score " + fmt(row.score, 0) + " | " + duration(row.duration) + "</h4>" +
+      "<ul>" + row.reasoning.slice(-6).map((text) => "<li>" + esc(text) + "</li>").join("") + "</ul>" +
+      "</div></div>"
+    ).join("") : '<div class="empty">Model reasoning appears after the first real rollout. Mock runs show synthetic reasoning.</div>';
+
+    const events = (run.events || []).slice(-120).reverse();
+    ledger.innerHTML = events.length
+      ? "<thead><tr><th>Time</th><th>Type</th><th>Task</th><th>Detail</th></tr></thead><tbody>" +
+        events.map((event) => '<tr><td>' + esc(event.at || "") + '</td><td><span class="badge">' + esc(event.type || "") + '</span></td><td>' + esc(event.task || "") + '</td><td>' +
+          esc(JSON.stringify(Object.fromEntries(Object.entries(event).filter(([key]) => !["at", "type", "task"].includes(key)))).slice(0, 360)) + '</td></tr>').join("") + "</tbody>"
+      : '<tbody><tr><td><div class="empty">No ledger events yet.</div></td></tr></tbody>';
+
+    const handlers = [
+      "downloadMonitoring", "downloadMonitoringTop"
+    ];
+    const reasonHandlers = [
+      "downloadReasoning", "downloadReasoningTop"
+    ];
+    handlers.forEach((id) => {
+      const node = document.getElementById(id);
+      if (node) node.onclick = () => downloadJson("hbench-monitoring-" + run.id + ".json", monitoringPayload(run, false));
+    });
+    reasonHandlers.forEach((id) => {
+      const node = document.getElementById(id);
+      if (node) node.onclick = () => downloadJson("hbench-reasoning-" + run.id + ".json", monitoringPayload(run, true));
+    });
+  }
+
+  function runsTable() {
+    const table = document.getElementById("runsTable");
+    const runs = state.data.runs || [];
+    if (!runs.length) {
+      table.innerHTML = '<tbody><tr><td><div class="empty">No runs recorded.</div></td></tr></tbody>';
+      return;
+    }
+    table.innerHTML = "<thead><tr><th>Run</th><th>Domain</th><th>Target</th><th>Model</th><th>Standard</th><th>k</th><th>Goals</th><th>Score</th><th>Time</th><th>Status</th><th></th></tr></thead><tbody>" +
+      runs.map((run) => {
+        const overall = run.overall || {};
+        const cls = statusClass(run.status);
+        return "<tr><td><strong>" + esc(run.id) + "</strong><br><span class=\"badge\">" + esc(run.engine || "?") + "</span></td>" +
+          "<td>" + esc(run.domain || "") + "</td>" +
+          "<td title=\"" + esc(run.target || "") + "\">" + esc((run.target || "").slice(0, 54)) + "</td>" +
+          "<td>" + esc(run.model || "not detected") + "</td>" +
+          "<td>" + esc(run.standard_name || run.standard || "auto") + "</td>" +
+          '<td class="num">' + fmt(run.k, 0) + "</td>" +
+          '<td class="num">' + fmt(overall.tasks_achieved, 0) + "/" + fmt(overall.tasks_total || (run.tasks || []).length, 0) + "</td>" +
+          '<td class="num">' + fmt(overall.avg_score, 1) + "</td>" +
+          '<td class="num">' + duration(overall.time_s) + "</td>" +
+          '<td><span class="badge ' + cls + '">' + esc(statusLabel(run.status)) + "</span></td>" +
+          '<td><button class="icon-btn" type="button" data-run="' + esc(run.id) + '">View</button></td></tr>';
+      }).join("") + "</tbody>";
+    table.querySelectorAll("button[data-run]").forEach((button) => {
+      button.addEventListener("click", () => selectRun(button.getAttribute("data-run")));
+    });
+  }
+
+  function raw(run) {
+    const pre = document.getElementById("rawData");
+    pre.textContent = JSON.stringify(run || { message: "No run data" }, null, 2);
+  }
+
+  function isLive(run) {
+    return !!run && ["running", "preparing", "queued", "resuming"].includes(String(run.status || ""));
+  }
+
+  function liveBanner(run) {
+    const host = document.getElementById("liveBanner");
+    if (!host) return;
+    if (!isLive(run)) {
+      host.innerHTML = "";
+      return;
+    }
+    const live = (run && run.live) || {};
+    const bits = [];
+    if (live.task_id) bits.push("task " + live.task_id);
+    if (live.k != null) bits.push("k" + live.k);
+    if (live.candidate) bits.push(live.candidate);
+    if (live.score != null) bits.push("score " + live.score);
+    if (live.status) bits.push(live.status);
+    host.innerHTML = '<div class="card" style="border-left:4px solid var(--accent);margin-bottom:16px">' +
+      '<div class="section-head"><h3><span class="dot good"></span> Live run</h3><p>Updates automatically every few seconds</p></div>' +
+      '<p style="margin:0;color:var(--muted)">' + esc(bits.join(" | ") || "Waiting for the first attempt to finish") + '</p></div>';
+  }
+
+  function stopLive() {
+    if (state.timer) {
+      clearInterval(state.timer);
+      state.timer = null;
+    }
+  }
+
+  function startLive() {
+    stopLive();
+    if (state.livePaused || !isLive(current())) return;
+    state.timer = setInterval(async () => {
+      if (document.hidden || !isLive(current())) return;
+      try {
+        const response = await fetch("dashboard.json?ts=" + Date.now(), { cache: "no-store" });
+        if (!response.ok) throw new Error("no live json");
+        const data = await response.json();
+        const keep = state.currentId;
+        state.data = data;
+        state.currentId = runById(keep) ? keep : (data.currentRunId || ((data.runs || [])[0] || {}).id || "");
+        render();
+        startLive();
+      } catch (err) {
+        // file:// pages often block fetch. A reload still delivers live updates.
+        window.location.reload();
+      }
+    }, 2500);
+  }
+
+  function render() {
+    const run = current();
+    header(run);
+    liveBanner(run);
+    projectProfile(run);
+    kpis(run);
+    overview(run);
+    tasks(run);
+    harness(run);
+    monitoring(run);
+    runsTable();
+    raw(run);
+    const select = document.getElementById("runSelect");
+    if (select) select.value = run ? run.id : "";
+  }
+
+  function selectRun(id) {
+    if (!runById(id)) return;
+    state.currentId = id;
+    try { localStorage.setItem("hbench.current", id); } catch (err) {}
+    render();
+  }
+
+  function setupTabs() {
+    const tabs = Array.from(document.querySelectorAll(".tab"));
+    function activate(tab) {
+      state.tab = tab.getAttribute("data-tab");
+      tabs.forEach((item) => {
+        const active = item === tab;
+        item.setAttribute("aria-selected", active ? "true" : "false");
+        const panel = document.getElementById(item.getAttribute("aria-controls"));
+        if (panel) panel.hidden = !active;
+      });
+    }
+    tabs.forEach((tab, index) => {
+      tab.addEventListener("click", () => activate(tab));
+      tab.addEventListener("keydown", (event) => {
+        let next = null;
+        if (event.key === "ArrowRight") next = tabs[(index + 1) % tabs.length];
+        if (event.key === "ArrowLeft") next = tabs[(index - 1 + tabs.length) % tabs.length];
+        if (event.key === "Home") next = tabs[0];
+        if (event.key === "End") next = tabs[tabs.length - 1];
+        if (next) { event.preventDefault(); next.focus(); activate(next); }
+      });
+    });
+  }
+
+  function setupLiveToggle() {
+    const button = document.getElementById("liveToggle");
+    if (!button) return;
+    button.setAttribute("aria-pressed", state.livePaused ? "true" : "false");
+    button.textContent = state.livePaused ? "Live paused" : "Live";
+    button.addEventListener("click", () => {
+      state.livePaused = !state.livePaused;
+      button.setAttribute("aria-pressed", state.livePaused ? "true" : "false");
+      button.textContent = state.livePaused ? "Live paused" : "Live";
+      if (state.livePaused) stopLive(); else startLive();
+    });
+  }
+
+  function setupTheme() {
+    let saved = "";
+    try { saved = localStorage.getItem("hbench.theme") || ""; } catch (err) {}
+    if (saved) document.documentElement.setAttribute("data-theme", saved);
+    const button = document.getElementById("themeBtn");
+    if (!button) return;
+    button.addEventListener("click", () => {
+      const currentTheme = document.documentElement.getAttribute("data-theme");
+      const next = currentTheme === "dark" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      try { localStorage.setItem("hbench.theme", next); } catch (err) {}
+    });
+  }
+
+  function init(data) {
+    state.data = data || { runs: [] };
+    state.currentId = data.currentRunId || ((data.runs || [])[0] || {}).id || "";
+    const select = document.getElementById("runSelect");
+    if (select) {
+      select.innerHTML = (data.runs || []).map((run) =>
+        '<option value="' + esc(run.id) + '">' + esc(run.id) + " | " + esc(run.domain || "run") + "</option>"
+      ).join("");
+      select.addEventListener("change", () => selectRun(select.value));
+    }
+    const reload = document.getElementById("reloadBtn");
+    if (reload) reload.addEventListener("click", () => window.location.reload());
+    setupTabs();
+    setupTheme();
+    setupLiveToggle();
+    render();
+    startLive();
+  }
+
+  window.HBenchDashboard = { init: init };
+})();

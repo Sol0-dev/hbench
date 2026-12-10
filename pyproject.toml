@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "harness2-opencode"
+version = "0.1.0"
+description = "Harness2 recursive agent harnessing integrated with OpenCode and OWASP judges"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+dependencies = []
+
+[project.scripts]
+hbench = "oh2.cli:main"
+
+[tool.setuptools]
+packages = ["oh2"]
+
+[tool.setuptools.package-data]
+oh2 = ["assets/*", "packs/*"]

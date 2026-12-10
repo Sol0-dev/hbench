@@ -1,0 +1,187 @@
+# hbench quick start
+
+hbench is a Harness2 style benchmark command for OpenCode. It uses the model
+already active in your OpenCode session. It does not ask for an LLM API key.
+
+## 1. Install
+
+```bash
+git clone https://github.com/Sol0-dev/hbench.git
+cd hbench
+python3 hbench.py install
+```
+
+That writes:
+
+```text
+~/.config/opencode/commands/hbench.md
+~/.local/bin/hbench
+```
+
+and adds one MCP server named `hbench` to your OpenCode config. Existing MCP
+servers are preserved.
+
+## 2. Reload OpenCode
+
+Run:
+
+```text
+/reload
+```
+
+or:
+
+```bash
+opencode reload
+```
+
+## 3. Verify
+
+```bash
+hbench doctor
+opencode api get /api/command
+opencode api get /api/mcp
+```
+
+You should see `hbench` in the command list and in the MCP list.
+
+## 4. Run your first benchmark
+
+```text
+/hbench domain "Web Application and API Security Researcher" target http://127.0.0.1:8899 one task authz -k 1
+```
+
+Start with one task and `-k 1`. Increase `k` after the first run works.
+
+Run every task:
+
+```text
+/hbench domain "AI Security Researcher" target http://127.0.0.1:3000 all tasks -k 1
+```
+
+Run a baseline only:
+
+```text
+/hbench domain "AI Security Researcher" target http://127.0.0.1:3000 -k 0 --no-refine
+```
+
+## 5. Open the dashboard
+
+Every run starts a local prototype server on `0.0.0.0:8787` and prints a URL:
+
+```text
+http://127.0.0.1:8787/index.html
+http://<lan-ip>:8787/index.html
+```
+
+There is one global dashboard template. It compares every run in the runs
+directory. It does not create a new web page per benchmark.
+
+To start or stop it manually:
+
+```bash
+hbench dashboard latest --serve
+hbench serve status
+hbench serve stop
+```
+
+## 6. Use the hbench MCP
+
+The MCP is installed by `hbench install`. In any OpenCode session, ask:
+
+```text
+Call hbench_runs and hbench_status for the latest run.
+```
+
+```text
+Call hbench_reasoning and show the model reasoning for the last task.
+```
+
+```text
+Call hbench_library and list the adopted harness lessons.
+```
+
+Available tools:
+
+```text
+hbench_runs
+hbench_status
+hbench_events
+hbench_ledger
+hbench_reasoning
+hbench_findings
+hbench_harness
+hbench_library
+hbench_monitor
+```
+
+If the MCP is missing:
+
+```bash
+hbench mcp install
+```
+
+Then reload OpenCode.
+
+## 7. Adopt the improved harness
+
+The `/hbench` command adopts the current project by default:
+
+```text
+<current-project>/AGENTS.md
+<current-project>/.opencode/harness2/<run>/
+```
+
+Choose another scope:
+
+```text
+/hbench ... adopt project
+/hbench ... adopt global
+/hbench ... keep it isolated
+```
+
+`adopt global` updates global OpenCode settings, agents, plugins, and MCP
+servers. It does not write `~/.config/opencode/AGENTS.md`.
+
+Generated assets can include:
+
+```text
+subagents
+scripts
+plugins
+MCP servers
+```
+
+## 8. Test with the local lab
+
+```bash
+cd hbench
+python3 examples/vuln_lab.py 8899
+```
+
+In another terminal:
+
+```text
+/hbench domain "Web Application and API Security Researcher" target http://127.0.0.1:8899 one task authz -k 1
+```
+
+## 9. Update
+
+```bash
+cd hbench
+git pull
+python3 hbench.py install
+```
+
+Then run `/reload` in OpenCode.
+
+## 10. Remove
+
+```bash
+hbench mcp uninstall
+rm ~/.config/opencode/commands/hbench.md
+rm ~/.local/bin/hbench
+```
+
+Remove generated project or global harness directories only if you no longer
+want the adopted harness.

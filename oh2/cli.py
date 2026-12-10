@@ -1,0 +1,1054 @@
+"""Command line interface for Harness2 for OpenCode.
+
+The only OpenCode entry point is /hbench. It forwards its argument string to
+this CLI, which can also be used directly for automation.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from . import adopt, config, dashboard as dash, discovery, history, improvement, install as installer, mcp_install, standards
+from .domains import (
+    DomainPack,
+    Task,
+    all_packs,
+    load_pack,
+    make_custom_task,
+    match_task,
+    resolve_domain,
+    select_tasks,
+)
+from .executor import AttemptRequest  # noqa: F401  (public contract)
+from .harness import Harness, build_base
+from .ledger import HBenchLedger
+from .recursion import run_task
+from .store import RunStore, new_run_id, now_iso
+from .targets import TargetInfo, resolve_target, stop_compose, write_target_doc
+
+DEFAULT_DOMAIN = "Web Application and API Security Researcher"
+DEFAULT_TARGET = "lab://fixture"
+DEFAULT_K = 2
+DEFAULT_PROBES = 2
+DEFAULT_TIMEOUT = 900
+
+OPEN_ENDED_TASK = Task(
+    id="open-ended",
+    title="Open ended discovery",
+    objective=(
+        "Go beyond the selected checklist. Generate at least one new security question from what "
+        "you observed, write it under artifacts/raw/open-questions.md, choose the highest impact "
+        "question, and test it. Record whether it produced a new lead, a confirmed issue, or a "
+        "negative result. Mark novel findings with a novelty note."
+    ),
+    focus="novelty",
+    kind="open",
+    min_findings=1,
+    min_score=65,
+    coverage_min=1,
+    aliases=("open", "novel", "discovery", "creative"),
+    hint="The goal is new evidence, not a longer checklist. Explain why the new question matters.",
+)
+
+
+def _clean(text: str) -> str:
+    return (text or "").replace("\u2014", "-").replace("\u2013", "-")
+
+
+def _section(text: str, keys: str) -> str:
+    pattern = (
+        r"(?:^|\n|\s)(?:" + keys + r")\s*(?:is|are|:|=)\s*(.+?)"
+        r"(?=\s+(?:domain|target|k|goals?|tasks?|mode|engine|probes?|timeout|agent|model|pack|"
+        r"authorized|docker|open[- ]ended)\b|$)"
+    )
+    match = re.search(pattern, text, re.I | re.S)
+    return _clean(match.group(1)).strip().strip(" .;") if match else ""
+
+
+def parse_intent(text: str) -> dict:
+    raw = _clean(text or "")
+    low = raw.lower()
+    out: dict = {}
+
+    domain = _section(raw, "domain")
+    if not domain:
+        names = []
+        for pack in all_packs():
+            names.append((pack.name, pack.name))
+            names.extend((alias, pack.name) for alias in pack.aliases)
+        for phrase, name in sorted(names, key=lambda item: len(item[0]), reverse=True):
+            if phrase and phrase.lower() in low:
+                domain = name
+                break
+    if domain:
+        out["domain"] = domain
+
+    urls = re.findall(r"https?://[^\s<>'\"]+", raw)
+    if not urls:
+        urls = re.findall(r"(?:www\.)?github\.com/[\w./-]+", raw)
+    if urls:
+        out["target"] = urls[0].rstrip(".,;)")
+    else:
+        target = _section(raw, "target")
+        if target:
+            out["target"] = target.split()[0]
+
+    k_patterns = (
+        r"(?:^|\s)-k\s*(\d+)",
+        r"\bk\s*[:=]\s*(\d+)",
+        r"\bk\s+(\d+)\b",
+        r"(\d+)\s*(?:rounds?|recursion|k)\b",
+    )
+    for pattern in k_patterns:
+        match = re.search(pattern, low)
+        if match:
+            out["k"] = max(0, min(12, int(match.group(1))))
+            break
+
+    goals = _section(raw, "goals?")
+    if not goals:
+        goals = _section(raw, "tasks?")
+    if goals:
+        parts = re.split(r"[,\n;]|\band\b|\+", goals)
+        out["goals"] = [p.strip() for p in parts if p.strip()]
+
+    max_tasks = re.search(r"(?:max[- ]?tasks?|top|first)\s*[:=]?\s*(\d+)", low)
+    if max_tasks:
+        out["max_tasks"] = max(1, min(20, int(max_tasks.group(1))))
+    else:
+        count = re.search(r"\b(\d+)\s+(?:specific\s+)?(?:goals?|tasks?)\b", low)
+        if count:
+            out["max_tasks"] = max(1, min(20, int(count.group(1))))
+
+    probes = re.search(r"\bprobes?\s*[:=]?\s*(\d+)", low)
+    if probes:
+        out["probes"] = max(1, min(3, int(probes.group(1))))
+    timeout = re.search(r"\btimeout\s*[:=]?\s*(\d+)", low)
+    if timeout:
+        out["timeout"] = max(30, min(7200, int(timeout.group(1))))
+
+    if any(word in low for word in ("sequential", "one at a time", "depth first")):
+        out["mode"] = "sequential"
+    elif any(word in low for word in ("parallel", "at once", "breadth")):
+        out["mode"] = "parallel"
+
+    if any(word in low for word in ("mock", "demo", "synthetic", "dry run")):
+        out["engine"] = "mock"
+    elif any(word in low for word in ("command engine", "exec-cmd", "external harness")):
+        out["engine"] = "command"
+
+    if any(word in low for word in ("authorized", "authorised", "i own", "i have permission", "written permission", "allowed to test", "ctf", "lab", "tryhackme", "hackthebox", "portswigger", "vulnhub")):
+        out["authorized"] = True
+    if any(word in low for word in ("docker", "compose", "spin up", "start the target", "bring up")):
+        out["up"] = True
+    adopt = re.search(r"\badopt\s*[:=]?\s*(none|project|global|both)\b", low)
+    if adopt:
+        out["adopt"] = adopt.group(1)
+    elif any(word in low for word in ("keep it isolated", "do not adopt", "don't adopt", "no adoption")):
+        out["adopt"] = "none"
+    flags = re.search(r"\bflags?\s*[:=]?\s*(none|all|specific)\b", low)
+    if flags:
+        out["flags"] = flags.group(1)
+    flag_task = re.search(r"\bflag[- ]task\s*[:=]?\s*([\w.-]+)", low)
+    if flag_task:
+        out["flag_tasks"] = [flag_task.group(1)]
+    if any(word in low for word in ("open ended", "open-ended", "open endedness", "openended", "go beyond", "novel goal")):
+        out["open_ended"] = True
+    if any(word in low for word in ("no refine", "no refinement", "baseline only", "just benchmark", "do not refine")):
+        out["refine"] = "off"
+    if any(word in low for word in ("all tasks", "all goals", "all task", "all goal", "complete everything", "run everything", "full suite")):
+        out["selection"] = "all"
+    elif any(word in low for word in ("only one", "one task", "single task", "one goal", "single goal", "just one")):
+        out["selection"] = "one"
+    if "llm 2026" in low or "llm2026" in low or "owasp 2026" in low or "genai 2026" in low:
+        out["standard"] = "llm2026"
+    elif "llm 2025" in low or "llm2025" in low or "owasp 2025" in low:
+        out["standard"] = "llm2025"
+    elif "owasp 2021" in low or "top 10 2021" in low or "top10 2021" in low:
+        out["standard"] = "web2021"
+
+    return out
+
+
+def _read_intent(args) -> str:
+    if args.intent is None:
+        return ""
+    if args.intent == "-":
+        return sys.stdin.read()
+    return args.intent
+
+
+def _pick(explicit, parsed, key, default=None):
+    if explicit is not None:
+        return explicit
+    return parsed.get(key, default)
+
+
+def _resolve_tasks(args, parsed, domain: DomainPack, profile: discovery.ProjectProfile | None = None) -> list[Task]:
+    """Build the task list for this run.
+
+    The benchmark is not fixed. Exact task ids use the pack. Recognized goal
+    names reuse a pack task. A freeform goal such as "IDOR on /api/orders"
+    becomes a new task for this run. --task, --goal, --goals, and --pack all
+    change the suite without editing code.
+    """
+    task_ids = args.task or []
+    selection = getattr(args, "selection", None) or parsed.get("selection")
+    if selection == "all" and not task_ids:
+        tasks = list(domain.tasks)
+    elif task_ids:
+        tasks = select_tasks(domain, task_ids=task_ids)
+    else:
+        raw_goals: list[str] = []
+        for source in (args.goal or [], args.goals or [], parsed.get("goals", [])):
+            if isinstance(source, str):
+                raw_goals.extend(g for g in re.split(r"[,\n;]|\band\b", source) if g.strip())
+            else:
+                raw_goals.extend(str(g) for g in source if str(g).strip())
+        if not raw_goals and profile is not None:
+            raw_goals = list(profile.suggested_goals)
+        if raw_goals:
+            tasks = []
+            seen = set()
+            custom_index = 1
+            for goal in raw_goals:
+                specific = bool(re.search(r"\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b", goal, re.I)) or "/" in goal
+                matched = None if specific else match_task(domain, goal)
+                if matched is not None:
+                    item = matched
+                else:
+                    item = make_custom_task(goal, custom_index)
+                    custom_index += 1
+                if item.id not in seen:
+                    tasks.append(item)
+                    seen.add(item.id)
+        else:
+            tasks = list(domain.tasks)
+
+    if selection == "one":
+        tasks = tasks[:1]
+    cap = _pick(args.max_tasks, parsed, "max_tasks", None)
+    if cap is not None and cap > 0:
+        tasks = tasks[:cap]
+    open_ended = bool(args.open_ended or parsed.get("open_ended"))
+    if getattr(args, "no_open_ended", False):
+        open_ended = False
+    if open_ended and selection != "one" and not any(t.id == OPEN_ENDED_TASK.id for t in tasks):
+        tasks.append(OPEN_ENDED_TASK)
+    return tasks
+
+
+def _mock_target(target: str) -> TargetInfo:
+    return TargetInfo(
+        raw=target,
+        kind="lab",
+        resolved=target,
+        host=target,
+        authorized=True,
+        notes=["Synthetic demo target. No network calls are made by the mock engine."],
+        scope_note="Synthetic scope for a demo or test run.",
+    )
+
+
+def _print_plan(domain: DomainPack, tasks: list[Task], k: int, probes: int, model: str, target: str, engine: str, standard: standards.Standard | None = None, selection: str = "auto") -> int:
+    runs = len(tasks) * (1 + k * probes)
+    print(f"domain:  {domain.name}")
+    print(f"target:  {target}")
+    print(f"model:   {model or 'not detected'}")
+    print(f"engine:  {engine}")
+    print(f"standard:{' ' + standard.name if standard else ' auto'}")
+    print(f"k:       {k} (probes per round: {probes})")
+    print(f"refine:  {'off, baseline benchmark only' if k == 0 else 'automatic Propose, Probe, Compose'}")
+    print(f"select:  {selection} ({len(tasks)} task(s))")
+    print("goals:   " + ", ".join(f"{t.id}" for t in tasks))
+    for task in tasks:
+        label = "custom" if task.id not in {p.id for p in domain.tasks} else "pack"
+        print(f"  - {task.id}: {task.title} [{label}]")
+    print(f"plan:    {len(tasks)} task(s), about {runs} agent rollout(s)")
+    print("dashboard template is created before the first rollout")
+    return runs
+
+
+def _run_from_args(args, intent: str) -> int:
+    parsed = parse_intent(intent)
+    profile = None
+    if not getattr(args, "no_scan", False):
+        print("scanning the project for domain, judge, target, and starting goals ...")
+        profile = discovery.scan_project(Path.cwd())
+        for line in profile.summary_lines():
+            print(f"  {line}")
+        print()
+
+    requested_domain = args.domain or parsed.get("domain")
+    if requested_domain and requested_domain.strip().lower() == "auto":
+        requested_domain = None
+    domain = resolve_domain(requested_domain or (profile.domain_name if profile else DEFAULT_DOMAIN))
+    if args.pack:
+        domain = load_pack(args.pack)
+    selection = getattr(args, "selection", None) or parsed.get("selection") or "auto"
+    explicit_goals = bool(args.goal or args.goals or parsed.get("goals"))
+    if profile is not None and not explicit_goals and selection != "one" and not getattr(args, "no_open_ended", False):
+        args.open_ended = True
+    tasks = _resolve_tasks(args, parsed, domain, profile)
+    k = _pick(args.k, parsed, "k", DEFAULT_K)
+    probes = _pick(args.probes, parsed, "probes", DEFAULT_PROBES)
+    mode = _pick(args.mode, parsed, "mode", "parallel")
+    engine = _pick(args.engine, parsed, "engine", "opencode")
+    if engine == "demo":
+        engine = "mock"
+    timeout = _pick(args.timeout, parsed, "timeout", DEFAULT_TIMEOUT)
+    refine_off = bool(getattr(args, "no_refine", False) or getattr(args, "refine", "auto") == "off" or parsed.get("refine") == "off")
+    if refine_off:
+        k = 0
+        probes = 1
+    requested_target = args.target or parsed.get("target")
+    if requested_target and requested_target.strip().lower() == "auto":
+        requested_target = None
+    target = requested_target or (profile.target if profile else DEFAULT_TARGET)
+    requested_standard = args.standard or parsed.get("standard")
+    if requested_standard and requested_standard.strip().lower() == "auto":
+        requested_standard = None
+    standard = standards.standard_for_domain(domain.id, requested_standard or (profile.standard_id if profile else None))
+    model_choice = config.detect_model(args.model)
+    model = model_choice.model
+    agent = args.agent if args.agent is not None else config.detect_bench_agent()
+    open_ended = bool(args.open_ended or parsed.get("open_ended"))
+    authorized = bool(args.authorized or parsed.get("authorized"))
+    up = bool(args.up or parsed.get("up"))
+
+    if engine == "opencode" and not model:
+        print("error: no OpenCode model detected. Open a session first or pass --model.", file=sys.stderr)
+        return 1
+    if engine == "command" and not args.exec_cmd:
+        print("error: --exec-cmd is required for the command engine", file=sys.stderr)
+        return 1
+    if not tasks:
+        print("error: no tasks selected", file=sys.stderr)
+        return 1
+
+    run_id = args.run_id or args.resume or new_run_id(domain.name, target)
+    store = RunStore(args.runs_dir or config.DEFAULT_RUNS_DIR)
+    existing = None
+    if (store.dir(run_id) / "results.json").is_file():
+        if args.resume or args.run_id:
+            existing = store.load(run_id)
+        else:
+            suffix = 2
+            base = run_id
+            while (store.dir(f"{base}-{suffix}") / "results.json").is_file():
+                suffix += 1
+            run_id = f"{base}-{suffix}"
+
+    adopt_scope = (
+        getattr(args, "adopt", None)
+        or parsed.get("adopt")
+        or os.environ.get("HBENCH_DEFAULT_ADOPT", "none")
+        or "none"
+    )
+    if adopt_scope not in ("none", "project", "global", "both"):
+        adopt_scope = "none"
+    flags_scope = getattr(args, "flags", None) or parsed.get("flags") or "all"
+    flag_tasks = args.flag_task or parsed.get("flag_tasks", [])
+    other_runs_text = history.render_other_runs(store.list(), run_id)
+    store.dir(run_id).mkdir(parents=True, exist_ok=True)
+    (store.dir(run_id) / "other-runs.md").write_text(other_runs_text, encoding="utf-8")
+    library = improvement.ImprovementLibrary(store.dir(run_id) / "improvement", domain)
+    proposer_mode = getattr(args, "proposer", "auto") or "auto"
+    if engine != "opencode":
+        proposer_mode = "rules"
+
+    spec = {
+        "domain": domain.name,
+        "domain_id": domain.id,
+        "target": target,
+        "model": model,
+        "model_source": model_choice.source,
+        "agent": agent,
+        "engine": engine,
+        "k": k,
+        "probes": probes,
+        "mode": mode,
+        "goals": [t.id for t in tasks],
+        "task_titles": {t.id: t.title for t in tasks},
+        "selection": selection or "auto",
+        "standard": standard.id,
+        "standard_name": standard.name,
+        "profile": profile.to_dict() if profile else {},
+        "refine": "off" if refine_off else "auto",
+        "proposer": proposer_mode,
+        "adopt": adopt_scope,
+        "flags": flags_scope,
+        "open_ended": open_ended,
+        "authorized": authorized,
+        "up": up,
+        "timeout": timeout,
+        "seed": args.seed,
+        "isolation": "workspace and target only",
+        "version": config.VERSION,
+    }
+
+    print(f"run:     {run_id}")
+    _print_plan(domain, tasks, k, probes, model, target, engine, standard, selection or "auto")
+    print(f"proposer:{' ' + proposer_mode}")
+    print(f"adopt:   {adopt_scope}")
+    print()
+
+    if existing is None:
+        doc = store.create(run_id=run_id, spec=spec, tasks=tasks, target={"raw": target})
+    else:
+        doc = existing
+        doc["run"] = {**doc.get("run", {}), **spec}
+        doc["status"] = "resuming"
+        store.save(run_id, doc)
+    store.event(run_id, {"type": "run_created", "domain": domain.name, "target": target, "engine": engine})
+    dashboard_path = dash.render(store, run_id)
+    print(f"dashboard: {dashboard_path}")
+    if getattr(args, "serve", False):
+        server = dash.start_background(
+            store,
+            host=getattr(args, "host", "0.0.0.0"),
+            port=getattr(args, "port", 8787),
+        )
+        print(f"live:      {server.get('url', 'http://127.0.0.1:8787/index.html')}")
+        print(f"local:     {server.get('local', 'http://127.0.0.1:8787/index.html')}")
+
+    ledger = HBenchLedger(store.dir(run_id), run_id)
+    doc = store.load(run_id)
+    doc["mcp"] = ledger.status()
+    store.save(run_id, doc)
+    ledger.emit(
+        "plan",
+        f"Benchmark started for {domain.name} on {target}",
+        data={"run_id": run_id, "domain": domain.name, "target": target, "k": k, "tasks": [t.id for t in tasks]},
+    )
+
+    if args.dry_run:
+        doc["status"] = "planned"
+        store.save(run_id, doc)
+        dash.render(store, run_id)
+        ledger.emit("message", "Dry run: dashboard template created, no rollouts started", status="done")
+        ledger.close()
+        print("dry run: dashboard template created, no agent rollouts started")
+        return 0
+
+    if engine == "mock":
+        target_info = _mock_target(target)
+    else:
+        print("preparing target ...")
+        target_info = resolve_target(
+            target,
+            store.dir(run_id),
+            up=up,
+            authorized=authorized,
+            timeout=max(60, min(1800, timeout)),
+        )
+    write_target_doc(target_info, store.dir(run_id) / "TARGET.md")
+    doc = store.load(run_id)
+    doc["target"] = target_info.to_dict()
+    doc["run"]["target"] = target
+    doc["status"] = "blocked" if target_info.blocked else "ready"
+    store.save(run_id, doc)
+    dash.render(store, run_id)
+    for note in target_info.notes:
+        print(f"target:  {note}")
+    ledger.emit(
+        "verify",
+        f"Target ready: {target_info.kind} {target_info.resolved}",
+        status="blocked" if target_info.blocked else "ok",
+        data=target_info.to_dict(),
+    )
+    if target_info.blocked:
+        print("error: target is outside the authorized scope. No rollout was started.", file=sys.stderr)
+        return 2
+
+    if existing is not None:
+        completed = {t["task_id"] for t in doc.get("tasks", []) if t.get("status") == "complete"}
+        tasks = [t for t in tasks if t.id not in completed]
+        if not tasks:
+            print("all selected tasks are already complete")
+            dash.render(store, run_id)
+            return 0
+
+    failures = 0
+    started_at = time.time()
+    completed_runs: list[dict] = []
+    state_lock = threading.Lock()
+
+    def emit_event(event: dict) -> None:
+        with state_lock:
+            store.event(run_id, event)
+            dash.render(store, run_id)
+        kind = {
+            "attempt_start": "tool_call",
+            "attempt": "verify",
+            "round": "reason",
+            "task_started": "plan",
+            "task_complete": "checkpoint",
+        }.get(str(event.get("type")), "message")
+        status = "running" if event.get("type") == "attempt_start" else "done"
+        if event.get("type") == "attempt" and event.get("status") not in ("done", "ok", None):
+            status = "failed"
+        reasoning = event.get("reasoning")
+        if isinstance(reasoning, list):
+            reasoning = "\n".join(str(item) for item in reasoning)[:4000]
+        tool = None
+        if event.get("type") in ("attempt_start", "attempt"):
+            tool = {
+                "name": "opencode",
+                "args": {"task": event.get("task"), "k": event.get("k"), "candidate": event.get("candidate")},
+                "result": {"score": event.get("score"), "status": event.get("status")},
+                "duration_ms": int(float(event.get("duration_s") or 0) * 1000),
+            }
+        ledger.emit(
+            kind,
+            str(event.get("type", "event")) + " " + str(event.get("task", "")) + " k" + str(event.get("k", "")),
+            status=status,
+            reasoning=str(reasoning) if reasoning else None,
+            tool=tool,
+            data=event,
+        )
+
+    try:
+        for index, task in enumerate(tasks, 1):
+            print(f"[{index}/{len(tasks)}] {task.id} | {task.title}")
+            task_dir = store.dir(run_id) / "tasks" / task.id
+            task_dir.mkdir(parents=True, exist_ok=True)
+            base = build_base(domain, task, standard)
+            emit_event({"type": "task_started", "task": task.id, "k": k})
+
+            def persist(record, harness, task_id=task.id):
+                path = Path(record.workspace) / "attempt.json"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(record.to_dict(), indent=2) + "\n", encoding="utf-8")
+                with state_lock:
+                    doc_live = store.load(run_id)
+                    doc_live["live"] = {
+                        "task_id": task_id,
+                        "k": record.k,
+                        "candidate": record.candidate,
+                        "score": record.score,
+                        "status": record.status,
+                        "at": now_iso(),
+                    }
+                    doc_live["status"] = "running"
+                    store.save(run_id, doc_live)
+                    dash.render(store, run_id)
+
+            def on_round(task_run, task_id=task.id):
+                payload = task_run.to_dict()
+                if task_run.status == "running":
+                    payload["status"] = "running"
+                with state_lock:
+                    doc_local = store.upsert_task(run_id, payload)
+                    doc_local["status"] = "running"
+                    store.save(run_id, doc_local)
+                    dash.render(store, run_id)
+                last = task_run.per_k[-1] if task_run.per_k else None
+                if last and task_run.best_harness:
+                    hdir = task_dir / "harness"
+                    hdir.mkdir(parents=True, exist_ok=True)
+                    (hdir / f"k{last['k']}.json").write_text(
+                        json.dumps(
+                            {
+                                "k": last["k"],
+                                "score": task_run.best_score,
+                                "components": task_run.best_harness,
+                                "assets": task_run.best_assets,
+                                "edits": (task_run.harness_history[-1].get("edits", []) if task_run.harness_history else []),
+                            },
+                            indent=2,
+                        ) + "\n",
+                        encoding="utf-8",
+                    )
+                    try:
+                        (hdir / f"k{last['k']}-AGENTS.md").write_text(
+                            Harness(components=dict(task_run.best_harness), label="judge-refined").render(
+                                domain, task, target_info.resolved, target_info.kind, target_info.scope_note
+                            ),
+                            encoding="utf-8",
+                        )
+                    except Exception:
+                        pass
+                if last:
+                    mark = "pass" if last.get("achieved") else "open"
+                    delta = f"  {int(last.get('improved', 0)):+d}" if last.get("k") else ""
+                    print(
+                        f"  k{last['k']}  score {last['score']:>3}  {mark}  "
+                        f"{float(last.get('time_s', 0)):.1f}s{delta}"
+                        f"  new {last.get('new', 0)}  refined {last.get('refined', 0)}"
+                        f"  {last.get('adopted_candidate', '')}"
+                    )
+
+            try:
+                task_run = run_task(
+                    run_id=run_id,
+                    task=task,
+                    domain=domain,
+                    target=target_info.resolved,
+                    target_kind=target_info.kind,
+                    scope_note=target_info.scope_note,
+                    base_harness=base,
+                    k_budget=k,
+                    mode=mode,
+                    max_probes=probes,
+                    workspaces=task_dir,
+                    model=model,
+                    agent=agent,
+                    engine=engine,
+                    timeout=timeout,
+                    command_template=args.exec_cmd or "",
+                    seed=args.seed,
+                    standard=standard,
+                    persist=persist,
+                    other_runs_text=other_runs_text,
+                    on_round=on_round,
+                    emit=emit_event,
+                    library=library,
+                    proposer_mode=proposer_mode,
+                )
+            except Exception as exc:  # keep the rest of the run alive
+                failures += 1
+                print(f"  task failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+                task_run = None
+                doc_local = store.load(run_id)
+                for item in doc_local.get("tasks", []):
+                    if item["task_id"] == task.id:
+                        item["status"] = "failed"
+                        item["notes"] = [f"{type(exc).__name__}: {exc}"]
+                doc_local["status"] = "running"
+                store.save(run_id, doc_local)
+                store.event(run_id, {"type": "task_failed", "task": task.id, "error": str(exc)})
+                dash.render(store, run_id)
+                continue
+
+            completed_runs.append(task_run.to_dict())
+            try:
+                best = Harness(components=dict(task_run.best_harness or {}), label="adopted", assets=dict(task_run.best_assets or {}))
+                (task_dir / "best-harness.json").write_text(
+                    json.dumps(
+                        {
+                            "score": task_run.best_score,
+                            "best_k": task_run.best_k,
+                            "components": task_run.best_harness,
+                            "assets": task_run.best_assets,
+                            "edits": list(best.edits),
+                        },
+                        indent=2,
+                    ) + "\n",
+                    encoding="utf-8",
+                )
+                (task_dir / "AGENTS.md").write_text(
+                    best.render(domain, task, target_info.resolved, target_info.kind, target_info.scope_note),
+                    encoding="utf-8",
+                )
+            except Exception:
+                pass
+            doc_local = store.upsert_task(run_id, task_run.to_dict())
+            doc_local["status"] = "running"
+            doc_local["live"] = {"task_id": task.id, "status": "task complete", "at": now_iso()}
+            store.save(run_id, doc_local)
+            dash.render(store, run_id)
+            emit_event(
+                {
+                    "type": "task_complete",
+                    "task": task.id,
+                    "score": task_run.best_score,
+                    "achieved": task_run.achieved,
+                    "owasp": task_run.owasp,
+                }
+            )
+            print(
+                f"  best {task_run.best_score} at k{task_run.best_k}"
+                f" | {'achieved' if task_run.achieved else 'not achieved'}"
+                f" | {task_run.cumulative_s:.1f}s"
+            )
+
+        adoption = adopt.apply(
+            run_id=run_id,
+            domain=domain,
+            standard=standard,
+            task_runs=completed_runs,
+            scope=adopt_scope,
+            project_root=Path(profile.root) if profile else Path.cwd(),
+            config_home=config.CONFIG_HOME,
+            flags=flags_scope,
+            flag_tasks=flag_tasks,
+        )
+        doc = store.load(run_id)
+        doc["status"] = "complete" if failures < len(tasks) else "failed"
+        doc["finished_at"] = now_iso()
+        doc["duration_s"] = round(time.time() - started_at, 1)
+        doc["adoption"] = adoption
+        doc["improvement"] = {
+            "library": str(library.index_path),
+            "entries": len(library.entries()),
+            "proposer": proposer_mode,
+        }
+        doc["live"] = {}
+        store.save(run_id, doc)
+        store.event(run_id, {"type": "run_finished", "status": doc["status"]})
+        ledger.emit(
+            "message",
+            f"Benchmark finished with status {doc['status']}",
+            status="done" if doc["status"] == "complete" else "failed",
+            data={"run_id": run_id, "overall": doc.get("overall", {})},
+        )
+        dashboard_path = dash.render(store, run_id)
+    except KeyboardInterrupt:
+        doc = store.load(run_id)
+        doc["status"] = "cancelled"
+        doc["finished_at"] = now_iso()
+        store.save(run_id, doc)
+        dash.render(store, run_id)
+        print("\ncancelled", file=sys.stderr)
+        return 130
+    finally:
+        try:
+            ledger.close()
+        except Exception:
+            pass
+        if target_info.started and not args.keep_up:
+            ok, message = stop_compose(
+                target_info.compose_dir, log_path=store.dir(run_id) / "logs" / "target-down.log"
+            )
+            print(f"target:  {message}")
+
+    doc = store.load(run_id)
+    overall = doc.get("overall", {})
+    print()
+    print(f"run {run_id} {doc['status']}")
+    print(
+        f"score {overall.get('avg_score', 0)} | achieved {overall.get('tasks_achieved', 0)}"
+        f"/{overall.get('tasks_total', 0)} | time {overall.get('time_s', 0)}s"
+        f" | new {overall.get('new_total', 0)} | refined {overall.get('refined_total', 0)}"
+    )
+    print(f"dashboard: {dashboard_path}")
+    if doc.get("adoption", {}).get("paths"):
+        print("adopted harness:")
+        for path in doc["adoption"]["paths"]:
+            print(f"  {path}")
+    if args.open:
+        _open_path(dashboard_path)
+    return 0 if doc["status"] == "complete" else 1
+
+
+def _open_path(path: Path) -> None:
+    opener = shutil.which("xdg-open") or shutil.which("open")
+    if opener:
+        subprocess.Popen([opener, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        print(f"open this file in a browser: {path}")
+
+
+def cmd_run(args) -> int:
+    return _run_from_args(args, _read_intent(args))
+
+
+def cmd_demo(args) -> int:
+    defaults = {
+        "pack": None, "task": None, "goal": None, "goals": None, "max_tasks": None,
+        "standard": None, "engine": "mock", "mode": "parallel", "timeout": DEFAULT_TIMEOUT,
+        "model": None, "agent": None, "open_ended": True, "authorized": False,
+        "up": False, "exec_cmd": None, "run_id": None, "resume": None,
+        "dry_run": False, "keep_up": False, "open": False, "intent": None,
+        "no_scan": True, "no_refine": False, "refine": "auto",
+        "serve": True, "host": "0.0.0.0", "port": 8787, "selection": "auto",
+        "no_open_ended": False, "adopt": None, "proposer": "auto", "flags": "all", "flag_task": None,
+    }
+    for key, value in defaults.items():
+        if not hasattr(args, key):
+            setattr(args, key, value)
+    args.engine = "mock"
+    args.domain = args.domain or DEFAULT_DOMAIN
+    args.target = args.target or "lab://demo"
+    args.k = args.k if args.k is not None else 3
+    args.goals = args.goals or ["recon", "authz", "injection"]
+    args.max_tasks = args.max_tasks or 3
+    args.open_ended = True
+    args.probes = args.probes or 2
+    if not hasattr(args, "standard"):
+        args.standard = None
+    return _run_from_args(args, "")
+
+
+def cmd_doctor(args) -> int:
+    choice = config.detect_model(args.model)
+    agent = config.detect_agent()
+    print(f"{config.APP} {config.VERSION}")
+    print(f"python:          {sys.version.split()[0]}")
+    print(f"opencode:        {config.opencode_version()} ({config.opencode_bin()})")
+    print(f"model:           {choice.model or 'not detected'} [{choice.source}]")
+    print(f"command agent:   {agent or 'default'}")
+    print(f"bench agent:     {config.detect_bench_agent()}")
+    print(f"runs:            {store_root(args.runs_dir)}")
+    print(f"command:         {config.COMMAND_PATH} ({'installed' if config.command_installed() else 'missing'})")
+    print(f"launcher:        {config.LAUNCHER_PATH} ({'installed' if config.launcher_installed() else 'missing'})")
+    print(f"docker:          {'available' if shutil.which('docker') else 'missing'}")
+    print(f"bubblewrap:      {'available' if shutil.which('bwrap') else 'missing, permission rules only'}")
+    print(f"dashboard:       {config.ASSETS / 'dashboard.html'}")
+    print("api key:         not requested, model calls go through the current OpenCode session")
+    print("open ended:      enabled with --open-ended or by saying open ended in /hbench")
+    server = dash.server_status(RunStore(args.runs_dir or config.DEFAULT_RUNS_DIR))
+    print(f"dashboard server:{' running at ' + str(server.get('url')) if server.get('running') else ' stopped'}")
+    print()
+    profile = discovery.scan_project(Path.cwd())
+    print("first pass project scan:")
+    for line in profile.summary_lines():
+        print(f"  {line}")
+    return 0
+
+
+def cmd_scan(args) -> int:
+    profile = discovery.scan_project(args.path or Path.cwd())
+    if args.json:
+        print(json.dumps(profile.to_dict(), indent=2))
+    else:
+        for line in profile.summary_lines():
+            print(line)
+    return 0
+
+
+def store_root(raw: str | None) -> Path:
+    return Path(raw).expanduser() if raw else config.DEFAULT_RUNS_DIR
+
+
+def cmd_list(args) -> int:
+    store = RunStore(args.runs_dir or config.DEFAULT_RUNS_DIR)
+    runs = store.list()
+    if not runs:
+        print("no runs yet. start one with /hbench or hbench demo")
+        return 0
+    print(f"{'run':<52} {'status':<10} {'score':>6} {'achieved':>8} {'k':>3}  domain")
+    for run in runs:
+        overall = run.get("overall", {})
+        achieved = f"{overall.get('tasks_achieved', 0)}/{overall.get('tasks_total', 0)}"
+        print(
+            f"{run.get('id', ''):<52} {run.get('status', ''):<10} "
+            f"{overall.get('avg_score', 0):>6} {achieved:>8} {run.get('k', 0):>3}  {run.get('domain', '')}"
+        )
+    print(f"\ndashboard: {store.root / 'index.html'}")
+    return 0
+
+
+def cmd_dashboard(args) -> int:
+    store = RunStore(args.runs_dir or config.DEFAULT_RUNS_DIR)
+    run_id = args.run
+    if run_id and run_id != "latest" and not (store.dir(run_id) / "results.json").is_file():
+        print(f"error: run not found: {run_id}", file=sys.stderr)
+        return 1
+    if run_id == "latest":
+        runs = store.list()
+        run_id = runs[0]["id"] if runs else None
+    path = dash.render(store, run_id)
+    print(f"dashboard: {path}")
+    if args.serve:
+        dash.serve(store, host=args.host, port=args.port, open_browser=args.open)
+        return 0
+    if args.open:
+        _open_path(path)
+    return 0
+
+
+def cmd_serve(args) -> int:
+    store = RunStore(args.runs_dir or config.DEFAULT_RUNS_DIR)
+    if args.action == "stop":
+        print(dash.stop_background(store)["message"])
+        return 0
+    if args.action == "status":
+        meta = dash.server_status(store)
+        if meta.get("running"):
+            print(f"running pid {meta.get('pid')} at {meta.get('url')}")
+        else:
+            print("not running")
+        return 0
+    meta = dash.start_background(store, host=args.host, port=args.port)
+    print(f"dashboard bind: http://{args.host}:{args.port}/index.html")
+    print(f"dashboard local: {meta.get('local')}")
+    print(f"dashboard LAN:   {meta.get('url')}")
+    print(f"status: {'running' if meta.get('running') else 'starting, check .server.log'}")
+    print("local prototype only. The server has no authentication. Use it on a trusted network.")
+    return 0
+
+
+def cmd_mcp(args) -> int:
+    if args.action == "install":
+        result = mcp_install.install(args.config)
+        print(f"hbench MCP installed in {result['config']}")
+        print("command: " + " ".join(result["command"]))
+        print("restart or reload OpenCode, then use the hbench MCP tools in a session")
+        return 0
+    if args.action == "uninstall":
+        result = mcp_install.uninstall(args.config)
+        print(f"hbench MCP removed: {result['removed']}")
+        return 0
+    result = mcp_install.status(args.config)
+    print(f"config: {result['config']}")
+    print(f"installed: {result['installed']}")
+    if result["installed"]:
+        print(json.dumps(result["server"], indent=2))
+    return 0
+
+
+def cmd_packs(args) -> int:
+    for pack in all_packs():
+        print(f"{pack.id:<12} {pack.name}")
+        print(f"  {pack.summary}")
+        print("  tasks: " + ", ".join(task.id for task in pack.tasks))
+    return 0
+
+
+def cmd_install(args) -> int:
+    result = installer.install(force=args.force)
+    print(f"command:  {result['command']}")
+    print(f"launcher: {result['launcher']}")
+    print(f"agent:    {result['agent']}")
+    mcp = result.get("mcp") or {}
+    if mcp.get("error"):
+        print(f"mcp:      not installed: {mcp['error']}")
+    else:
+        print(f"mcp:      hbench installed in {mcp.get('config')}")
+    if result["path_note"]:
+        print(result["path_note"])
+    print("open OpenCode and run /hbench")
+    return 0
+
+
+def _add_common(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--runs-dir", help="directory for run records and dashboards")
+    p.add_argument("--open", action="store_true", help="open the dashboard when done")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="hbench",
+        description="Harness2 for OpenCode: benchmark an agent harness on security targets.",
+    )
+    parser.add_argument("--version", action="version", version=f"{config.APP} {config.VERSION}")
+    sub = parser.add_subparsers(dest="command")
+
+    run = sub.add_parser("run", help="run a benchmark")
+    run.add_argument("--intent", help="free text request, or - to read stdin")
+    run.add_argument("--domain", help="domain or role, for example Web Application and API Security Researcher")
+    run.add_argument("--target", help="GitHub repository, URL, lab id, or local path")
+    run.add_argument("-k", "--k", type=int, help="task level recursion budget")
+    run.add_argument("--goals", nargs="+", help="goal or task names to run")
+    run.add_argument("--goal", action="append", help="freeform goal, creates a task for this run")
+    run.add_argument("--all", dest="selection", action="store_const", const="all", help="run every task in the selected suite")
+    run.add_argument("--one", dest="selection", action="store_const", const="one", help="run only one task")
+    run.add_argument("--selection", choices=("auto", "all", "one"), help="how many tasks to run")
+    run.add_argument("--standard", help="OWASP standard: web2025, web2021, llm2025, llm2026")
+    run.add_argument("--task", action="append", help="exact task id, repeatable")
+    run.add_argument("--max-tasks", type=int, help="cap the number of selected tasks")
+    run.add_argument("--mode", choices=("parallel", "sequential"), help="probe scheduling")
+    run.add_argument("--engine", choices=("opencode", "mock", "command"), help="execution backend")
+    run.add_argument("--probes", type=int, help="candidate probes per recursion round, 1 to 3")
+    run.add_argument("--timeout", type=int, help="seconds per agent rollout")
+    run.add_argument("--agent", help="OpenCode agent name")
+    run.add_argument("--model", help="model override, defaults to the current OpenCode model")
+    run.add_argument("--pack", help="custom task pack JSON")
+    run.add_argument("--no-scan", action="store_true", help="skip first pass project discovery")
+    run.add_argument("--exec-cmd", help="external harness command for the command engine")
+    run.add_argument("--authorized", action="store_true", help="confirm permission for a public target")
+    run.add_argument("--up", action="store_true", help="start Docker Compose found in the target")
+    run.add_argument("--keep-up", action="store_true", help="leave Compose running after the run")
+    run.add_argument("--open-ended", action="store_true", help="add an open ended discovery goal")
+    run.add_argument("--no-open-ended", action="store_true", help="do not add an open ended discovery goal")
+    run.add_argument("--adopt", choices=("none", "project", "global", "both"), default=None, help="write the best harness back to the launched project, global config, or both")
+    run.add_argument("--proposer", choices=("rules", "model", "auto"), default="auto", help="harness proposer: rules, current model, or auto")
+    run.add_argument("--flags", choices=("none", "all", "specific"), default=None, help="reveal captured flags after adoption: none, all, or specific")
+    run.add_argument("--flag-task", action="append", help="task id for --flags specific")
+    run.add_argument("--no-refine", action="store_true", help="benchmark the base harness only, no recursion")
+    run.add_argument("--refine", choices=("auto", "off"), default="auto", help="automatic recursion or baseline only")
+    run.add_argument("--dry-run", action="store_true", help="create the dashboard and plan, no rollouts")
+    run.add_argument("--run-id", help="explicit run id")
+    run.add_argument("--resume", help="resume a run id")
+    run.add_argument("--seed", type=int, default=7)
+    run.add_argument("--serve", dest="serve", action="store_true", default=True, help="start a local dashboard server on 0.0.0.0 (default)")
+    run.add_argument("--no-serve", dest="serve", action="store_false", help="do not start the dashboard server")
+    run.add_argument("--host", default="0.0.0.0")
+    run.add_argument("--port", type=int, default=8787)
+    _add_common(run)
+
+    demo = sub.add_parser("demo", help="run a safe synthetic demo")
+    demo.add_argument("--domain")
+    demo.add_argument("--target")
+    demo.add_argument("-k", "--k", type=int)
+    demo.add_argument("--goals", nargs="+")
+    demo.add_argument("--max-tasks", type=int)
+    demo.add_argument("--probes", type=int)
+    demo.add_argument("--seed", type=int, default=7)
+    demo.add_argument("--serve", dest="serve", action="store_true", default=True)
+    demo.add_argument("--no-serve", dest="serve", action="store_false")
+    demo.add_argument("--host", default="0.0.0.0")
+    demo.add_argument("--port", type=int, default=8787)
+    _add_common(demo)
+
+    doctor = sub.add_parser("doctor", help="show runtime discovery")
+    doctor.add_argument("--model")
+    doctor.add_argument("--runs-dir")
+
+    listing = sub.add_parser("list", help="list runs")
+    listing.add_argument("--runs-dir")
+
+    board = sub.add_parser("dashboard", help="render or serve the dashboard")
+    board.add_argument("run", nargs="?", default="latest", help="run id or latest")
+    board.add_argument("--runs-dir")
+    board.add_argument("--serve", action="store_true")
+    board.add_argument("--host", default="0.0.0.0")
+    board.add_argument("--port", type=int, default=8787)
+    board.add_argument("--open", action="store_true")
+
+    serve = sub.add_parser("serve", help="start, stop, or check the local prototype server")
+    serve.add_argument("action", nargs="?", choices=("start", "stop", "status"), default="start")
+    serve.add_argument("--host", default="0.0.0.0")
+    serve.add_argument("--port", type=int, default=8787)
+    serve.add_argument("--runs-dir")
+
+    sub.add_parser("packs", help="list built in domain packs")
+
+    mcp = sub.add_parser("mcp", help="install, remove, or inspect the read only hbench MCP")
+    mcp.add_argument("action", nargs="?", choices=("install", "uninstall", "status"), default="status")
+    mcp.add_argument("--config", help="OpenCode config path, defaults to the global opencode.json")
+
+    scan = sub.add_parser("scan", help="show the first pass project discovery")
+    scan.add_argument("path", nargs="?", help="project path, defaults to the current directory")
+    scan.add_argument("--json", action="store_true")
+
+    inst = sub.add_parser("install", help="install the /hbench command and launcher")
+    inst.add_argument("--force", action="store_true")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not args.command:
+        parser.print_help()
+        return 0
+    handlers = {
+        "run": cmd_run,
+        "demo": cmd_demo,
+        "doctor": cmd_doctor,
+        "list": cmd_list,
+        "dashboard": cmd_dashboard,
+        "packs": cmd_packs,
+        "mcp": cmd_mcp,
+        "scan": cmd_scan,
+        "serve": cmd_serve,
+        "install": cmd_install,
+    }
+    return handlers[args.command](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

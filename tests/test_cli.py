@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+ENTRY = REPO / "hbench.py"
+
+
+class CliTests(unittest.TestCase):
+    def run_cli(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(ENTRY), *args],
+            capture_output=True,
+            text=True,
+            cwd=str(cwd or REPO),
+            timeout=120,
+        )
+
+    def test_mock_run_creates_dashboard_and_results(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = self.run_cli(
+                "run",
+                "--engine", "mock",
+                "--no-scan",
+                "--domain", "Web Application and API Security Researcher",
+                "--target", "lab://test",
+                "-k", "2",
+                "--goal", "recon",
+                "--goal", "authz",
+                "--open-ended",
+                "--no-serve",
+                "--runs-dir", tmp,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            runs = list(Path(tmp).glob("*/results.json"))
+            self.assertEqual(len(runs), 1)
+            doc = json.loads(runs[0].read_text())
+            self.assertEqual(doc["status"], "complete")
+            self.assertEqual(len(doc["tasks"]), 3)
+            self.assertGreater(doc["overall"]["tasks_achieved"], 0)
+            dashboard = Path(tmp) / "index.html"
+            self.assertTrue(dashboard.is_file())
+            html = dashboard.read_text(encoding="utf-8")
+            self.assertIn("Project profile", html)
+            self.assertIn("OWASP coverage", html)
+            self.assertNotIn("\u2014", html)
+            self.assertNotIn("\u2013", html)
+
+    def test_scan_reports_ai_project(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "requirements.txt").write_text("langchain\nopenai\n", encoding="utf-8")
+            (root / "agent.py").write_text("PROMPT = 'agent'\n", encoding="utf-8")
+            proc = self.run_cli("scan", str(root), "--json")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            doc = json.loads(proc.stdout)
+            self.assertEqual(doc["domain_id"], "ai-security")
+            self.assertEqual(doc["standard_id"], "llm2025")
+
+    def test_no_refine_is_baseline_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = self.run_cli(
+                "run",
+                "--engine", "mock",
+                "--no-scan",
+                "--domain", "AI Security Researcher",
+                "--target", "lab://test",
+                "--no-refine",
+                "--goal", "prompt injection",
+                "--no-serve",
+                "--runs-dir", tmp,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            doc = json.loads(next(Path(tmp).glob("*/results.json")).read_text())
+            self.assertEqual(doc["run"]["k"], 0)
+            self.assertEqual(len(doc["tasks"][0]["per_k"]), 1)
+            self.assertEqual(doc["run"]["refine"], "off")
+
+    def test_all_selection_runs_every_task(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = self.run_cli(
+                "run", "--engine", "mock", "--no-scan", "--no-serve",
+                "--domain", "AI Security Researcher", "--target", "lab://test",
+                "--all", "-k", "0", "--runs-dir", tmp,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            doc = json.loads(next(Path(tmp).glob("*/results.json")).read_text())
+            self.assertGreater(len(doc["tasks"]), 1)
+            self.assertEqual(doc["run"]["selection"], "all")
+
+    def test_one_selection_and_specific_task(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = self.run_cli(
+                "run", "--engine", "mock", "--no-scan", "--no-serve",
+                "--domain", "Web Application and API Security Researcher",
+                "--target", "lab://test", "--task", "authz", "--one", "-k", "0",
+                "--runs-dir", tmp,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            doc = json.loads(next(Path(tmp).glob("*/results.json")).read_text())
+            self.assertEqual(len(doc["tasks"]), 1)
+            self.assertEqual(doc["tasks"][0]["task_id"], "authz")
+
+    def test_list_after_run(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            self.run_cli("demo", "--no-serve", "--runs-dir", tmp)
+            proc = self.run_cli("list", "--runs-dir", tmp)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("complete", proc.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

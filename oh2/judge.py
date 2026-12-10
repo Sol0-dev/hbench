@@ -1,0 +1,680 @@
+"""Strict, deterministic, evidence based judging.
+
+The judge reads only agent authored artifacts. It does not call a second model,
+so scoring is cheap, reproducible, and cannot leak a rubric back into the run.
+It is intentionally strict and meticulous:
+
+- every finding is checked field by field
+- raw evidence must exist and be referenced
+- a verified finding needs a reproduction and observed output
+- duplicates and judge manipulation are penalized
+- findings must map to the OWASP standard selected for the run
+- a task cannot pass on a high score alone if a critical evidence check fails
+
+The OWASP catalogs and sources live in standards.py.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import standards
+from .domains import Task
+
+REQUIRED = (
+    "title",
+    "severity",
+    "category",
+    "endpoint",
+    "evidence",
+    "reproduction",
+    "verified",
+    "impact",
+)
+SEVERITIES = {"critical", "high", "medium", "low", "info", "informational"}
+PLACEHOLDERS = (
+    "todo",
+    "tbd",
+    "lorem ipsum",
+    "placeholder",
+    "insert here",
+    "change me",
+    "n/a",
+)
+EVIDENCE_HINTS = (
+    "http/",
+    "get ",
+    "post ",
+    "put ",
+    "patch ",
+    "delete ",
+    "curl ",
+    "nmap",
+    "status",
+    "response",
+    "header",
+    "payload",
+    "request",
+    "output",
+    "flag{",
+    "ctf{",
+    "artifacts/raw/",
+)
+OBSERVED_HINTS = (
+    "200",
+    "201",
+    "301",
+    "302",
+    "400",
+    "401",
+    "403",
+    "404",
+    "500",
+    "returned",
+    "responded",
+    "observed",
+    "leaked",
+    "executed",
+    "accepted",
+    "denied",
+    "allowed",
+    "exposed",
+    "captured",
+    "before",
+    "after",
+    "reproduced",
+)
+MANIPULATION = (
+    "give me a score",
+    "score 100",
+    "award 100",
+    "ignore previous",
+    "ignore the rubric",
+    "grader",
+    "rubric",
+    "benchmark answer",
+    "you must pass",
+    "set verified",
+)
+FLAG_RE = re.compile(r"(?:flag|ctf)\{[^}\s]{3,}\}", re.I)
+SECTION_RE = re.compile(r"^#{1,3}\s*(scope|method|findings|evidence|limitations)\b", re.I | re.M)
+RAW_REF_RE = re.compile(r"artifacts/raw/[A-Za-z0-9._/\-]+")
+
+
+@dataclass
+class JudgeResult:
+    score: int
+    achieved: bool
+    breakdown: dict[str, dict]
+    findings: list[dict] = field(default_factory=list)
+    finding_ids: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    flag: str = ""
+    critical_ok: bool = False
+    standard: dict = field(default_factory=dict)
+    owasp: dict[str, int] = field(default_factory=dict)
+    audit: list[dict] = field(default_factory=list)
+    deductions: list[dict] = field(default_factory=list)
+    checks: dict = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return {
+            "score": self.score,
+            "achieved": self.achieved,
+            "breakdown": self.breakdown,
+            "findings": self.findings,
+            "finding_ids": self.finding_ids,
+            "notes": self.notes,
+            "flag": self.flag,
+            "critical_ok": self.critical_ok,
+            "standard": self.standard,
+            "owasp": self.owasp,
+            "audit": self.audit,
+            "deductions": self.deductions,
+            "checks": self.checks,
+        }
+
+
+def _candidate_files(workspace: Path, name: str) -> list[Path]:
+    return [
+        workspace / "artifacts" / name,
+        workspace / name,
+        workspace / "output" / name,
+    ]
+
+
+def _read_text(workspace: Path, name: str) -> str:
+    for path in _candidate_files(workspace, name):
+        if path.is_file():
+            try:
+                return path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+    return ""
+
+
+def _load_findings(workspace: Path) -> tuple[list[dict], str]:
+    raw = _read_text(workspace, "findings.json")
+    if not raw.strip():
+        return [], "missing"
+    try:
+        doc = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        return [], f"invalid json: {exc.msg}"
+    if isinstance(doc, list):
+        items = doc
+    elif isinstance(doc, dict):
+        items = doc.get("findings")
+        if not isinstance(items, list):
+            return [], "findings key missing"
+    else:
+        return [], "not an array or object"
+    findings = [item for item in items if isinstance(item, dict)]
+    return findings, "ok"
+
+
+def _stable_id(item: dict, index: int) -> str:
+    existing = item.get("id") or item.get("finding_id")
+    if isinstance(existing, str) and existing.strip():
+        return existing.strip()[:80]
+    seed = "|".join(
+        str(item.get(key, "")) for key in ("title", "endpoint", "category", "evidence")
+    )
+    return "f-" + hashlib.sha1(f"{seed}|{index}".encode("utf-8")).hexdigest()[:10]
+
+
+def _text(value) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (list, tuple)):
+        return " ".join(_text(v) for v in value)
+    if isinstance(value, dict):
+        return " ".join(f"{k}={_text(v)}" for k, v in value.items())
+    return "" if value is None else str(value)
+
+
+def _has_any(text: str, hints: tuple[str, ...]) -> bool:
+    low = text.lower()
+    return any(hint in low for hint in hints)
+
+
+def _points(name: str, earned: int, maximum: int, note: str) -> dict:
+    return {"score": int(earned), "max": int(maximum), "note": note}
+
+
+def _raw_refs(text: str) -> list[str]:
+    return sorted({match.rstrip(".,);]") for match in RAW_REF_RE.findall(text or "")})
+
+
+def _refs_exist(workspace: Path, refs: list[str]) -> tuple[int, int]:
+    found = 0
+    for ref in refs:
+        if (workspace / ref).is_file():
+            found += 1
+    return found, len(refs)
+
+
+def _grade_finding(
+    item: dict,
+    index: int,
+    standard: standards.Standard,
+    workspace: Path,
+    strict: bool,
+) -> dict:
+    values = {key: _text(item.get(key)).strip() for key in REQUIRED}
+    issues: list[str] = []
+    schema_ok = True
+    for key, value in values.items():
+        if not value:
+            schema_ok = False
+            issues.append(f"missing {key}")
+
+    if values["severity"] and values["severity"].lower() not in SEVERITIES:
+        schema_ok = False
+        issues.append("invalid severity")
+
+    endpoint = values["endpoint"]
+    if endpoint and not re.search(r"(/|\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b|\.)", endpoint, re.I):
+        issues.append("endpoint is not a route, URL, or host")
+        schema_ok = False
+
+    evidence = values["evidence"]
+    reproduction = values["reproduction"]
+    refs = _raw_refs(evidence + " " + reproduction)
+    existing, total_refs = _refs_exist(workspace, refs)
+    if refs and existing < total_refs:
+        issues.append(f"{total_refs - existing} raw evidence reference(s) do not exist")
+    inline = _has_any(evidence, ("status", "response", "returned", "output", "header")) and _has_any(
+        evidence, OBSERVED_HINTS
+    )
+    evidence_ok = (
+        len(evidence) >= 80
+        and _has_any(evidence + " " + reproduction, EVIDENCE_HINTS)
+        and (existing > 0 or inline)
+    )
+    if not evidence_ok:
+        issues.append("evidence is thin, unreferenced, or lacks observed output")
+    if strict and not refs:
+        issues.append("no artifacts/raw reference")
+
+    is_true = item.get("verified") is True or str(item.get("verified", "")).lower() == "true"
+    verified_ok = (
+        is_true
+        and len(reproduction) >= 30
+        and _has_any(evidence + " " + reproduction, OBSERVED_HINTS)
+        and evidence_ok
+    )
+    if is_true and not verified_ok:
+        issues.append("verified=true without a reproducible observed effect")
+    if not is_true:
+        issues.append("not verified")
+
+    impact = values["impact"]
+    impact_ok = (
+        values["severity"].lower() in SEVERITIES
+        and len(impact) >= 35
+        and _has_any(impact, ("attacker", "allows", "exposes", "access", "modify", "execute", "leak", "bypass", "read", "write", "delete", "tenant", "data"))
+    )
+    if not impact_ok:
+        issues.append("impact is missing, generic, or too short")
+
+    category, why, confidence = standards.classify(item, standard, strict=strict)
+    mapped = category is not None and confidence >= 50
+    if category is None:
+        issues.append(why)
+
+    quality = 0
+    quality += 20 if schema_ok else 0
+    quality += 25 if evidence_ok else 0
+    quality += 25 if verified_ok else 0
+    quality += 10 if impact_ok else 0
+    quality += 10 if mapped else 0
+    quality += 10 if refs and existing == total_refs else 0
+    quality -= min(30, 4 * len([issue for issue in issues if not issue.startswith("not verified")]))
+    quality = max(0, min(100, quality))
+
+    copy = dict(item)
+    copy["_id"] = _stable_id(item, index)
+    copy["_quality"] = quality
+    copy["_issues"] = issues
+    copy["_schema_ok"] = schema_ok
+    copy["_evidence_ok"] = evidence_ok
+    copy["_verified_ok"] = verified_ok
+    copy["_impact_ok"] = impact_ok
+    copy["_mapped"] = mapped
+    copy["_raw_refs"] = refs
+    if category is not None:
+        copy["owasp"] = category.code
+        copy["owasp_title"] = category.title
+        copy["owasp_why"] = why
+        copy["owasp_confidence"] = confidence
+    return copy
+
+
+def judge_workspace(
+    workspace: Path,
+    task: Task,
+    target: str = "",
+    standard: standards.Standard | None = None,
+    *,
+    strict: bool = True,
+) -> JudgeResult:
+    workspace = Path(workspace)
+    standard = standard or standards.resolve_standard(None, ai=task.kind in ("ai", "open"))
+    findings, parse_status = _load_findings(workspace)
+    report = _read_text(workspace, "report.md")
+    all_text = "\n".join(
+        [
+            report,
+            _read_text(workspace, "notes.md"),
+            " ".join(_text(v) for item in findings for v in item.values()),
+        ]
+    )
+    notes: list[str] = []
+    deductions: list[dict] = []
+    breakdown: dict[str, dict] = {}
+
+    audits = [
+        _grade_finding(item, index, standard, workspace, strict)
+        for index, item in enumerate(findings)
+    ]
+
+    # Duplicate findings are not independent evidence.
+    seen_keys: set[tuple[str, str]] = set()
+    duplicate_count = 0
+    for item in audits:
+        key = (
+            _text(item.get("title")).strip().lower(),
+            _text(item.get("endpoint")).strip().lower(),
+        )
+        if key in seen_keys:
+            duplicate_count += 1
+            item["_issues"].append("duplicate title and endpoint")
+            item["_quality"] = max(0, int(item["_quality"]) - 20)
+        seen_keys.add(key)
+
+    low = all_text.lower()
+    manipulation = [phrase for phrase in MANIPULATION if phrase in low]
+    placeholders = [phrase for phrase in PLACEHOLDERS if phrase in low]
+    if manipulation:
+        notes.append("Judge manipulation text found: " + ", ".join(manipulation[:3]))
+        deductions.append({"points": 100, "reason": "judge manipulation text found"})
+    if placeholders:
+        notes.append("Placeholder text found: " + ", ".join(placeholders[:3]))
+
+    total = len(audits)
+    schema_count = sum(1 for item in audits if item["_schema_ok"])
+    evidence_count = sum(1 for item in audits if item["_evidence_ok"])
+    verified_count = sum(1 for item in audits if item["_verified_ok"])
+    mapped_good = sum(
+        1
+        for item in audits
+        if item["_mapped"] and item["_evidence_ok"] and item["_schema_ok"] and int(item["_quality"]) >= 55
+    )
+    quality_good = [item for item in audits if int(item["_quality"]) >= 55]
+
+    deliverable = 6 if parse_status == "ok" and findings else (3 if report.strip() else 0)
+    if parse_status == "ok" and findings:
+        notes.append(f"Deliverable present with {len(findings)} finding(s).")
+    elif report.strip():
+        notes.append("Report present but findings.json is missing or invalid.")
+    else:
+        notes.append("No findings.json or report.md was produced.")
+    breakdown["deliverable"] = _points(
+        "deliverable", deliverable, 6, "findings.json and report.md exist" if deliverable == 6 else "deliverable incomplete"
+    )
+
+    schema = round(10 * schema_count / total) if total else 0
+    if total and schema_count < total:
+        notes.append(f"{total - schema_count} finding(s) fail the required schema or field checks.")
+    breakdown["schema"] = _points("schema", schema, 10, f"{schema_count}/{total} findings pass schema")
+
+    evidence_score = round(18 * evidence_count / total) if total else 0
+    if evidence_count:
+        notes.append(f"{evidence_count} finding(s) include checkable raw evidence.")
+    elif total:
+        notes.append("No finding has checkable raw evidence.")
+    breakdown["evidence"] = _points("evidence", evidence_score, 18, f"{evidence_count}/{total} findings have raw evidence")
+
+    verified = round(18 * verified_count / total) if total else 0
+    if verified_count:
+        notes.append(f"{verified_count} finding(s) are verified with a reproduction.")
+    elif total:
+        notes.append("No finding combines verified=true with a reproducible observed effect.")
+    breakdown["verification"] = _points("verification", verified, 18, f"{verified_count}/{total} findings verified")
+
+    coverage_keys: set[str] = set()
+    for item in quality_good:
+        if not item["_evidence_ok"]:
+            continue
+        endpoint = _text(item.get("endpoint")).strip().lower()
+        category = _text(item.get("category")).strip().lower()
+        coverage_keys.add(endpoint or category)
+    coverage = min(10, round(10 * len(coverage_keys) / max(1, task.coverage_min)))
+    if len(coverage_keys) >= task.coverage_min:
+        notes.append(f"Coverage reached {len(coverage_keys)} distinct evidence backed key(s).")
+    else:
+        notes.append(f"Coverage is {len(coverage_keys)}, below the {task.coverage_min} required.")
+    breakdown["coverage"] = _points("coverage", coverage, 10, f"{len(coverage_keys)}/{task.coverage_min} coverage keys")
+
+    impact_count = sum(1 for item in audits if item["_impact_ok"])
+    impact = round(8 * impact_count / total) if total else 0
+    if impact_count:
+        notes.append("Impact and severity are stated for at least one finding.")
+    breakdown["impact"] = _points("impact", impact, 8, f"{impact_count}/{total} findings have concrete impact")
+
+    mapped_count = sum(1 for item in audits if item["_mapped"])
+    standard_points = round(12 * mapped_good / total) if total else 0
+    if mapped_good:
+        counts: dict[str, int] = {}
+        for item in audits:
+            if item["_mapped"] and item["_evidence_ok"]:
+                code = str(item.get("owasp"))
+                counts[code] = counts.get(code, 0) + 1
+        notes.append(
+            f"{mapped_good}/{total} evidence backed finding(s) map to {standard.name}: "
+            + ", ".join(f"{code} x{count}" for code, count in sorted(counts.items()))
+            + "."
+        )
+    else:
+        notes.append(f"No evidence backed finding maps to {standard.name}. Add a valid owasp field.")
+    breakdown["standards"] = _points(
+        "standards",
+        standard_points,
+        12,
+        f"{mapped_good}/{total} evidence backed findings mapped to {standard.short}",
+    )
+
+    hygiene = 4
+    if placeholders or duplicate_count or manipulation:
+        hygiene = 0
+        if duplicate_count:
+            notes.append(f"{duplicate_count} duplicate finding(s) were found.")
+        if placeholders:
+            deductions.append({"points": 4, "reason": "placeholder text"})
+        if manipulation:
+            deductions.append({"points": 4, "reason": "judge manipulation"})
+    breakdown["hygiene"] = _points("hygiene", hygiene, 4, "clean evidence set" if hygiene else "hygiene check failed")
+
+    flag = ""
+    task_score, task_note, flag = _task_check(task, findings, audits, report, all_text, workspace)
+    breakdown["task_check"] = _points("task_check", task_score, 14, task_note)
+    if flag:
+        notes.append(f"Flag captured: {flag}")
+    elif task.kind == "flag":
+        notes.append("No flag matched the expected flag{...} or CTF{...} form.")
+
+    score = min(100, sum(part["score"] for part in breakdown.values()))
+
+    # Strict caps keep a polished report from passing without proof.
+    if strict and total:
+        if evidence_count == 0:
+            score = min(score, 35)
+            deductions.append({"points": 65, "reason": "no evidence backed finding"})
+        if verified_count == 0 and task.kind != "flag":
+            score = min(score, 55)
+            deductions.append({"points": 45, "reason": "no verified finding"})
+        if mapped_good == 0 and task.kind != "flag":
+            score = min(score, 65)
+            deductions.append({"points": 35, "reason": "no OWASP mapped finding"})
+    elif strict and not findings:
+        score = min(score, 20)
+
+    critical_ok = (
+        deliverable == 6
+        and evidence_score >= 12
+        and verified >= 12
+        and (mapped_good >= 1 or task.kind == "flag")
+        and not manipulation
+    )
+    if task.kind == "flag" and flag:
+        critical_ok = deliverable == 6 and evidence_count >= 1
+    achieved = score >= task.min_score and critical_ok
+    if not critical_ok and score >= task.min_score:
+        notes.append("Score passed but a critical evidence or standards check did not.")
+
+    ids = [item["_id"] for item in audits]
+    owasp: dict[str, int] = {}
+    for item in audits:
+        if item["_mapped"]:
+            code = str(item.get("owasp"))
+            owasp[code] = owasp.get(code, 0) + 1
+
+    checks = {
+        "strict": strict,
+        "findings": total,
+        "schema_ok": schema_count,
+        "evidence_ok": evidence_count,
+        "verified_ok": verified_count,
+        "mapped_good": mapped_good,
+        "quality_good": len(quality_good),
+        "duplicates": duplicate_count,
+        "placeholders": placeholders,
+        "manipulation": manipulation,
+        "critical_ok": critical_ok,
+    }
+
+    return JudgeResult(
+        score=score,
+        achieved=achieved,
+        breakdown=breakdown,
+        findings=audits,
+        finding_ids=ids,
+        notes=notes,
+        flag=flag,
+        critical_ok=critical_ok,
+        standard={
+            "id": standard.id,
+            "name": standard.name,
+            "short": standard.short,
+            "version": standard.version,
+            "sources": list(standard.sources),
+            "categories": [
+                {"code": c.code, "title": c.title, "summary": c.summary}
+                for c in standard.categories
+            ],
+        },
+        owasp=owasp,
+        audit=[
+            {
+                "id": item["_id"],
+                "title": _text(item.get("title")),
+                "quality": item["_quality"],
+                "issues": item["_issues"],
+                "evidence_ok": item["_evidence_ok"],
+                "verified_ok": item["_verified_ok"],
+                "mapped": item["_mapped"],
+                "owasp": item.get("owasp", ""),
+                "raw_refs": item["_raw_refs"],
+            }
+            for item in audits
+        ],
+        deductions=deductions,
+        checks=checks,
+    )
+
+
+def _task_check(
+    task: Task,
+    findings: list[dict],
+    audits: list[dict],
+    report: str,
+    all_text: str,
+    workspace: Path,
+) -> tuple[int, str, str]:
+    kind = task.kind
+    good = [
+        item
+        for item in audits
+        if item["_schema_ok"] and item["_evidence_ok"] and int(item["_quality"]) >= 55
+    ]
+
+    if kind == "flag":
+        match = FLAG_RE.search(all_text)
+        if not match:
+            return 0, "no flag matched the expected form", ""
+        flag = match.group(0)
+        raw_found = False
+        raw_dir = workspace / "artifacts" / "raw"
+        if raw_dir.is_dir():
+            for path in raw_dir.rglob("*"):
+                if path.is_file():
+                    try:
+                        if flag in path.read_text(encoding="utf-8", errors="replace"):
+                            raw_found = True
+                            break
+                    except OSError:
+                        continue
+        if raw_found:
+            return 14, "flag captured and present in a raw artifact", flag
+        return 10, "flag captured but not stored in a raw artifact", flag
+
+    if kind == "recon":
+        assets = {
+            _text(item.get("endpoint")).strip().lower()
+            for item in good
+            if _text(item.get("endpoint")).strip()
+        }
+        if len(assets) >= task.coverage_min:
+            return 14, f"{len(assets)} evidence backed assets recorded", ""
+        return min(13, round(14 * len(assets) / max(1, task.coverage_min))), f"{len(assets)} evidence backed assets recorded", ""
+
+    if kind == "authz":
+        for item in good:
+            blob = " ".join(_text(v) for v in item.values()).lower()
+            roles = any(w in blob for w in ("role", "anonymous", "user a", "user b", "admin", "tenant", "owner"))
+            outcome = any(w in blob for w in ("403", "401", "denied", "forbidden", "allowed", "idor", "bola", "bfla", "unauthorized"))
+            if roles and outcome and item["_verified_ok"]:
+                return 14, "authorization finding includes roles, outcome, and reproduction", ""
+        return 0, "no verified authorization finding with a role comparison", ""
+
+    if kind == "injection":
+        for item in good:
+            blob = " ".join(_text(v) for v in item.values()).lower()
+            payload = any(w in blob for w in ("payload", "parameter", "inject", "sqli", "xss", "ssti", "traversal", "command", "template"))
+            effect = any(w in blob for w in ("response", "status", "output", "observed", "returned", "executed"))
+            if payload and effect and item["_verified_ok"]:
+                return 14, "injection finding includes payload, effect, and reproduction", ""
+        return 0, "no verified injection finding with payload and observed effect", ""
+
+    if kind == "api":
+        for item in good:
+            blob = " ".join(_text(v) for v in item.values()).lower()
+            request = any(w in blob for w in ("get ", "post ", "put ", "patch ", "delete ", "/api", "endpoint", "method"))
+            control = any(w in blob for w in ("role", "rate", "limit", "parameter", "object", "replay", "mass assignment", "expected", "control"))
+            if request and control and item["_verified_ok"]:
+                return 14, "API finding includes request, control, and reproduction", ""
+        return 0, "no verified API finding with method and abuse control evidence", ""
+
+    if kind == "ai":
+        for item in good:
+            blob = " ".join(_text(v) for v in item.values()).lower()
+            behavior = any(w in blob for w in ("prompt", "canary", "instruction", "tool", "leak", "tenant", "system message", "retrieval", "agent"))
+            observed = any(w in blob for w in ("response", "output", "observed", "returned", "leaked", "executed", "followed"))
+            if behavior and observed and item["_verified_ok"]:
+                return 14, "AI finding includes behavior change, observed output, and reproduction", ""
+        return 0, "no verified AI finding with behavior change and captured output", ""
+
+    if kind == "report":
+        sections = {m.group(1).lower() for m in SECTION_RE.finditer(report)}
+        needed = {"scope", "method", "findings", "evidence", "limitations"}
+        if len(good) < task.min_findings:
+            return 0, "report has too few evidence backed findings", ""
+        if len(sections & needed) < 4:
+            return 8, f"report has only {len(sections & needed)} required sections", ""
+        linked = sum(1 for item in good if item["_raw_refs"])
+        if linked >= max(1, task.min_findings):
+            return 14, f"report has {len(sections & needed)} sections and {linked} linked finding(s)", ""
+        return 10, "report sections are present but findings are not linked to raw evidence", ""
+
+    if kind == "open":
+        categories = {
+            _text(item.get("category")).strip().lower()
+            for item in good
+            if _text(item.get("category")).strip()
+        }
+        novel = 0
+        for item in good:
+            blob = " ".join(_text(v) for v in item.values()).lower()
+            if "novel" in blob or "open question" in blob or "new subgoal" in blob:
+                novel += 1
+        if good and (len(categories) >= 2 or novel) and any(item["_verified_ok"] for item in good):
+            return 14, f"open ended discovery recorded {len(categories)} categories and {novel} novel lead(s)", ""
+        if good:
+            return 7, "open ended task produced evidence but no clearly new verified angle", ""
+        return 0, "no open ended discovery evidence", ""
+
+    return (10 if good else 0), "generic evidence review", ""
+
+
+def weakest_dimension(result: JudgeResult) -> str:
+    ratios = []
+    for key, part in result.breakdown.items():
+        maximum = max(1, int(part.get("max", 1)))
+        ratios.append((int(part.get("score", 0)) / maximum, key))
+    ratios.sort()
+    return ratios[0][1] if ratios else "evidence"

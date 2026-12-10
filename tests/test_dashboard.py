@@ -1,0 +1,38 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from oh2 import dashboard, standards
+from oh2.domains import Task
+from oh2.store import RunStore
+
+
+class DashboardTests(unittest.TestCase):
+    def test_empty_dashboard_has_monitoring_and_live_server_shell(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = RunStore(tmp)
+            task = Task(id="recon", title="Recon", objective="test", focus="surface", kind="recon")
+            store.create(run_id="run-empty", spec={"domain": "test", "k": 0}, tasks=[task], target={"raw": "lab://x"})
+            path = dashboard.render(store, "run-empty")
+            html = path.read_text(encoding="utf-8")
+            self.assertIn("Monitoring", html)
+            self.assertIn("Download reasoning JSON", html)
+            self.assertIn("Project profile", html)
+            self.assertIn("OWASP coverage", html)
+            self.assertNotIn("\u2014", html)
+            self.assertNotIn("\u2013", html)
+            data = json.loads((path.parent / "dashboard.json").read_text())
+            self.assertEqual(data["currentRunId"], "run-empty")
+            self.assertIn("web2025", data["catalogs"])
+
+    def test_standard_catalogs_are_not_constant(self) -> None:
+        self.assertEqual(standards.standard_for_domain("web-api").id, "web2025")
+        self.assertEqual(standards.standard_for_domain("ai-security").id, "llm2025")
+        self.assertEqual(standards.standard_for_domain("ai-security", "llm2026").id, "llm2026")
+
+
+if __name__ == "__main__":
+    unittest.main()

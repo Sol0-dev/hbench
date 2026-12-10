@@ -1,0 +1,348 @@
+"""Read only MCP server for hbench runs.
+
+Tools expose the run ledger, model reasoning, findings, harness, and monitor
+URL. The benchmark writes the ledger. This server never starts a benchmark and
+never edits another MCP server.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from . import config
+from .dashboard import server_status
+from .store import RunStore
+
+PROTOCOL = "2025-06-18"
+
+TOOLS = [
+    {
+        "name": "hbench_runs",
+        "description": "List benchmark runs with status, domain, target, model, k, and score.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "hbench_status",
+        "description": "Show one run status, overall metrics, per task state, and live step.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"run_id": {"type": "string", "description": "Run id, defaults to latest"}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "hbench_events",
+        "description": "Return the benchmark step ledger for a run.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "run_id": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 500},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "hbench_ledger",
+        "description": "Read hbench-ledger.jsonl with reasoning summaries and tool data.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "run_id": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 500},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "hbench_reasoning",
+        "description": "Return model reasoning captured for each attempt, optionally filtered by task.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "run_id": {"type": "string"},
+                "task": {"type": "string"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "hbench_findings",
+        "description": "Return strict judge findings and the evidence audit for a run.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "run_id": {"type": "string"},
+                "task": {"type": "string"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "hbench_harness",
+        "description": "Return the adopted harness, harness history, and adoption paths for a run.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"run_id": {"type": "string"}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "hbench_library",
+        "description": "Return the improvement library entries, adopted harnesses, and lessons for a run.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"run_id": {"type": "string"}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "hbench_monitor",
+        "description": "Return the live dashboard URL and local dashboard files for a run.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"run_id": {"type": "string"}},
+            "additionalProperties": False,
+        },
+    },
+]
+
+
+def _store() -> RunStore:
+    return RunStore(config.DEFAULT_RUNS_DIR)
+
+
+def _runs(store: RunStore) -> list[dict]:
+    return store.list()
+
+
+def _run_id(store: RunStore, requested: Any) -> str:
+    if requested:
+        return str(requested)
+    runs = _runs(store)
+    if not runs:
+        raise ValueError("no benchmark runs found")
+    return str(runs[0]["id"])
+
+
+def _doc(store: RunStore, run_id: str) -> dict:
+    return store.load(run_id)
+
+
+def _summary(doc: dict) -> dict:
+    run = doc.get("run", {})
+    return {
+        "id": run.get("id"),
+        "status": doc.get("status"),
+        "domain": run.get("domain"),
+        "target": run.get("target"),
+        "model": run.get("model"),
+        "engine": run.get("engine"),
+        "k": run.get("k"),
+        "selection": run.get("selection"),
+        "standard": run.get("standard_name"),
+        "overall": doc.get("overall", {}),
+        "live": doc.get("live", {}),
+        "adoption": doc.get("adoption", {}),
+        "created_at": doc.get("created_at"),
+        "finished_at": doc.get("finished_at"),
+    }
+
+
+def call_tool(name: str, arguments: dict) -> dict:
+    store = _store()
+    if name == "hbench_runs":
+        return {"runs": [_summary(_doc(store, run["id"])) for run in _runs(store)]}
+    if name == "hbench_status":
+        doc = _doc(store, _run_id(store, arguments.get("run_id")))
+        return {
+            **_summary(doc),
+            "tasks": [
+                {
+                    "task_id": task.get("task_id"),
+                    "title": task.get("title"),
+                    "status": task.get("status"),
+                    "best_score": task.get("best_score"),
+                    "achieved": task.get("achieved"),
+                    "best_k": task.get("best_k"),
+                    "owasp": task.get("owasp", {}),
+                    "time_to_achieve_s": task.get("time_to_achieve_s"),
+                    "cumulative_s": task.get("cumulative_s"),
+                }
+                for task in doc.get("tasks", [])
+            ],
+        }
+    if name == "hbench_events":
+        doc = _doc(store, _run_id(store, arguments.get("run_id")))
+        limit = int(arguments.get("limit") or 100)
+        return {"run_id": doc.get("run", {}).get("id"), "events": doc.get("events", [])[-limit:]}
+    if name == "hbench_ledger":
+        doc = _doc(store, _run_id(store, arguments.get("run_id")))
+        path = store.dir(doc.get("run", {}).get("id")) / "hbench-ledger.jsonl"
+        limit = int(arguments.get("limit") or 200)
+        rows = []
+        if path.is_file():
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines()[-limit:]:
+                try:
+                    rows.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+        return {"run_id": doc.get("run", {}).get("id"), "ledger": str(path), "events": rows}
+    if name == "hbench_reasoning":
+        doc = _doc(store, _run_id(store, arguments.get("run_id")))
+        task_filter = arguments.get("task")
+        rows = []
+        for task in doc.get("tasks", []):
+            if task_filter and task.get("task_id") != task_filter:
+                continue
+            for attempt in task.get("attempts", []):
+                rows.append(
+                    {
+                        "task_id": task.get("task_id"),
+                        "k": attempt.get("k"),
+                        "candidate": attempt.get("candidate"),
+                        "score": attempt.get("score"),
+                        "status": attempt.get("status"),
+                        "reasoning": attempt.get("reasoning", []),
+                        "transcript": attempt.get("transcript", []),
+                    }
+                )
+        return {"run_id": doc.get("run", {}).get("id"), "attempts": rows}
+    if name == "hbench_findings":
+        doc = _doc(store, _run_id(store, arguments.get("run_id")))
+        task_filter = arguments.get("task")
+        rows = []
+        for task in doc.get("tasks", []):
+            if task_filter and task.get("task_id") != task_filter:
+                continue
+            for attempt in task.get("attempts", []):
+                judge = attempt.get("judge", {})
+                rows.append(
+                    {
+                        "task_id": task.get("task_id"),
+                        "k": attempt.get("k"),
+                        "candidate": attempt.get("candidate"),
+                        "score": attempt.get("score"),
+                        "achieved": attempt.get("achieved"),
+                        "findings": judge.get("findings", []),
+                        "audit": judge.get("audit", []),
+                        "deductions": judge.get("deductions", []),
+                        "checks": judge.get("checks", {}),
+                    }
+                )
+        return {"run_id": doc.get("run", {}).get("id"), "attempts": rows}
+    if name == "hbench_harness":
+        doc = _doc(store, _run_id(store, arguments.get("run_id")))
+        return {
+            "run_id": doc.get("run", {}).get("id"),
+            "adoption": doc.get("adoption", {}),
+            "tasks": [
+                {
+                    "task_id": task.get("task_id"),
+                    "best_score": task.get("best_score"),
+                    "best_harness": task.get("best_harness", {}),
+                    "best_assets": task.get("best_assets", {}),
+                    "harness_history": task.get("harness_history", []),
+                }
+                for task in doc.get("tasks", [])
+            ],
+        }
+    if name == "hbench_library":
+        doc = _doc(store, _run_id(store, arguments.get("run_id")))
+        run_id = doc.get("run", {}).get("id")
+        root = store.dir(run_id) / "improvement"
+        index = root / "INDEX.md"
+        entries = []
+        for path in sorted((root / "harnesses").glob("*/harness.json")) if (root / "harnesses").is_dir() else []:
+            try:
+                entries.append(json.loads(path.read_text(encoding="utf-8")))
+            except (OSError, json.JSONDecodeError):
+                continue
+        return {
+            "run_id": run_id,
+            "index": str(index),
+            "index_text": index.read_text(encoding="utf-8", errors="replace") if index.is_file() else "",
+            "entries": entries,
+        }
+    if name == "hbench_monitor":
+        doc = _doc(store, _run_id(store, arguments.get("run_id")))
+        run_id = doc.get("run", {}).get("id")
+        status = server_status(store)
+        return {
+            "run_id": run_id,
+            "url": status.get("url") if status.get("running") else "",
+            "local": status.get("local") if status.get("running") else "",
+            "dashboard_html": str(store.root / "index.html"),
+            "dashboard_json": str(store.root / "dashboard.json"),
+            "server_running": bool(status.get("running")),
+        }
+    raise ValueError(f"unknown tool: {name}")
+
+
+def handle(request: dict) -> dict | None:
+    method = request.get("method")
+    request_id = request.get("id")
+    if request_id is None and method and method.startswith("notifications/"):
+        return None
+    if method == "initialize":
+        return {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "result": {
+                "protocolVersion": PROTOCOL,
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "hbench", "version": config.VERSION},
+            },
+        }
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": request_id, "result": {}}
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": TOOLS}}
+    if method == "tools/call":
+        params = request.get("params") or {}
+        name = str(params.get("name"))
+        arguments = params.get("arguments") or {}
+        try:
+            payload = call_tool(name, arguments)
+            text = json.dumps(payload, indent=2, ensure_ascii=False)
+            return {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "result": {"content": [{"type": "text", "text": text}], "isError": False},
+            }
+        except Exception as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "result": {"content": [{"type": "text", "text": str(exc)}], "isError": True},
+            }
+    if method == "resources/list":
+        return {"jsonrpc": "2.0", "id": request_id, "result": {"resources": []}}
+    return {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "error": {"code": -32601, "message": f"method not found: {method}"},
+    }
+
+
+def main() -> int:
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            request = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        response = handle(request)
+        if response is not None:
+            sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

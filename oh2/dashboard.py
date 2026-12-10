@@ -1,0 +1,291 @@
+"""Static, dependency free dashboard rendering."""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from . import config, standards
+from .store import RunStore, now_iso
+
+
+def _assets() -> tuple[str, str, str]:
+    css = (config.ASSETS / "dashboard.css").read_text(encoding="utf-8")
+    js = (config.ASSETS / "dashboard.js").read_text(encoding="utf-8")
+    html = (config.ASSETS / "dashboard.html").read_text(encoding="utf-8")
+    return css, js, html
+
+
+def _safe_json(doc: dict) -> str:
+    text = json.dumps(doc, ensure_ascii=False, separators=(",", ":"))
+    return text.replace("</", "<\\/")
+
+
+def build_data(store: RunStore, current: str | None = None) -> dict:
+    runs = []
+    for path in sorted(store.root.glob("*/results.json")):
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        meta = doc.get("run", {})
+        meta = dict(meta)
+        meta["status"] = doc.get("status", "unknown")
+        meta["overall"] = doc.get("overall", {})
+        meta["tasks"] = doc.get("tasks", [])
+        meta["target_info"] = doc.get("target", {})
+        meta["created_at"] = doc.get("created_at", "")
+        meta["finished_at"] = doc.get("finished_at", "")
+        meta["events"] = doc.get("events", [])[-80:]
+        meta["mcp"] = doc.get("mcp", {})
+        meta["adoption"] = doc.get("adoption", {})
+        meta["improvement"] = doc.get("improvement", {})
+        meta["live"] = doc.get("live", {})
+        run_dir = store.dir(meta.get("id", ""))
+        visible = [
+            "AGENTS.md with the refined harness",
+            "task.json input fields: id, title, objective, kind, k, candidate, harness",
+            "prompt.txt",
+            "its own artifacts/ and artifacts/raw/",
+            "history/previous-steps.md, exact prior tool commands",
+            "history/previous-scores.md, prior scores and judge notes",
+            "history/other-runs.md, run summaries only",
+            "history/sandbox-check.txt, sandbox probe output",
+            "FLAGS.md and adopted AGENTS.md captured flags, only after adoption",
+        ]
+        hidden = [
+            "attempt.json for any attempt",
+            "full judge audit and finding objects",
+            "raw prior findings and raw tool responses",
+            "other run directory contents",
+            "run results.json and sweep records",
+            "improvement library raw evidence",
+            "adoption internals and generated asset source outside its workspace",
+            "the bubblewrap wrapper outside the workspace",
+            "captured flags during benchmark rounds, before adoption",
+        ]
+        sandbox = []
+        history_files = []
+        for path in sorted(run_dir.glob("tasks/*/k*/history/*"))[:80]:
+            if not path.is_file():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")[:6000]
+            except OSError:
+                continue
+            item = {"path": str(path.relative_to(run_dir)), "content": text}
+            if path.name == "sandbox-check.txt":
+                sandbox.append(item)
+            else:
+                history_files.append(item)
+        meta["visibility"] = {
+            "admin": True,
+            "agent_can_see": visible,
+            "agent_cannot_see": hidden,
+            "sandbox_checks": sandbox[-12:],
+            "history_files": history_files[-24:],
+        }
+        runs.append(meta)
+    runs.sort(key=lambda r: r.get("created_at", ""), reverse=True)
+    if current is None:
+        current = runs[0]["id"] if runs else None
+    catalogs = {
+        key: {category.code: category.title for category in standard.categories}
+        for key, standard in standards.CATALOGS.items()
+    }
+    return {
+        "schema": config.SCHEMA,
+        "generatedAt": now_iso(),
+        "currentRunId": current,
+        "catalogs": catalogs,
+        "runs": runs,
+    }
+
+
+def render(store: RunStore, current: str | None = None, *, write_index: bool = True) -> Path:
+    css, js, html = _assets()
+    data = build_data(store, current)
+    title = "Harness2 for OpenCode | Benchmark dashboard"
+    page = (
+        html.replace("__HBENCH_CSS__", css)
+        .replace("__HBENCH_JS__", js)
+        .replace("__HBENCH_DATA__", _safe_json(data))
+        .replace("__HBENCH_TITLE__", title)
+        .replace("__HBENCH_TIME__", data["generatedAt"])
+        .replace("__HBENCH_VERSION__", config.VERSION)
+    )
+    # One global template for every run. A bench never writes its own UI.
+    path = store.root / "index.html"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(page, encoding="utf-8")
+    payload = build_data(store, current)
+    (store.root / "dashboard.json").write_text(
+        json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+    )
+    return path
+
+
+def lan_ip() -> str:
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.connect(("8.8.8.8", 80))
+        address = sock.getsockname()[0]
+        sock.close()
+        return address
+    except OSError:
+        return "127.0.0.1"
+
+
+def urls(host: str, port: int) -> dict:
+    local = f"http://127.0.0.1:{port}/index.html"
+    shown = host if host not in ("0.0.0.0", "::") else "0.0.0.0"
+    return {
+        "local": local,
+        "bind": f"http://{shown}:{port}/index.html",
+        "lan": f"http://{lan_ip()}:{port}/index.html",
+    }
+
+
+def serve(
+    store: RunStore,
+    *,
+    host: str = "0.0.0.0",
+    port: int = 8787,
+    open_browser: bool = False,
+) -> None:
+    render(store)
+    handler = lambda *args, **kwargs: SimpleHTTPRequestHandler(*args, directory=str(store.root), **kwargs)  # noqa: E731
+    server = ThreadingHTTPServer((host, port), handler)
+    links = urls(host, port)
+    print(f"dashboard bind: {links['bind']}")
+    print(f"dashboard local: {links['local']}")
+    print(f"dashboard LAN:   {links['lan']}")
+    print("local prototype only. The server has no authentication. Use it on a trusted network.")
+    print("press Ctrl+C to stop")
+    meta = {
+        "pid": os.getpid(),
+        "host": host,
+        "port": port,
+        "url": links["lan"],
+        "local": links["local"],
+        "started": now_iso(),
+    }
+    (store.root / ".server.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    if open_browser:
+        threading.Timer(0.4, lambda: webbrowser.open(links["local"])).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nstopped")
+    finally:
+        server.server_close()
+        (store.root / ".server.json").unlink(missing_ok=True)
+
+
+def _health(url: str, timeout: float = 1.0) -> bool:
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            return response.status == 200
+    except Exception:
+        return False
+
+
+def start_background(
+    store: RunStore,
+    *,
+    host: str = "0.0.0.0",
+    port: int = 8787,
+) -> dict:
+    status = server_status(store)
+    if status.get("running"):
+        return status
+    render(store)
+    log_path = store.root / ".server.log"
+    log = log_path.open("a", encoding="utf-8")
+    argv = [
+        sys.executable,
+        str(config.REPO_DIR / "hbench.py"),
+        "dashboard",
+        "--serve",
+        "--host",
+        host,
+        "--port",
+        str(port),
+        "--runs-dir",
+        str(store.root),
+    ]
+    proc = subprocess.Popen(
+        argv,
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+        env=dict(os.environ),
+    )
+    links = urls(host, port)
+    meta = {
+        "pid": proc.pid,
+        "host": host,
+        "port": port,
+        "url": links["lan"],
+        "local": links["local"],
+        "started": now_iso(),
+        "log": str(log_path),
+    }
+    (store.root / ".server.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    for _ in range(30):
+        if _health(links["local"]):
+            break
+        time.sleep(0.15)
+    meta["running"] = _health(links["local"])
+    return meta
+
+
+def server_status(store: RunStore) -> dict:
+    path = store.root / ".server.json"
+    if not path.is_file():
+        return {"running": False}
+    try:
+        meta = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"running": False}
+    pid = int(meta.get("pid", 0))
+    alive = False
+    if pid:
+        try:
+            os.kill(pid, 0)
+            alive = True
+        except OSError:
+            alive = False
+    meta["running"] = alive and _health(meta.get("local", ""))
+    return meta
+
+
+def stop_background(store: RunStore) -> dict:
+    meta = server_status(store)
+    if not meta.get("running"):
+        return {"stopped": False, "message": "no dashboard server is running"}
+    pid = int(meta.get("pid", 0))
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except OSError:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    for _ in range(20):
+        if not server_status(store).get("running"):
+            break
+        time.sleep(0.1)
+    (store.root / ".server.json").unlink(missing_ok=True)
+    return {"stopped": True, "message": f"stopped dashboard server pid {pid}"}
