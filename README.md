@@ -116,9 +116,10 @@ dashboard before the baseline run and updates it after every attempt and round.
 - `target: ...` sets the target.
 - `all task` runs the whole domain task list and leaves goals undefined.
 - `task: 3` selects the first three tasks from the domain.
-- `goal: "..."` defines the user goal and is added to each selected task.
+- `goal: "..."` is a description or hint added to each selected task.
+- `goal` never sets the number of tasks.
 - `-k 2` sets two refinement rounds.
-- If `goal` is supplied without a task count, it becomes one custom task.
+- Without `task: N` or `all task`, the domain task list is used.
 
 ## Selection
 
@@ -287,7 +288,8 @@ clean. Only a proposed harness can carry a general lesson forward.
 
 ## Live dashboard
 
-Every run starts a local prototype server on `0.0.0.0:8787` by default.
+Every run starts a local prototype server on `0.0.0.0:8787` and a Cloudflare
+quick tunnel with a random `trycloudflare.com` domain by default.
 
 ```text
 http://127.0.0.1:8787/index.html
@@ -297,7 +299,10 @@ http://<lan-ip>:8787/index.html
 | Command | Purpose |
 |---|---|
 | `hbench serve status` | Show the server URL |
-| `hbench serve stop` | Stop the server |
+| `hbench serve stop` | Stop the server and tunnel |
+| `hbench tunnel status` | Show the public tunnel URL |
+| `hbench tunnel start` | Start a quick tunnel manually |
+| `hbench tunnel stop` | Stop the tunnel |
 | `hbench dashboard --serve` | Run the server in the foreground |
 | `hbench dashboard latest --no-serve` | Render only |
 | `hbench delete <run> --yes` | Delete one specific run |
@@ -339,6 +344,10 @@ hbench delete --all --yes
 ```
 
 The `/hbench` prompt command does not delete runs.
+
+The tunnel is public. Anyone with the random URL can view the dashboard.
+Admin actions such as delete and run control remain localhost only. Use
+`--no-tunnel` when the dashboard must stay private.
 
 The visual style is neutral and minimal: flat surfaces, thin borders, one blue
 data accent, small corner radii, no decorative gradients, and readable text.

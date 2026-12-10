@@ -109,6 +109,7 @@ def build_data(store: RunStore, current: str | None = None) -> dict:
         "generatedAt": now_iso(),
         "currentRunId": current,
         "catalogs": catalogs,
+        "tunnel": tunnel_status(store),
         "runs": runs,
     }
 
@@ -347,6 +348,85 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         super().log_message(fmt, *args)
 
 
+def tunnel_status(store: RunStore) -> dict:
+    path = store.root / ".tunnel.json"
+    if not path.is_file():
+        return {"running": False}
+    try:
+        meta = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"running": False}
+    pid = int(meta.get("pid", 0))
+    alive = False
+    if pid:
+        try:
+            os.kill(pid, 0)
+            alive = True
+        except OSError:
+            alive = False
+    meta["running"] = alive
+    return meta
+
+
+def start_tunnel(store: RunStore, port: int = 8787, *, timeout: int = 30) -> dict:
+    status = tunnel_status(store)
+    if status.get("running"):
+        return status
+    binary = shutil.which("cloudflared") or str(Path.home() / ".local" / "bin" / "cloudflared")
+    if not Path(binary).is_file():
+        return {"running": False, "error": "cloudflared is not installed", "url": ""}
+    log_path = store.root / ".tunnel.log"
+    log = log_path.open("w", encoding="utf-8")
+    proc = subprocess.Popen(
+        [binary, "tunnel", "--url", f"http://127.0.0.1:{port}", "--no-autoupdate"],
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+        env=dict(os.environ),
+    )
+    url = ""
+    for _ in range(max(1, timeout * 2)):
+        time.sleep(0.5)
+        try:
+            text = log_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+        match = re.search(r"https://[-a-z0-9]+\.trycloudflare\.com", text)
+        if match:
+            url = match.group(0)
+            break
+        if proc.poll() is not None:
+            break
+    meta = {
+        "pid": proc.pid,
+        "port": port,
+        "url": url,
+        "local": f"http://127.0.0.1:{port}/index.html",
+        "started": now_iso(),
+        "log": str(log_path),
+        "running": bool(url) and proc.poll() is None,
+    }
+    (store.root / ".tunnel.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    return meta
+
+
+def stop_tunnel(store: RunStore) -> dict:
+    meta = tunnel_status(store)
+    pid = int(meta.get("pid", 0))
+    if not pid or not meta.get("running"):
+        (store.root / ".tunnel.json").unlink(missing_ok=True)
+        return {"stopped": False, "message": "no tunnel is running"}
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except OSError:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    (store.root / ".tunnel.json").unlink(missing_ok=True)
+    return {"stopped": True, "message": f"stopped tunnel pid {pid}"}
+
+
 def lan_ip() -> str:
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -374,6 +454,7 @@ def serve(
     host: str = "0.0.0.0",
     port: int = 8787,
     open_browser: bool = False,
+    tunnel: bool = True,
 ) -> None:
     render(store)
     handler = lambda *args, **kwargs: DashboardHandler(*args, store=store, **kwargs)  # noqa: E731
@@ -383,6 +464,10 @@ def serve(
     print(f"dashboard local: {links['local']}")
     print(f"dashboard LAN:   {links['lan']}")
     print("local prototype only. The server has no authentication. Use it on a trusted network.")
+    if tunnel:
+        public = start_tunnel(store, port)
+        if public.get("url"):
+            print(f"public:  {public['url']}")
     print("press Ctrl+C to stop")
     meta = {
         "pid": os.getpid(),
@@ -401,6 +486,7 @@ def serve(
         print("\nstopped")
     finally:
         server.server_close()
+        stop_tunnel(store)
         (store.root / ".server.json").unlink(missing_ok=True)
 
 
@@ -419,6 +505,7 @@ def start_background(
     *,
     host: str = "0.0.0.0",
     port: int = 8787,
+    tunnel: bool = True,
 ) -> dict:
     status = server_status(store)
     if status.get("running"):
@@ -461,6 +548,8 @@ def start_background(
             break
         time.sleep(0.15)
     meta["running"] = _health(links["local"])
+    if tunnel:
+        meta["tunnel"] = start_tunnel(store, port)
     return meta
 
 
@@ -487,6 +576,7 @@ def server_status(store: RunStore) -> dict:
 def stop_background(store: RunStore) -> dict:
     meta = server_status(store)
     if not meta.get("running"):
+        stop_tunnel(store)
         return {"stopped": False, "message": "no dashboard server is running"}
     pid = int(meta.get("pid", 0))
     try:
@@ -500,5 +590,6 @@ def stop_background(store: RunStore) -> dict:
         if not server_status(store).get("running"):
             break
         time.sleep(0.1)
+    stop_tunnel(store)
     (store.root / ".server.json").unlink(missing_ok=True)
     return {"stopped": True, "message": f"stopped dashboard server pid {pid}"}

@@ -27,6 +27,22 @@ class IntentTests(unittest.TestCase):
         self.assertEqual(parsed["selection"], "all")
         self.assertEqual(parsed["k"], 1)
 
+    def test_goal_is_a_hint_not_a_task_count(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = subprocess.run(
+                [
+                    sys.executable, str(ENTRY), "run", "--engine", "mock", "--no-scan",
+                    "--target", "lab://x", "--intent",
+                    'domain "AI Security Researcher" goal: "prompt injection" -k 1',
+                    "--dry-run", "--no-serve", "--runs-dir", tmp,
+                ],
+                cwd=str(REPO), capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            doc = json.loads(next(Path(tmp).glob("*/results.json")).read_text())
+            self.assertEqual(len(doc["tasks"]), 4)
+            self.assertTrue(all("prompt injection" in task["title"].lower() for task in doc["tasks"]))
+
     def test_task_number_generates_that_many_tasks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc = subprocess.run(

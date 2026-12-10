@@ -79,7 +79,8 @@ Run a baseline only:
 
 ## 5. Open the dashboard
 
-Every run starts a local prototype server on `0.0.0.0:8787` and prints a URL:
+Every run starts a local prototype server plus a Cloudflare quick tunnel with a
+random `trycloudflare.com` domain. It prints local, LAN, and public URLs.
 
 ```text
 http://127.0.0.1:8787/index.html
@@ -95,7 +96,10 @@ To start or stop it manually:
 hbench dashboard latest --serve
 hbench serve status
 hbench serve stop
+hbench tunnel status
 ```
+
+Use `--no-tunnel` if you want the dashboard private.
 
 ## 6. Use the hbench MCP
 

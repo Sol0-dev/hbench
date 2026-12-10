@@ -216,10 +216,9 @@ def _pick(explicit, parsed, key, default=None):
 def _resolve_tasks(args, parsed, domain: DomainPack, profile: discovery.ProjectProfile | None = None) -> list[Task]:
     """Build the task list for this run.
 
-    Number of tasks is independent from the goal text. A prompt such as
-    ``task: 3 goal: "test auth"`` selects the first three domain tasks and adds
-    the goal as context to each. ``all task`` selects the whole domain suite.
-    A goal without a task count becomes its own custom task.
+    Task count and goal hint are separate. ``task: 3`` selects three tasks.
+    ``all task`` selects the domain suite. ``goal: "..."`` only adds a hint to
+    the selected tasks. It never sets the task count.
     """
     task_ids = args.task or []
     selection = getattr(args, "selection", None) or parsed.get("selection")
@@ -231,52 +230,41 @@ def _resolve_tasks(args, parsed, domain: DomainPack, profile: discovery.ProjectP
             raw_goals.extend(g for g in re.split(r"[,\n;]|\band\b", source) if g.strip())
         else:
             raw_goals.extend(str(g) for g in source if str(g).strip())
-    if not raw_goals and profile is not None and selection != "all":
+    if not raw_goals and profile is not None:
         raw_goals = list(profile.suggested_goals)
     goal_text = raw_goals[0] if raw_goals else ""
 
+    base = list(domain.tasks)
     if task_ids:
         tasks = select_tasks(domain, task_ids=task_ids)
     elif selection == "all":
-        tasks = list(domain.tasks)
+        tasks = base
+    elif selection in ("one", "specific"):
+        chosen = match_task(domain, goal_text) if goal_text else None
+        tasks = [chosen] if chosen else base[:1]
     elif cap is not None and cap > 0:
-        base = list(domain.tasks)[:cap]
-        tasks = []
-        for focus in base:
-            if not goal_text:
-                tasks.append(focus)
-            else:
-                tasks.append(
-                    Task(
-                        id=focus.id,
-                        title=f"{focus.title} | {goal_text}",
-                        objective=f"{goal_text}. {focus.objective}",
-                        focus=focus.focus,
-                        kind=focus.kind,
-                        min_findings=focus.min_findings,
-                        min_score=focus.min_score,
-                        coverage_min=focus.coverage_min,
-                        aliases=(goal_text.lower(), *focus.aliases),
-                        hint=f"User goal: {goal_text}",
-                    )
-                )
-    elif raw_goals:
-        tasks = []
-        seen = set()
-        custom_index = 1
-        for goal in raw_goals:
-            specific = bool(re.search(r"\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b", goal, re.I)) or "/" in goal
-            matched = None if specific else match_task(domain, goal)
-            if matched is not None:
-                item = matched
-            else:
-                item = make_custom_task(goal, custom_index)
-                custom_index += 1
-            if item.id not in seen:
-                tasks.append(item)
-                seen.add(item.id)
+        tasks = base[:cap]
     else:
-        tasks = list(domain.tasks)
+        tasks = base
+
+    if goal_text:
+        hinted = []
+        for focus in tasks:
+            hinted.append(
+                Task(
+                    id=focus.id,
+                    title=f"{focus.title} | {goal_text}",
+                    objective=f"{goal_text}. {focus.objective}",
+                    focus=focus.focus,
+                    kind=focus.kind,
+                    min_findings=focus.min_findings,
+                    min_score=focus.min_score,
+                    coverage_min=focus.coverage_min,
+                    aliases=(goal_text.lower(), *focus.aliases),
+                    hint=f"User goal hint: {goal_text}",
+                )
+            )
+        tasks = hinted
 
     if selection in ("one", "specific"):
         tasks = tasks[:1]
@@ -480,9 +468,13 @@ def _run_from_args(args, intent: str) -> int:
             store,
             host=getattr(args, "host", "0.0.0.0"),
             port=getattr(args, "port", 8787),
+            tunnel=getattr(args, "tunnel", True),
         )
         print(f"live:      {server.get('url', 'http://127.0.0.1:8787/index.html')}")
         print(f"local:     {server.get('local', 'http://127.0.0.1:8787/index.html')}")
+        tunnel = server.get("tunnel") or {}
+        if tunnel.get("url"):
+            print(f"public:    {tunnel['url']}")
 
     ledger = HBenchLedger(store.dir(run_id), run_id)
     doc = store.load(run_id)
@@ -881,7 +873,7 @@ def cmd_demo(args) -> int:
         "up": False, "exec_cmd": None, "run_id": None, "resume": None,
         "dry_run": False, "keep_up": False, "open": False, "intent": None,
         "no_scan": True, "no_refine": False, "refine": "auto", "max_minutes": DEFAULT_MAX_MINUTES,
-        "serve": True, "host": "0.0.0.0", "port": 8787, "selection": "auto",
+        "serve": True, "host": "0.0.0.0", "port": 8787, "selection": "auto", "tunnel": True,
         "no_open_ended": False, "adopt": None, "proposer": "auto", "flags": "all", "flag_task": None,
     }
     for key, value in defaults.items():
@@ -987,6 +979,26 @@ def cmd_running(args) -> int:
     return cmd_list(args)
 
 
+def cmd_tunnel(args) -> int:
+    store = RunStore(args.runs_dir or config.DEFAULT_RUNS_DIR)
+    if args.action == "start":
+        meta = dash.start_tunnel(store, args.port)
+        if meta.get("url"):
+            print(f"public: {meta['url']}")
+        else:
+            print("tunnel failed: " + str(meta.get("error") or "see .tunnel.log"))
+        return 0 if meta.get("running") else 1
+    if args.action == "stop":
+        print(dash.stop_tunnel(store)["message"])
+        return 0
+    meta = dash.tunnel_status(store)
+    print(f"running: {meta.get('running')}")
+    if meta.get("running"):
+        print(f"url: {meta.get('url')}")
+        print(f"pid: {meta.get('pid')}")
+    return 0
+
+
 def cmd_stop(args) -> int:
     store = RunStore(args.runs_dir or config.DEFAULT_RUNS_DIR)
     result = dash.stop_all_runs(store)
@@ -1052,7 +1064,7 @@ def cmd_dashboard(args) -> int:
     path = dash.render(store, run_id)
     print(f"dashboard: {path}")
     if args.serve:
-        dash.serve(store, host=args.host, port=args.port, open_browser=args.open)
+        dash.serve(store, host=args.host, port=args.port, open_browser=args.open, tunnel=args.tunnel)
         return 0
     if args.open:
         _open_path(path)
@@ -1071,10 +1083,13 @@ def cmd_serve(args) -> int:
         else:
             print("not running")
         return 0
-    meta = dash.start_background(store, host=args.host, port=args.port)
+    meta = dash.start_background(store, host=args.host, port=args.port, tunnel=args.tunnel)
     print(f"dashboard bind: http://{args.host}:{args.port}/index.html")
     print(f"dashboard local: {meta.get('local')}")
     print(f"dashboard LAN:   {meta.get('url')}")
+    tunnel = meta.get("tunnel") or {}
+    if tunnel.get("url"):
+        print(f"dashboard public: {tunnel['url']}")
     print(f"status: {'running' if meta.get('running') else 'starting, check .server.log'}")
     print("local prototype only. The server has no authentication. Use it on a trusted network.")
     return 0
@@ -1177,6 +1192,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--seed", type=int, default=7)
     run.add_argument("--serve", dest="serve", action="store_true", default=True, help="start a local dashboard server on 0.0.0.0 (default)")
     run.add_argument("--no-serve", dest="serve", action="store_false", help="do not start the dashboard server")
+    run.add_argument("--tunnel", dest="tunnel", action="store_true", default=True, help="start a Cloudflare quick tunnel (default)")
+    run.add_argument("--no-tunnel", dest="tunnel", action="store_false", help="do not start a Cloudflare tunnel")
     run.add_argument("--host", default="0.0.0.0")
     run.add_argument("--port", type=int, default=8787)
     _add_common(run)
@@ -1191,6 +1208,8 @@ def build_parser() -> argparse.ArgumentParser:
     demo.add_argument("--seed", type=int, default=7)
     demo.add_argument("--serve", dest="serve", action="store_true", default=True)
     demo.add_argument("--no-serve", dest="serve", action="store_false")
+    demo.add_argument("--tunnel", dest="tunnel", action="store_true", default=True)
+    demo.add_argument("--no-tunnel", dest="tunnel", action="store_false")
     demo.add_argument("--host", default="0.0.0.0")
     demo.add_argument("--port", type=int, default=8787)
     _add_common(demo)
@@ -1218,9 +1237,16 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("action", nargs="?", choices=("start", "stop", "status"), default="start")
     serve.add_argument("--host", default="0.0.0.0")
     serve.add_argument("--port", type=int, default=8787)
+    serve.add_argument("--tunnel", dest="tunnel", action="store_true", default=True)
+    serve.add_argument("--no-tunnel", dest="tunnel", action="store_false")
     serve.add_argument("--runs-dir")
 
     sub.add_parser("packs", help="list built in domain packs")
+
+    tunnel = sub.add_parser("tunnel", help="start, stop, or inspect the Cloudflare quick tunnel")
+    tunnel.add_argument("action", nargs="?", choices=("start", "stop", "status"), default="status")
+    tunnel.add_argument("--port", type=int, default=8787)
+    tunnel.add_argument("--runs-dir")
 
     stop = sub.add_parser("stop", help="stop all running hbench runs and the dashboard server")
     stop.add_argument("--runs-dir")
@@ -1268,6 +1294,7 @@ def main(argv: list[str] | None = None) -> int:
         "delete": cmd_delete,
         "control": cmd_control,
         "stop": cmd_stop,
+        "tunnel": cmd_tunnel,
         "mcp": cmd_mcp,
         "scan": cmd_scan,
         "serve": cmd_serve,

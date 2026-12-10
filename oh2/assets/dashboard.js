@@ -233,7 +233,7 @@
       },
       {
         cls: "",
-        label: "New findings",
+        label: "Findings",
         value: fmt(overall.new_total, 0),
         sub: fmt(overall.refined_total, 0) + " harness edits adopted"
       }
@@ -265,9 +265,13 @@
     const cls = statusClass(run.status);
     const model = run.model || "model not detected";
     const standard = run.standard_name || "OWASP standard";
+    const tunnel = (state.data && state.data.tunnel) || {};
+    const publicLink = tunnel.url
+      ? ' | <a href="' + esc(tunnel.url) + '" target="_blank" rel="noopener">public dashboard</a>'
+      : '';
     meta.innerHTML = '<span class="dot ' + cls + '"></span><span>' +
       esc(statusLabel(run.status)) + " | " + esc(model) + " | " + esc(run.engine || "engine") +
-      " | " + esc(standard) + "</span>";
+      " | " + esc(standard) + publicLink + "</span>";
     rail(run);
   }
 
@@ -311,7 +315,7 @@
       { yMax: Math.max(10, Math.ceil(Math.max.apply(null, perK.map((r) => Number(r.time_s || 0)).concat([1])) * 1.2)), empty: "Timing appears after the baseline round" });
     barChart(document.getElementById("signalChart"), perK,
       [
-        { key: "new", label: "New findings", color: "var(--accent)" },
+        { key: "new", label: "Findings", color: "var(--accent)" },
         { key: "refined", label: "Refined edits", color: "var(--accent-2)" },
         { key: "improved", label: "Score gained", color: "var(--accent-3)" }
       ],
@@ -376,7 +380,7 @@
     }).join("");
     host.innerHTML = head + rows;
 
-    table.innerHTML = "<thead><tr><th>Task</th><th>Best</th><th>Bar</th><th>Achieved</th><th>Best k</th><th>Time</th><th>New</th><th>Notes</th></tr></thead><tbody>" +
+    table.innerHTML = "<thead><tr><th>Task</th><th>Best</th><th>Bar</th><th>Achieved</th><th>Best k</th><th>Time</th><th>Findings</th><th>Notes</th></tr></thead><tbody>" +
       tasks.map((task) => {
         const score = Number(task.best_score || 0);
         const cls = task.achieved ? "good" : score > 0 ? "warn" : "";
@@ -886,7 +890,8 @@
 
   function startLive() {
     stopLive();
-    if (state.livePaused || !isLive(current())) return;
+    if (state.livePaused) return;
+    const delay = isLive(current()) ? 1500 : 4000;
     state.timer = setInterval(async () => {
       if (document.hidden || !isLive(current())) return;
       try {
@@ -894,15 +899,23 @@
         if (!response.ok) throw new Error("no live json");
         const data = await response.json();
         const keep = state.currentId;
+        const previous = runById(keep);
         state.data = data;
-        state.currentId = runById(keep) ? keep : (data.currentRunId || ((data.runs || [])[0] || {}).id || "");
+        const nextCurrent = data.currentRunId || ((data.runs || [])[0] || {}).id || "";
+        const nextRun = (data.runs || []).find((run) => run.id === nextCurrent);
+        if (!runById(keep)) {
+          state.currentId = nextCurrent;
+        } else if (previous && ["complete", "failed", "stopped", "cancelled"].includes(String(previous.status)) && nextRun && isLive(nextRun)) {
+          state.currentId = nextCurrent;
+        }
         render();
         startLive();
       } catch (err) {
-        // file:// pages often block fetch. A reload still delivers live updates.
-        window.location.reload();
+        if (isLive(current()) && window.location.protocol !== "file:") {
+          window.location.reload();
+        }
       }
-    }, 1500);
+    }, delay);
   }
 
   function render() {
