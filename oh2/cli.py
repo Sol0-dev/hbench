@@ -38,9 +38,10 @@ from .targets import TargetInfo, resolve_target, stop_compose, write_target_doc
 
 DEFAULT_DOMAIN = "Web Application and API Security Researcher"
 DEFAULT_TARGET = "lab://fixture"
-DEFAULT_K = 2
-DEFAULT_PROBES = 2
-DEFAULT_TIMEOUT = 900
+DEFAULT_K = 1
+DEFAULT_PROBES = 1
+DEFAULT_TIMEOUT = 240
+DEFAULT_MAX_MINUTES = 15
 
 OPEN_ENDED_TASK = Task(
     id="open-ended",
@@ -205,6 +206,7 @@ def _resolve_tasks(args, parsed, domain: DomainPack, profile: discovery.ProjectP
     task_ids = args.task or []
     selection = getattr(args, "selection", None) or parsed.get("selection")
     if selection == "all" and not task_ids:
+        # All tasks means the whole domain suite. Goals are not defined here.
         tasks = list(domain.tasks)
     elif task_ids:
         tasks = select_tasks(domain, task_ids=task_ids)
@@ -235,7 +237,7 @@ def _resolve_tasks(args, parsed, domain: DomainPack, profile: discovery.ProjectP
         else:
             tasks = list(domain.tasks)
 
-    if selection == "one":
+    if selection in ("one", "specific"):
         tasks = tasks[:1]
     cap = _pick(args.max_tasks, parsed, "max_tasks", None)
     if cap is not None and cap > 0:
@@ -243,7 +245,7 @@ def _resolve_tasks(args, parsed, domain: DomainPack, profile: discovery.ProjectP
     open_ended = bool(args.open_ended or parsed.get("open_ended"))
     if getattr(args, "no_open_ended", False):
         open_ended = False
-    if open_ended and selection != "one" and not any(t.id == OPEN_ENDED_TASK.id for t in tasks):
+    if open_ended and selection not in ("one", "specific") and not any(t.id == OPEN_ENDED_TASK.id for t in tasks):
         tasks.append(OPEN_ENDED_TASK)
     return tasks
 
@@ -270,7 +272,10 @@ def _print_plan(domain: DomainPack, tasks: list[Task], k: int, probes: int, mode
     print(f"k:       {k} (probes per round: {probes})")
     print(f"refine:  {'off, baseline benchmark only' if k == 0 else 'automatic Propose, Probe, Compose'}")
     print(f"select:  {selection} ({len(tasks)} task(s))")
-    print("goals:   " + ", ".join(f"{t.id}" for t in tasks))
+    if selection == "all":
+        print(f"goals:   all domain tasks ({len(tasks)})")
+    else:
+        print(f"goals:   {len(tasks)} specific: " + ", ".join(f"{t.id}" for t in tasks))
     for task in tasks:
         label = "custom" if task.id not in {p.id for p in domain.tasks} else "pack"
         print(f"  - {task.id}: {task.title} [{label}]")
@@ -296,7 +301,11 @@ def _run_from_args(args, intent: str) -> int:
     if args.pack:
         domain = load_pack(args.pack)
     selection = getattr(args, "selection", None) or parsed.get("selection") or "auto"
+    if selection == "specific":
+        selection = "one"
     explicit_goals = bool(args.goal or args.goals or parsed.get("goals"))
+    if selection == "all" and explicit_goals:
+        print("note: all tasks selected, goals are ignored")
     if profile is not None and not explicit_goals and selection != "one" and not getattr(args, "no_open_ended", False):
         args.open_ended = True
     tasks = _resolve_tasks(args, parsed, domain, profile)
@@ -307,6 +316,12 @@ def _run_from_args(args, intent: str) -> int:
     if engine == "demo":
         engine = "mock"
     timeout = _pick(args.timeout, parsed, "timeout", DEFAULT_TIMEOUT)
+    max_minutes = _pick(args.max_minutes, parsed, "max_minutes", DEFAULT_MAX_MINUTES)
+    try:
+        max_minutes = int(max_minutes)
+    except (TypeError, ValueError):
+        max_minutes = DEFAULT_MAX_MINUTES
+    deadline = time.monotonic() + max_minutes * 60 if max_minutes > 0 else None
     refine_off = bool(getattr(args, "no_refine", False) or getattr(args, "refine", "auto") == "off" or parsed.get("refine") == "off")
     if refine_off:
         k = 0
@@ -378,7 +393,8 @@ def _run_from_args(args, intent: str) -> int:
         "k": k,
         "probes": probes,
         "mode": mode,
-        "goals": [t.id for t in tasks],
+        "goals": [] if selection == "all" else [t.id for t in tasks],
+        "goal_count": len(tasks),
         "task_titles": {t.id: t.title for t in tasks},
         "selection": selection or "auto",
         "standard": standard.id,
@@ -392,6 +408,7 @@ def _run_from_args(args, intent: str) -> int:
         "authorized": authorized,
         "up": up,
         "timeout": timeout,
+        "max_minutes": max_minutes,
         "seed": args.seed,
         "isolation": "workspace and target only",
         "version": config.VERSION,
@@ -401,6 +418,7 @@ def _run_from_args(args, intent: str) -> int:
     _print_plan(domain, tasks, k, probes, model, target, engine, standard, selection or "auto")
     print(f"proposer:{' ' + proposer_mode}")
     print(f"adopt:   {adopt_scope}")
+    print(f"budget:  {max_minutes} minute(s)" if max_minutes > 0 else "budget:  no limit")
     print()
 
     if existing is None:
@@ -520,6 +538,18 @@ def _run_from_args(args, intent: str) -> int:
 
     try:
         for index, task in enumerate(tasks, 1):
+            if deadline is not None and time.monotonic() >= deadline:
+                print(f"budget exhausted before task {task.id}", file=sys.stderr)
+                doc_local = store.load(run_id)
+                done_ids = {item["task_id"] for item in doc_local.get("tasks", []) if item.get("status") == "complete"}
+                for item in doc_local.get("tasks", []):
+                    if item["task_id"] not in done_ids and item.get("status") == "pending":
+                        item["status"] = "skipped"
+                        item["notes"] = ["time budget exhausted"]
+                doc_local["status"] = "budget_exhausted"
+                store.save(run_id, doc_local)
+                dash.render(store, run_id)
+                break
             print(f"[{index}/{len(tasks)}] {task.id} | {task.title}")
             task_dir = store.dir(run_id) / "tasks" / task.id
             task_dir.mkdir(parents=True, exist_ok=True)
@@ -615,6 +645,7 @@ def _run_from_args(args, intent: str) -> int:
                     emit=emit_event,
                     library=library,
                     proposer_mode=proposer_mode,
+                    deadline=deadline,
                 )
             except Exception as exc:  # keep the rest of the run alive
                 failures += 1
@@ -685,7 +716,10 @@ def _run_from_args(args, intent: str) -> int:
             flag_tasks=flag_tasks,
         )
         doc = store.load(run_id)
-        doc["status"] = "complete" if failures < len(tasks) else "failed"
+        prior_status = doc.get("status")
+        doc["status"] = "budget_exhausted" if prior_status == "budget_exhausted" else (
+            "complete" if failures < len(tasks) else "failed"
+        )
         doc["finished_at"] = now_iso()
         doc["duration_s"] = round(time.time() - started_at, 1)
         doc["adoption"] = adoption
@@ -761,7 +795,7 @@ def cmd_demo(args) -> int:
         "model": None, "agent": None, "open_ended": True, "authorized": False,
         "up": False, "exec_cmd": None, "run_id": None, "resume": None,
         "dry_run": False, "keep_up": False, "open": False, "intent": None,
-        "no_scan": True, "no_refine": False, "refine": "auto",
+        "no_scan": True, "no_refine": False, "refine": "auto", "max_minutes": DEFAULT_MAX_MINUTES,
         "serve": True, "host": "0.0.0.0", "port": 8787, "selection": "auto",
         "no_open_ended": False, "adopt": None, "proposer": "auto", "flags": "all", "flag_task": None,
     }
@@ -945,7 +979,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--goal", action="append", help="freeform goal, creates a task for this run")
     run.add_argument("--all", dest="selection", action="store_const", const="all", help="run every task in the selected suite")
     run.add_argument("--one", dest="selection", action="store_const", const="one", help="run only one task")
-    run.add_argument("--selection", choices=("auto", "all", "one"), help="how many tasks to run")
+    run.add_argument("--specific", dest="selection", action="store_const", const="one", help="run one specific task or goal")
+    run.add_argument("--selection", choices=("auto", "all", "one", "specific"), help="how many tasks to run")
     run.add_argument("--standard", help="OWASP standard: web2025, web2021, llm2025, llm2026")
     run.add_argument("--task", action="append", help="exact task id, repeatable")
     run.add_argument("--max-tasks", type=int, help="cap the number of selected tasks")
@@ -953,6 +988,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--engine", choices=("opencode", "mock", "command"), help="execution backend")
     run.add_argument("--probes", type=int, help="candidate probes per recursion round, 1 to 3")
     run.add_argument("--timeout", type=int, help="seconds per agent rollout")
+    run.add_argument("--max-minutes", type=int, help="overall run budget in minutes, 0 for no limit")
     run.add_argument("--agent", help="OpenCode agent name")
     run.add_argument("--model", help="model override, defaults to the current OpenCode model")
     run.add_argument("--pack", help="custom task pack JSON")

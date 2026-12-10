@@ -75,6 +75,9 @@ class TaskRun:
     task_id: str
     title: str
     min_score: int
+    objective: str = ""
+    focus: str = ""
+    kind: str = ""
     attempts: list[AttemptRecord] = field(default_factory=list)
     per_k: list[dict] = field(default_factory=list)
     best_score: int = 0
@@ -96,6 +99,9 @@ class TaskRun:
             "task_id": self.task_id,
             "title": self.title,
             "min_score": self.min_score,
+            "objective": self.objective,
+            "focus": self.focus,
+            "kind": self.kind,
             "attempts": [a.to_dict() for a in self.attempts],
             "per_k": self.per_k,
             "best_score": self.best_score,
@@ -137,12 +143,15 @@ def _execute(
     history_text: str = "",
     scores_text: str = "",
     other_runs_text: str = "",
+    deadline: float | None = None,
     emit: Callable[[dict], None] | None = None,
 ) -> tuple[AttemptRecord, JudgeResult, H.Harness, float]:
     standard_hint = (
         f"{standard.name}. Use category codes {', '.join(c.code for c in standard.categories)} "
         "in the owasp field. Sources: " + ", ".join(standard.sources)
     )
+    if deadline is not None:
+        timeout = max(30, min(timeout, int(deadline - time.monotonic())))
     prompt = task.prompt(domain.name, target, target_kind, scope_note, standard_hint)
     req = AttemptRequest(
         run_id=run_id,
@@ -240,8 +249,16 @@ def run_task(
     emit: Callable[[dict], None] | None = None,
     library: improvement.ImprovementLibrary | None = None,
     proposer_mode: str = "rules",
+    deadline: float | None = None,
 ) -> TaskRun:
-    run = TaskRun(task_id=task.id, title=task.title, min_score=task.min_score)
+    run = TaskRun(
+        task_id=task.id,
+        title=task.title,
+        min_score=task.min_score,
+        objective=task.objective,
+        focus=task.focus,
+        kind=task.kind,
+    )
     best_harness = base_harness
     best_record: AttemptRecord | None = None
     best_judged: JudgeResult | None = None
@@ -272,6 +289,7 @@ def run_task(
         history_text=history_mod.render([], library.entries() if library else []),
         scores_text=history_mod.render_scores([], library.entries() if library else []),
         other_runs_text=other_runs_text,
+        deadline=deadline,
         emit=emit,
     )
     run.attempts.append(record)
@@ -328,6 +346,12 @@ def run_task(
         on_round(run)
 
     for k in range(1, k_budget + 1):
+        if deadline is not None and time.monotonic() >= deadline:
+            run.status = "budget_exhausted"
+            run.notes.append("time budget exhausted before round")
+            if emit:
+                emit({"type": "budget_exhausted", "task": task.id, "k": k})
+            break
         history_text_now = history_mod.render(
             [attempt.to_dict() for attempt in run.attempts],
             library.entries() if library else [],
@@ -359,7 +383,7 @@ def run_task(
                     context_dir,
                     model=model,
                     agent=agent,
-                    timeout=min(900, max(120, timeout)),
+                    timeout=min(300, max(60, timeout)),
                     base=best_harness,
                 )
                 if proposed:
@@ -415,6 +439,7 @@ def run_task(
                 history_text=history_text_now,
                 scores_text=scores_text_now,
                 other_runs_text=other_runs_text,
+                deadline=deadline,
                 emit=emit,
             )
 

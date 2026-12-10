@@ -76,17 +76,54 @@ dashboard before the baseline run and updates it after every attempt and round.
 |---|---|---|
 | All tasks | `--all` | Run every task in the selected domain or custom pack |
 | One task | `--one` | Run exactly one task |
+| Specific task | `--specific` | Run one named task or goal |
 | Named task | `--task authz` | Run that task id |
 | Freeform goals | `--goal "..."` | Turn the user request into tasks for this run |
 | Goal names | `--goals recon authz` | Match built-in tasks |
 | Cap | `--max-tasks 3` | Limit the selected list |
 
-A project scan adds one open ended discovery goal by default. Disable it with
-`--no-open-ended`. A `--one` run never adds extra tasks.
+When `--all` is selected, goals are not defined. The plan shows the number of
+domain tasks and runs all of them. When a specific task or goal is selected,
+goals are defined and shown as a count plus the task ids.
 
-`k` is the task level recursion budget. Each task gets the baseline plus `k`
-rounds of two contrastive probes by default. Use `--probes 1` for a lighter
-run. Use `--no-refine` for a baseline only benchmark.
+A project scan adds one open ended discovery goal by default. Disable it with
+`--no-open-ended`. A `--one` or `--specific` run never adds extra tasks.
+
+Lightweight defaults:
+
+```text
+k=1
+probes=1
+timeout=240 seconds per rollout
+max-minutes=15 for the whole run
+```
+
+Use `--probes 2` for contrastive candidates, `--max-minutes 0` for no overall
+limit, or `--no-refine` for a baseline only benchmark.
+
+## Use the adopted work outside the benchmark
+
+Adoption also writes a reusable skill for each task:
+
+```text
+<project>/.opencode/skills/hbench-<domain>-<task>/SKILL.md
+```
+
+The skill contains the adopted procedure, evidence contract, guardrails, and
+sanitized prior method steps. OpenCode can load it later for the same kind of
+work, including security research, authorized assessments, and bug bounty
+triage.
+
+Ask in a normal session:
+
+```text
+Use the hbench web-api authz playbook for this target.
+```
+
+Adopted `AGENTS.md` also lists the playbooks under `TASK PLAYBOOKS`.
+
+These files are passive. They do not start a benchmark. hbench starts work only
+when the user invokes `/hbench`.
 
 ## Dynamic domain and judge
 
@@ -225,6 +262,9 @@ new findings by run.
 The dashboard polls its JSON every 2.5 seconds while the run is live. It has a
 sidebar layout that uses the full width, dense tables, status chips, and these
 sections: Overview, Tasks, Harness, Monitoring, All runs, Raw data.
+
+The All runs page has Delete and Delete completed runs buttons. Deletion is
+allowed from localhost only. There is no separate `/hbench` delete command.
 
 The visual style is neutral and minimal: flat surfaces, thin borders, one blue
 data accent, small corner radii, no decorative gradients, and readable text.

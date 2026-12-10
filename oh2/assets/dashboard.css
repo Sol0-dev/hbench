@@ -150,6 +150,8 @@ code, pre, .num, .mono { font-family: var(--mono); }
 }
 .btn:hover { background: var(--bg-soft); }
 .btn.icon { min-width: 35px; }
+.btn.danger { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); color: var(--bad); }
+.btn.danger:hover { background: color-mix(in srgb, var(--bad) 10%, transparent); }
 .btn[aria-pressed="true"] { border-color: color-mix(in srgb, var(--good) 45%, var(--line)); color: var(--good); }
 
 .content { padding: 22px 26px 56px; width: 100%; }

@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
 from pathlib import Path
 
-from . import standards
+from . import history, standards
 from .domains import DomainPack
 from .harness import Harness
 
@@ -196,6 +197,89 @@ def _install_instructions(*, config_home: Path, harness_agents: Path) -> list[st
     return [str(path)]
 
 
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:70] or "task"
+
+
+def _skills(
+    *,
+    task_runs: list[dict],
+    domain: DomainPack,
+    standard: standards.Standard,
+    project_root: Path,
+    config_home: Path,
+    global_scope: bool,
+) -> list[str]:
+    paths: list[str] = []
+    root = (config_home / "opencode" / "skills") if global_scope else (project_root / ".opencode" / "skills")
+    for task in task_runs:
+        task_id = str(task.get("task_id", ""))
+        if not task_id:
+            continue
+        title = str(task.get("title", task_id))
+        objective = str(task.get("objective", "")).strip()
+        name = f"hbench-{domain.id}-{_slug(task_id)}"
+        components = task.get("best_harness") or {}
+        memory = str(components.get("memory", "")).strip()
+        steps = []
+        for attempt in task.get("attempts", []):
+            for item in attempt.get("transcript") or []:
+                if item.get("type") != "tool":
+                    continue
+                raw = item.get("input")
+                if isinstance(raw, dict):
+                    value = raw.get("command") or raw.get("path") or raw.get("url") or json.dumps(raw, ensure_ascii=False)
+                else:
+                    value = str(raw or "")
+                value = history.sanitize(value)
+                if value and value not in steps:
+                    steps.append(value)
+                if len(steps) >= 30:
+                    break
+            if len(steps) >= 30:
+                break
+        lines = [
+            "---",
+            f"name: {name}",
+            f"description: Apply the adopted {title} playbook for {domain.name.lower()} work, including bug bounty and security assessments.",
+            "---",
+            "",
+            f"# {title}",
+            "",
+            "## When to use",
+            f"Use this playbook for {domain.name.lower()} tasks similar to this goal.",
+            "",
+            "## Objective",
+            objective or title,
+            "",
+            "## Procedure",
+        ]
+        if memory:
+            lines.extend(memory.splitlines())
+        else:
+            lines.append("- Follow the evidence contract and keep the probe focused.")
+        lines += [
+            "",
+            "## Evidence contract",
+            "- Save exact commands, requests, and observed responses under artifacts/raw/.",
+            "- Write findings.json and report.md with reproducible evidence.",
+            f"- Map each finding to {standard.name}.",
+            "",
+            "## Guardrails",
+            str(components.get("guardrails", "- Authorized scope only.")),
+            "",
+            "## Prior method steps",
+        ]
+        lines.extend(f"- `{step}`" for step in steps) if steps else lines.append("- No prior steps recorded.")
+        d = root / name
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "SKILL.md").write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+        paths.append(str(d / "SKILL.md"))
+    return paths
+
+
 def _collect_flags(task_runs: list[dict], scope: str, selected: list[str] | None = None) -> list[dict]:
     if scope == "none":
         return []
@@ -313,6 +397,34 @@ def apply(
                 global_scope=True, run_id=run_id, assets=harness.assets,
             )
         )
+
+    skill_paths = _skills(
+        task_runs=task_runs,
+        domain=domain,
+        standard=standard,
+        project_root=Path(project_root),
+        config_home=Path(config_home),
+        global_scope=False,
+    ) if scope in ("project", "both") else []
+    if scope in ("global", "both"):
+        skill_paths += _skills(
+            task_runs=task_runs,
+            domain=domain,
+            standard=standard,
+            project_root=Path(project_root),
+            config_home=Path(config_home),
+            global_scope=True,
+        )
+    attached.extend(skill_paths)
+    if skill_paths:
+        names = "\n".join(f"- `{Path(path).parent.name}`" for path in sorted(set(skill_paths)))
+        for base in paths:
+            path = Path(base)
+            if path.name != "AGENTS.md" or not path.is_file():
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if "## TASK PLAYBOOKS" not in text:
+                path.write_text(text.rstrip() + "\n\n## TASK PLAYBOOKS\n" + names + "\n", encoding="utf-8")
 
     return {
         "scope": scope,

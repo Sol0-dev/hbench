@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -134,6 +136,72 @@ def render(store: RunStore, current: str | None = None, *, write_index: bool = T
     return path
 
 
+def delete_run(store: RunStore, run_id: str) -> dict:
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", run_id or ""):
+        raise ValueError("invalid run id")
+    path = (store.root / run_id).resolve()
+    root = store.root.resolve()
+    if root not in path.parents or not (path / "results.json").is_file():
+        raise FileNotFoundError("run not found")
+    shutil.rmtree(path)
+    render(store)
+    return {"deleted": run_id}
+
+
+def delete_completed(store: RunStore) -> dict:
+    removed = []
+    for result in sorted(store.root.glob("*/results.json")):
+        try:
+            doc = json.loads(result.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if doc.get("status") in ("running", "preparing", "ready", "queued", "resuming"):
+            continue
+        removed.append(result.parent.name)
+        shutil.rmtree(result.parent, ignore_errors=True)
+    render(store)
+    return {"deleted": removed}
+
+
+class DashboardHandler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, store: RunStore | None = None, **kwargs):
+        self.store = store
+        super().__init__(*args, directory=str(store.root) if store else None, **kwargs)
+
+    def do_POST(self) -> None:  # noqa: N802
+        if self.path != "/api/delete-run":
+            self.send_error(404)
+            return
+        client = self.client_address[0] if self.client_address else ""
+        if client not in ("127.0.0.1", "::1", "localhost"):
+            self.send_error(403, "delete is allowed from localhost only")
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length) or b"{}")
+            if body.get("all_completed"):
+                result = delete_completed(self.store)
+            else:
+                result = delete_run(self.store, str(body.get("run_id", "")))
+        except Exception as exc:
+            payload = json.dumps({"error": str(exc)}).encode("utf-8")
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        payload = json.dumps(result).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, fmt: str, *args) -> None:
+        super().log_message(fmt, *args)
+
+
 def lan_ip() -> str:
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -163,7 +231,7 @@ def serve(
     open_browser: bool = False,
 ) -> None:
     render(store)
-    handler = lambda *args, **kwargs: SimpleHTTPRequestHandler(*args, directory=str(store.root), **kwargs)  # noqa: E731
+    handler = lambda *args, **kwargs: DashboardHandler(*args, store=store, **kwargs)  # noqa: E731
     server = ThreadingHTTPServer((host, port), handler)
     links = urls(host, port)
     print(f"dashboard bind: {links['bind']}")

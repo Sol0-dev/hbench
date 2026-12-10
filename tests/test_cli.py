@@ -92,6 +92,8 @@ class CliTests(unittest.TestCase):
             doc = json.loads(next(Path(tmp).glob("*/results.json")).read_text())
             self.assertGreater(len(doc["tasks"]), 1)
             self.assertEqual(doc["run"]["selection"], "all")
+            self.assertEqual(doc["run"]["goals"], [])
+            self.assertEqual(doc["run"]["goal_count"], len(doc["tasks"]))
 
     def test_one_selection_and_specific_task(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -105,6 +107,8 @@ class CliTests(unittest.TestCase):
             doc = json.loads(next(Path(tmp).glob("*/results.json")).read_text())
             self.assertEqual(len(doc["tasks"]), 1)
             self.assertEqual(doc["tasks"][0]["task_id"], "authz")
+            self.assertEqual(doc["run"]["goals"], ["authz"])
+            self.assertEqual(doc["run"]["goal_count"], 1)
 
     def test_list_after_run(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

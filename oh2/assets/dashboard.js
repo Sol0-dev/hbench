@@ -675,6 +675,38 @@
     });
   }
 
+  async function deleteRun(id) {
+    if (!window.confirm("Delete run " + id + "? This removes its tasks, findings, and history.")) return;
+    try {
+      const response = await fetch("/api/delete-run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ run_id: id })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "delete failed");
+      window.location.reload();
+    } catch (err) {
+      window.alert("Delete failed: " + err.message);
+    }
+  }
+
+  async function deleteCompleted() {
+    if (!window.confirm("Delete every completed run? This cannot be undone.")) return;
+    try {
+      const response = await fetch("/api/delete-run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ all_completed: true })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "delete failed");
+      window.location.reload();
+    } catch (err) {
+      window.alert("Delete failed: " + err.message);
+    }
+  }
+
   function runsTable() {
     const table = document.getElementById("runsTable");
     const runs = state.data.runs || [];
@@ -700,6 +732,9 @@
       }).join("") + "</tbody>";
     table.querySelectorAll("button[data-run]").forEach((button) => {
       button.addEventListener("click", () => selectRun(button.getAttribute("data-run")));
+    });
+    table.querySelectorAll("button[data-delete]").forEach((button) => {
+      button.addEventListener("click", () => deleteRun(button.getAttribute("data-delete")));
     });
   }
 
@@ -845,6 +880,8 @@
     }
     const reload = document.getElementById("reloadBtn");
     if (reload) reload.addEventListener("click", () => window.location.reload());
+    const deleteAll = document.getElementById("deleteCompleted");
+    if (deleteAll) deleteAll.addEventListener("click", deleteCompleted);
     setupTabs();
     setupTheme();
     setupLiveToggle();

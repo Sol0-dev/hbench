@@ -175,7 +175,12 @@ python3 hbench.py install
 
 Then run `/reload` in OpenCode.
 
-## 10. Remove
+## 10. Delete runs
+
+Open the web interface, go to All runs, and use Delete or Delete completed runs.
+Deletion is available from localhost only. There is no `/hbench` delete command.
+
+## 11. Remove
 
 ```bash
 hbench mcp uninstall
