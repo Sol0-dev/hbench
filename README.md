@@ -1,15 +1,52 @@
-# Harness2 for OpenCode
+# hbench
 
-One custom command, `/hbench`, benchmarks an agent harness on web apps, APIs,
-CTFs, AI systems, networks, or cloud labs. It is locked to
+Benchmark an agent harness on web apps, APIs, CTFs, AI systems, networks, or
+cloud labs. One command. No LLM API key. Locked to
 `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash 1017 on OpenCode Go).
-It never asks for an LLM API key and does not set an output token cap.
 
-The runner starts only when the user invokes `/hbench`. It has no file watcher,
-cron job, plugin hook, or background refiner. Inside that one run, the
-Propose, Probe, Compose recursion is automatic for each `k`.
+The benchmark starts only when you run `/hbench`. There is no watcher, cron job,
+or background refiner.
 
-For a short install and MCP guide, read [QUICKSTART.md](QUICKSTART.md).
+## Start here
+
+1. Clone the repo.
+
+```bash
+git clone https://github.com/Sol0-dev/hbench.git
+cd hbench
+```
+
+2. Install the command, launcher, and MCP.
+
+```bash
+python3 hbench.py install
+```
+
+3. Reload OpenCode.
+
+```text
+/reload
+```
+
+4. Run a small benchmark.
+
+```text
+/hbench domain "Web Application and API Security Researcher" target http://127.0.0.1:3000 3 tasks -k 1
+```
+
+5. Open the dashboard.
+
+```text
+http://127.0.0.1:8787/index.html
+```
+
+6. Use the MCP in a normal OpenCode session.
+
+```text
+Call hbench_runs and hbench_status for the latest run.
+```
+
+Full install and MCP guide: [QUICKSTART.md](QUICKSTART.md).
 
 ## What it does
 
@@ -29,13 +66,7 @@ For a short install and MCP guide, read [QUICKSTART.md](QUICKSTART.md).
 - Ships a read only hbench MCP for the step ledger, reasoning, findings, and
   harness. It does not use or modify the secops-mesh MCP.
 
-## Install
-
-```bash
-git clone https://github.com/Sol0-dev/hbench.git
-cd hbench
-python3 hbench.py install
-```
+## Install details
 
 This writes exactly one OpenCode command, `~/.config/opencode/commands/hbench.md`,
 plus a small `hbench` launcher and the read only `hbench` MCP entry. It does not

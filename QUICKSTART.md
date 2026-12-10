@@ -1,4 +1,4 @@
-# hbench quick start
+# hbench start here
 
 hbench is a Harness2 style benchmark command for OpenCode. It is locked to
 `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash 1017 on OpenCode Go).
