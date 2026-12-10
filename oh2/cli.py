@@ -12,13 +12,14 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 
-from . import adopt, config, dashboard as dash, discovery, history, improvement, install as installer, mcp_install, standards
+from . import adopt, config, control, dashboard as dash, discovery, executor, history, improvement, install as installer, mcp_install, standards
 from .domains import (
     DomainPack,
     Task,
@@ -411,6 +412,7 @@ def _run_from_args(args, intent: str) -> int:
         "max_minutes": max_minutes,
         "seed": args.seed,
         "isolation": "workspace and target only",
+        "pid": os.getpid(),
         "version": config.VERSION,
     }
 
@@ -501,6 +503,17 @@ def _run_from_args(args, intent: str) -> int:
     started_at = time.time()
     completed_runs: list[dict] = []
     state_lock = threading.Lock()
+    stop_requested = {"value": False}
+
+    def _handle_term(signum, frame):
+        stop_requested["value"] = True
+        executor.stop_active()
+        raise KeyboardInterrupt
+
+    try:
+        signal.signal(signal.SIGTERM, _handle_term)
+    except (ValueError, OSError):
+        pass
 
     def emit_event(event: dict) -> None:
         with state_lock:
@@ -538,6 +551,35 @@ def _run_from_args(args, intent: str) -> int:
 
     try:
         for index, task in enumerate(tasks, 1):
+            def _task_paused():
+                doc_local = store.load(run_id)
+                doc_local["status"] = "paused"
+                doc_local["live"] = {"task_id": task.id, "status": "paused", "at": now_iso()}
+                store.save(run_id, doc_local)
+                dash.render(store, run_id)
+                print(f"  paused before {task.id}")
+
+            def _task_resumed():
+                doc_local = store.load(run_id)
+                doc_local["status"] = "running"
+                doc_local["live"] = {"task_id": task.id, "status": "running", "at": now_iso()}
+                store.save(run_id, doc_local)
+                dash.render(store, run_id)
+                print(f"  resumed before {task.id}")
+
+            action = control.wait_if_paused(store.dir(run_id), _task_paused, _task_resumed)
+            if action == "stop":
+                doc_local = store.load(run_id)
+                doc_local["status"] = "stopped"
+                doc_local["live"] = {}
+                for item in doc_local.get("tasks", []):
+                    if item.get("status") in ("pending", "running"):
+                        item["status"] = "stopped"
+                        item.setdefault("notes", []).append("stopped by user")
+                store.save(run_id, doc_local)
+                dash.render(store, run_id)
+                print("stopped by user")
+                break
             if deadline is not None and time.monotonic() >= deadline:
                 print(f"budget exhausted before task {task.id}", file=sys.stderr)
                 doc_local = store.load(run_id)
@@ -646,6 +688,7 @@ def _run_from_args(args, intent: str) -> int:
                     library=library,
                     proposer_mode=proposer_mode,
                     deadline=deadline,
+                    run_dir=store.dir(run_id),
                 )
             except Exception as exc:  # keep the rest of the run alive
                 failures += 1
@@ -717,7 +760,7 @@ def _run_from_args(args, intent: str) -> int:
         )
         doc = store.load(run_id)
         prior_status = doc.get("status")
-        doc["status"] = "budget_exhausted" if prior_status == "budget_exhausted" else (
+        doc["status"] = prior_status if prior_status in ("budget_exhausted", "stopped") else (
             "complete" if failures < len(tasks) else "failed"
         )
         doc["finished_at"] = now_iso()
@@ -740,7 +783,7 @@ def _run_from_args(args, intent: str) -> int:
         dashboard_path = dash.render(store, run_id)
     except KeyboardInterrupt:
         doc = store.load(run_id)
-        doc["status"] = "cancelled"
+        doc["status"] = "stopped" if stop_requested["value"] else "cancelled"
         doc["finished_at"] = now_iso()
         store.save(run_id, doc)
         dash.render(store, run_id)
@@ -773,7 +816,7 @@ def _run_from_args(args, intent: str) -> int:
             print(f"  {path}")
     if args.open:
         _open_path(dashboard_path)
-    return 0 if doc["status"] == "complete" else 1
+    return 0 if doc["status"] in ("complete", "stopped") else 1
 
 
 def _open_path(path: Path) -> None:
@@ -871,6 +914,35 @@ def cmd_list(args) -> int:
             f"{overall.get('avg_score', 0):>6} {achieved:>8} {run.get('k', 0):>3}  {run.get('domain', '')}"
         )
     print(f"\ndashboard: {store.root / 'index.html'}")
+    return 0
+
+
+def cmd_delete(args) -> int:
+    store = RunStore(args.runs_dir or config.DEFAULT_RUNS_DIR)
+    if not args.yes:
+        print("refusing to delete without --yes", file=sys.stderr)
+        return 1
+    if args.all:
+        result = dash.delete_all(store, force=args.force)
+        print(f"deleted {len(result['deleted'])} run(s)")
+        for run_id in result["deleted"]:
+            print(f"  {run_id}")
+        return 0
+    if args.completed:
+        result = dash.delete_completed(store)
+        print(f"deleted {len(result['deleted'])} completed run(s)")
+        for run_id in result["deleted"]:
+            print(f"  {run_id}")
+        return 0
+    if not args.run_id:
+        print("error: provide a run id, --completed, or --all", file=sys.stderr)
+        return 1
+    try:
+        result = dash.delete_run(store, args.run_id)
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"deleted {result['deleted']}")
     return 0
 
 
@@ -1052,6 +1124,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("packs", help="list built in domain packs")
 
+    delete = sub.add_parser("delete", help="delete one run, completed runs, or all runs")
+    delete.add_argument("run_id", nargs="?")
+    delete.add_argument("--completed", action="store_true")
+    delete.add_argument("--all", action="store_true")
+    delete.add_argument("--force", action="store_true", help="also delete active runs")
+    delete.add_argument("--yes", action="store_true")
+    delete.add_argument("--runs-dir")
+
     mcp = sub.add_parser("mcp", help="install, remove, or inspect the read only hbench MCP")
     mcp.add_argument("action", nargs="?", choices=("install", "uninstall", "status"), default="status")
     mcp.add_argument("--config", help="OpenCode config path, defaults to the global opencode.json")
@@ -1078,6 +1158,7 @@ def main(argv: list[str] | None = None) -> int:
         "list": cmd_list,
         "dashboard": cmd_dashboard,
         "packs": cmd_packs,
+        "delete": cmd_delete,
         "mcp": cmd_mcp,
         "scan": cmd_scan,
         "serve": cmd_serve,

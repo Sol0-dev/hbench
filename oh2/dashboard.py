@@ -16,7 +16,7 @@ import webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import config, standards
+from . import config, control, standards
 from .store import RunStore, now_iso
 
 
@@ -136,6 +136,34 @@ def render(store: RunStore, current: str | None = None, *, write_index: bool = T
     return path
 
 
+def control_run(store: RunStore, run_id: str, action: str) -> dict:
+    if action not in ("pause", "resume", "stop"):
+        raise ValueError("invalid control action")
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", run_id or ""):
+        raise ValueError("invalid run id")
+    run_dir = (store.root / run_id).resolve()
+    root = store.root.resolve()
+    if root not in run_dir.parents or not (run_dir / "results.json").is_file():
+        raise FileNotFoundError("run not found")
+    control.write(run_dir, action)
+    doc = store.load(run_id)
+    if action == "pause":
+        doc["status"] = "pausing"
+    elif action == "resume":
+        doc["status"] = "resuming"
+    else:
+        doc["status"] = "stopping"
+        pid = int((doc.get("run") or {}).get("pid") or 0)
+        if pid:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+    store.save(run_id, doc)
+    render(store, run_id)
+    return {"run_id": run_id, "action": action, "status": doc["status"]}
+
+
 def delete_run(store: RunStore, run_id: str) -> dict:
     if not re.fullmatch(r"[A-Za-z0-9._-]+", run_id or ""):
         raise ValueError("invalid run id")
@@ -170,6 +198,21 @@ def delete_runs(store: RunStore, run_ids: list[str], *, force: bool = False) -> 
     return {"deleted": [path.name for path in allowed]}
 
 
+def delete_all(store: RunStore, *, force: bool = False) -> dict:
+    removed = []
+    for result in sorted(store.root.glob("*/results.json")):
+        try:
+            status = json.loads(result.read_text(encoding="utf-8")).get("status")
+        except (OSError, json.JSONDecodeError):
+            status = ""
+        if status in ("running", "preparing", "ready", "queued", "resuming", "paused", "pausing", "stopping") and not force:
+            continue
+        removed.append(result.parent.name)
+        shutil.rmtree(result.parent, ignore_errors=True)
+    render(store)
+    return {"deleted": removed}
+
+
 def delete_completed(store: RunStore) -> dict:
     removed = []
     for result in sorted(store.root.glob("*/results.json")):
@@ -191,17 +234,19 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=str(store.root) if store else None, **kwargs)
 
     def do_POST(self) -> None:  # noqa: N802
-        if self.path != "/api/delete-run":
+        if self.path not in ("/api/delete-run", "/api/control-run"):
             self.send_error(404)
             return
         client = self.client_address[0] if self.client_address else ""
         if client not in ("127.0.0.1", "::1", "localhost"):
-            self.send_error(403, "delete is allowed from localhost only")
+            self.send_error(403, "admin control is allowed from localhost only")
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
             body = json.loads(self.rfile.read(length) or b"{}")
-            if body.get("all_completed"):
+            if self.path == "/api/control-run":
+                result = control_run(self.store, str(body.get("run_id", "")), str(body.get("action", "")))
+            elif body.get("all_completed"):
                 result = delete_completed(self.store)
             elif isinstance(body.get("run_ids"), list):
                 result = delete_runs(self.store, [str(item) for item in body["run_ids"]], force=bool(body.get("force")))

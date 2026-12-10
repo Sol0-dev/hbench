@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import harness as H
+from . import control
 from . import history as history_mod
 from . import improvement, standards
 from .domains import DomainPack, Task
@@ -250,6 +251,7 @@ def run_task(
     library: improvement.ImprovementLibrary | None = None,
     proposer_mode: str = "rules",
     deadline: float | None = None,
+    run_dir: Path | None = None,
 ) -> TaskRun:
     run = TaskRun(
         task_id=task.id,
@@ -346,6 +348,24 @@ def run_task(
         on_round(run)
 
     for k in range(1, k_budget + 1):
+        if run_dir is not None:
+            def _paused():
+                run.status = "paused"
+                if emit:
+                    emit({"type": "run_paused", "task": task.id, "k": k})
+
+            def _resumed():
+                run.status = "running"
+                if emit:
+                    emit({"type": "run_resumed", "task": task.id, "k": k})
+
+            action = control.wait_if_paused(run_dir, _paused, _resumed)
+            if action == "stop":
+                run.status = "stopped"
+                run.notes.append("stopped by user")
+                if emit:
+                    emit({"type": "run_stopped", "task": task.id, "k": k})
+                break
         if deadline is not None and time.monotonic() >= deadline:
             run.status = "budget_exhausted"
             run.notes.append("time budget exhausted before round")

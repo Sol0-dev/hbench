@@ -38,8 +38,8 @@
 
   function statusClass(status) {
     if (["complete", "completed"].includes(status)) return "good";
-    if (["failed", "blocked"].includes(status)) return "bad";
-    if (["running", "preparing", "queued"].includes(status)) return "warn";
+    if (["failed", "blocked", "stopped", "cancelled"].includes(status)) return "bad";
+    if (["running", "preparing", "queued", "paused", "pausing", "stopping", "resuming"].includes(status)) return "warn";
     return "";
   }
 
@@ -181,12 +181,14 @@
     const chips = [];
     (profile.frameworks || []).forEach((item) => chips.push('<span class="badge">' + esc(item) + "</span>"));
     (profile.languages || []).forEach((item) => chips.push('<span class="badge">' + esc(item) + "</span>"));
-    const goals = (profile.suggested_goals || []).map((goal) => "<li>" + esc(goal) + "</li>").join("");
+    const selected = Object.keys(run.task_titles || {}).map((key) => run.task_titles[key]);
+    const goalSource = selected.length ? selected : (profile.suggested_goals || []);
+    const goals = goalSource.map((goal) => "<li>" + esc(goal) + "</li>").join("");
     const reasons = (profile.reasons || []).map((reason) => "<li>" + esc(reason) + "</li>").join("");
     const adopted = (run.adoption && run.adoption.paths) || [];
     const adoptedHtml = adopted.length
       ? '<p style="margin:8px 0 4px;color:var(--muted);font-size:12px">Adopted harness paths</p><ul class="note-list">' + adopted.map((item) => "<li><code>" + esc(item) + "</code></li>").join("") + "</ul>"
-      : '<p style="margin:8px 0 0;color:var(--muted);font-size:12px">No harness adoption. Add --adopt project, global, or both.</p>';
+      : '<p style="margin:8px 0 0;color:var(--muted);font-size:12px">Adoption: not requested for this run.</p>';
     host.innerHTML = '<div class="section-head"><h3>Project profile</h3><p>First evaluation of the directory where the harness started</p></div>' +
       '<div style="display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:18px">' +
       '<div><p style="margin:0 0 6px"><strong>' + esc(profile.domain_name || run.domain) + '</strong> <span class="badge good">' + esc(profile.confidence || "explicit") + ' confidence</span></p>' +
@@ -194,7 +196,9 @@
       '<p style="margin:0 0 6px;color:var(--muted)">Judge basis: <strong>' + esc(profile.standard_name || run.standard_name || "OWASP") + '</strong></p>' +
       '<p style="margin:0 0 8px;color:var(--muted)">Target: <code>' + esc(profile.target) + '</code></p>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap">' + chips.join("") + '</div></div>' +
-      '<div><p style="margin:0 0 4px;color:var(--muted);font-size:12px">Starting goals discovered from files</p><ul class="note-list">' + (goals || "<li>No specific goals found, using the domain starter set.</li>") + '</ul>' +
+      '<div><p style="margin:0 0 4px;color:var(--muted);font-size:12px">' + (selected.length ? "Goals selected for this run" : "Scan suggestions for this run") + '</p>' +
+      '<p style="margin:0 0 6px;color:var(--muted);font-size:12px">Selection: <strong>' + esc(run.selection || "auto") + '</strong> | count: <strong>' + esc(run.goal_count || goalSource.length) + '</strong></p>' +
+      '<ul class="note-list">' + (goals || "<li>No specific goals found, using the domain starter set.</li>") + '</ul>' +
       '<p style="margin:8px 0 4px;color:var(--muted);font-size:12px">Signals</p><ul class="note-list">' + (reasons || "<li>No strong signal, defaulting to a safe web baseline.</li>") + '</ul>' + adoptedHtml + '</div>' +
       '</div>';
   }
@@ -675,6 +679,22 @@
     });
   }
 
+  async function controlRun(id, action) {
+    if (action === "stop" && !window.confirm("Stop run " + id + "?")) return;
+    try {
+      const response = await fetch("/api/control-run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ run_id: id, action: action })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "control failed");
+      setTimeout(() => window.location.reload(), 1200);
+    } catch (err) {
+      window.alert("Control failed: " + err.message);
+    }
+  }
+
   async function deleteRun(id) {
     if (!window.confirm("Delete run " + id + "? This removes its tasks, findings, and history.")) return;
     try {
@@ -753,6 +773,9 @@
     table.querySelectorAll("button[data-delete]").forEach((button) => {
       button.addEventListener("click", () => deleteRun(button.getAttribute("data-delete")));
     });
+    table.querySelectorAll("button[data-control]").forEach((button) => {
+      button.addEventListener("click", () => controlRun(button.getAttribute("data-run-id"), button.getAttribute("data-control")));
+    });
     const selectAll = document.getElementById("selectAllRuns");
     if (selectAll) {
       selectAll.addEventListener("change", () => {
@@ -773,7 +796,7 @@
   }
 
   function isLive(run) {
-    return !!run && ["running", "preparing", "queued", "resuming"].includes(String(run.status || ""));
+    return !!run && ["running", "preparing", "queued", "resuming", "paused", "pausing", "stopping"].includes(String(run.status || ""));
   }
 
   function liveBanner(run) {

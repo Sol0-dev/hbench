@@ -247,6 +247,9 @@ http://<lan-ip>:8787/index.html
 | `hbench serve stop` | Stop the server |
 | `hbench dashboard --serve` | Run the server in the foreground |
 | `hbench dashboard latest --no-serve` | Render only |
+| `hbench delete <run> --yes` | Delete one specific run |
+| `hbench delete --all --yes` | Clear all runs |
+| `hbench delete --completed --yes` | Delete completed runs |
 
 There is one global template for every benchmark:
 
@@ -265,8 +268,17 @@ sections: Overview, Tasks, Harness, Monitoring, All runs, Raw data.
 
 The All runs page has per-run Delete, Delete selected runs, and Delete completed
 runs buttons. Select one or more runs with the checkboxes, then delete them.
-Deletion is allowed from localhost only. There is no separate `/hbench` delete
-command.
+Deletion is allowed from localhost only.
+
+The CLI also supports:
+
+```bash
+hbench delete <run-id> --yes
+hbench delete --completed --yes
+hbench delete --all --yes
+```
+
+The `/hbench` prompt command does not delete runs.
 
 The visual style is neutral and minimal: flat surfaces, thin borders, one blue
 data accent, small corner radii, no decorative gradients, and readable text.

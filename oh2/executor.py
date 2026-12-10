@@ -21,6 +21,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,6 +29,17 @@ from pathlib import Path
 from . import config, sandbox
 from .domains import DomainPack, Task
 from .harness import Harness
+
+
+_ACTIVE_LOCK = threading.Lock()
+_ACTIVE: set[subprocess.Popen] = set()
+
+
+def stop_active() -> None:
+    with _ACTIVE_LOCK:
+        procs = list(_ACTIVE)
+    for proc in procs:
+        _terminate(proc)
 
 
 @dataclass
@@ -222,6 +234,8 @@ def _run_opencode(req: AttemptRequest) -> AttemptOutput:
                 env=_env(req),
                 start_new_session=True,
             )
+            with _ACTIVE_LOCK:
+                _ACTIVE.add(proc)
             try:
                 code = proc.wait(timeout=req.timeout)
                 error = "" if code == 0 else f"opencode exited with code {code}"
@@ -229,6 +243,9 @@ def _run_opencode(req: AttemptRequest) -> AttemptOutput:
                 _terminate(proc)
                 code = 124
                 error = f"timeout after {req.timeout}s"
+            finally:
+                with _ACTIVE_LOCK:
+                    _ACTIVE.discard(proc)
     except OSError as exc:
         return AttemptOutput(status="failed", duration_s=0.0, error=str(exc))
 
