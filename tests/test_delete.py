@@ -29,6 +29,24 @@ class DeleteTests(unittest.TestCase):
             self.assertFalse((Path(tmp) / "run-b").exists())
             self.assertTrue((Path(tmp) / "index.html").is_file())
 
+    def test_delete_specific_runs_and_reject_active(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = RunStore(tmp)
+            task = Task(id="recon", title="Recon", objective="test", focus="surface", kind="recon")
+            for run_id in ("run-a", "run-b", "run-c"):
+                store.create(run_id=run_id, spec={"domain": "test", "k": 0}, tasks=[task], target={"raw": "lab://x"})
+            doc = store.load("run-a")
+            doc["status"] = "complete"
+            store.save("run-a", doc)
+            doc = store.load("run-b")
+            doc["status"] = "complete"
+            store.save("run-b", doc)
+            result = dashboard.delete_runs(store, ["run-a", "run-b"])
+            self.assertEqual(sorted(result["deleted"]), ["run-a", "run-b"])
+            self.assertTrue((Path(tmp) / "run-c").exists())
+            with self.assertRaises(RuntimeError):
+                dashboard.delete_runs(store, ["run-c"])
+
     def test_delete_rejects_path_traversal(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store = RunStore(tmp)

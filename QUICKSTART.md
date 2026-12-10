@@ -177,8 +177,9 @@ Then run `/reload` in OpenCode.
 
 ## 10. Delete runs
 
-Open the web interface, go to All runs, and use Delete or Delete completed runs.
-Deletion is available from localhost only. There is no `/hbench` delete command.
+Open the web interface, go to All runs, and select the runs you want with the
+checkboxes. Use Delete selected runs, Delete, or Delete completed runs. Deletion
+is available from localhost only. There is no `/hbench` delete command.
 
 ## 11. Remove
 

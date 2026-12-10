@@ -263,8 +263,10 @@ The dashboard polls its JSON every 2.5 seconds while the run is live. It has a
 sidebar layout that uses the full width, dense tables, status chips, and these
 sections: Overview, Tasks, Harness, Monitoring, All runs, Raw data.
 
-The All runs page has Delete and Delete completed runs buttons. Deletion is
-allowed from localhost only. There is no separate `/hbench` delete command.
+The All runs page has per-run Delete, Delete selected runs, and Delete completed
+runs buttons. Select one or more runs with the checkboxes, then delete them.
+Deletion is allowed from localhost only. There is no separate `/hbench` delete
+command.
 
 The visual style is neutral and minimal: flat surfaces, thin borders, one blue
 data accent, small corner radii, no decorative gradients, and readable text.

@@ -244,6 +244,7 @@ pre.raw { background: var(--bg-soft); border: 1px solid var(--line); border-radi
 .toolbar { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 12px; }
 .mono-block { font-family: var(--mono); font-size: 14px; color: var(--muted); background: var(--bg-soft); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px; overflow: auto; }
 
+.run-check { width: 16px; height: 16px; accent-color: var(--accent); }
 .vis-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .vis-box { border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg-soft); padding: 12px; }
 .vis-box h4 { margin: 0 0 6px; font-size: 15px; }
@@ -252,7 +253,8 @@ pre.raw { background: var(--bg-soft); border: 1px solid var(--line); border-radi
 details.file { border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg-elevated); padding: 8px 10px; margin-top: 8px; }
 details.file summary { cursor: pointer; font-size: 14px; color: var(--muted); }
 details.file pre { margin: 8px 0 0; max-height: 260px; overflow: auto; font-size: 13px; white-space: pre-wrap; }
-@media (max-width: 900px) { .vis-grid { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .run-check { width: 16px; height: 16px; accent-color: var(--accent); }
+.vis-grid { grid-template-columns: 1fr; } }
 
 .footer { color: var(--muted); font-size: 14px; margin-top: 22px; display: flex; gap: 14px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 14px; }
 

@@ -148,6 +148,28 @@ def delete_run(store: RunStore, run_id: str) -> dict:
     return {"deleted": run_id}
 
 
+def delete_runs(store: RunStore, run_ids: list[str], *, force: bool = False) -> dict:
+    allowed = []
+    for run_id in run_ids:
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", run_id or ""):
+            raise ValueError("invalid run id: " + str(run_id))
+        path = (store.root / run_id).resolve()
+        root = store.root.resolve()
+        if root not in path.parents or not (path / "results.json").is_file():
+            raise FileNotFoundError("run not found: " + run_id)
+        try:
+            status = json.loads((path / "results.json").read_text(encoding="utf-8")).get("status")
+        except json.JSONDecodeError:
+            status = ""
+        if status in ("running", "preparing", "ready", "queued", "resuming") and not force:
+            raise RuntimeError("run is active: " + run_id)
+        allowed.append(path)
+    for path in allowed:
+        shutil.rmtree(path)
+    render(store)
+    return {"deleted": [path.name for path in allowed]}
+
+
 def delete_completed(store: RunStore) -> dict:
     removed = []
     for result in sorted(store.root.glob("*/results.json")):
@@ -181,6 +203,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             body = json.loads(self.rfile.read(length) or b"{}")
             if body.get("all_completed"):
                 result = delete_completed(self.store)
+            elif isinstance(body.get("run_ids"), list):
+                result = delete_runs(self.store, [str(item) for item in body["run_ids"]], force=bool(body.get("force")))
             else:
                 result = delete_run(self.store, str(body.get("run_id", "")))
         except Exception as exc:

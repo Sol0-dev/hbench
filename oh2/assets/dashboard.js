@@ -691,6 +691,23 @@
     }
   }
 
+  async function deleteRuns(ids) {
+    if (!ids.length) { window.alert("Select at least one run."); return; }
+    if (!window.confirm("Delete " + ids.length + " selected run(s)? This removes their tasks, findings, and history.")) return;
+    try {
+      const response = await fetch("/api/delete-run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ run_ids: ids })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "delete failed");
+      window.location.reload();
+    } catch (err) {
+      window.alert("Delete failed: " + err.message);
+    }
+  }
+
   async function deleteCompleted() {
     if (!window.confirm("Delete every completed run? This cannot be undone.")) return;
     try {
@@ -714,11 +731,11 @@
       table.innerHTML = '<tbody><tr><td><div class="empty">No runs recorded.</div></td></tr></tbody>';
       return;
     }
-    table.innerHTML = "<thead><tr><th>Run</th><th>Domain</th><th>Target</th><th>Model</th><th>Standard</th><th>k</th><th>Goals</th><th>Score</th><th>Time</th><th>Status</th><th></th></tr></thead><tbody>" +
+    table.innerHTML = "<thead><tr><th><input class=\"run-check\" type=\"checkbox\" id=\"selectAllRuns\" aria-label=\"Select all runs\"></th><th>Run</th><th>Domain</th><th>Target</th><th>Model</th><th>Standard</th><th>k</th><th>Goals</th><th>Score</th><th>Time</th><th>Status</th><th></th></tr></thead><tbody>" +
       runs.map((run) => {
         const overall = run.overall || {};
         const cls = statusClass(run.status);
-        return "<tr><td><strong>" + esc(run.id) + "</strong><br><span class=\"badge\">" + esc(run.engine || "?") + "</span></td>" +
+        return "<tr><td><input class=\"run-check\" type=\"checkbox\" data-run-id=\"" + esc(run.id) + "\" aria-label=\"Select run " + esc(run.id) + "\"></td><td><strong>" + esc(run.id) + "</strong><br><span class=\"badge\">" + esc(run.engine || "?") + "</span></td>" +
           "<td>" + esc(run.domain || "") + "</td>" +
           "<td title=\"" + esc(run.target || "") + "\">" + esc((run.target || "").slice(0, 54)) + "</td>" +
           "<td>" + esc(run.model || "not detected") + "</td>" +
@@ -736,6 +753,18 @@
     table.querySelectorAll("button[data-delete]").forEach((button) => {
       button.addEventListener("click", () => deleteRun(button.getAttribute("data-delete")));
     });
+    const selectAll = document.getElementById("selectAllRuns");
+    if (selectAll) {
+      selectAll.addEventListener("change", () => {
+        table.querySelectorAll("input[data-run-id]").forEach((box) => { box.checked = selectAll.checked; });
+      });
+    }
+    const selected = document.getElementById("deleteSelected");
+    if (selected) {
+      selected.onclick = () => deleteRuns(
+        Array.from(table.querySelectorAll("input[data-run-id]:checked")).map((box) => box.getAttribute("data-run-id"))
+      );
+    }
   }
 
   function raw(run) {
