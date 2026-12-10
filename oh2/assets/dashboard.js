@@ -431,15 +431,59 @@
     runBarChart(document.getElementById("runNewChart"), rows, "new", { color: "var(--good)" });
   }
 
+  function donutChart(svg, segments, totalLabel) {
+    if (!svg) return;
+    const width = 150;
+    const height = 150;
+    const radius = 54;
+    const cx = width / 2;
+    const cy = height / 2;
+    const circumference = 2 * Math.PI * radius;
+    clear(svg);
+    svg.setAttribute("viewBox", "0 0 " + width + " " + height);
+    const total = segments.reduce((sum, item) => sum + Number(item.value || 0), 0);
+    let offset = 0;
+    segments.forEach((item, index) => {
+      const value = Number(item.value || 0);
+      if (!value) return;
+      const length = (value / total) * circumference;
+      const circle = svgEl("circle", {
+        cx: cx, cy: cy, r: radius, fill: "none",
+        stroke: item.color, "stroke-width": 22,
+        "stroke-dasharray": length + " " + (circumference - length),
+        "stroke-dashoffset": -offset,
+        transform: "rotate(-90 " + cx + " " + cy + ")"
+      });
+      const title = svgEl("title");
+      title.textContent = item.label + ": " + value;
+      circle.appendChild(title);
+      svg.appendChild(circle);
+      offset += length;
+    });
+    const label = svgEl("text", { x: cx, y: cy - 2, "text-anchor": "middle", "font-size": "20", fill: "var(--ink)", "font-weight": "700" });
+    label.textContent = total;
+    svg.appendChild(label);
+    const sub = svgEl("text", { x: cx, y: cy + 18, "text-anchor": "middle", "font-size": "11", fill: "var(--muted)" });
+    sub.textContent = totalLabel || "mapped";
+    svg.appendChild(sub);
+  }
+
   function owaspCoverage(run) {
     const host = document.getElementById("owaspCoverage");
     if (!host) return;
     const counts = (run && run.overall && run.overall.owasp) || {};
     const codes = Object.keys(counts).sort();
+    const palette = ["var(--accent)", "var(--accent-2)", "var(--accent-3)", "var(--good)", "var(--bad)"];
     if (!codes.length) {
+      donutChart(document.getElementById("owaspDonut"), [], "mapped");
       host.innerHTML = '<p class="section-head"><p>No OWASP mapping yet. The strict judge only counts evidence backed findings.</p></p>';
       return;
     }
+    donutChart(
+      document.getElementById("owaspDonut"),
+      codes.map((code, index) => ({ label: code, value: counts[code], color: palette[index % palette.length] })),
+      "mapped"
+    );
     const catalog = (state.data.catalogs || {})[run.standard] || {};
     host.innerHTML = '<div style="display:flex;gap:8px;flex-wrap:wrap">' + codes.map((code) => {
       const title = catalog[code] || code;
@@ -681,6 +725,7 @@
 
   async function controlRun(id, action) {
     if (action === "stop" && !window.confirm("Stop run " + id + "?")) return;
+    if (action === "complete" && !window.confirm("Mark run " + id + " complete? This stops it and closes its tasks.")) return;
     try {
       const response = await fetch("/api/control-run", {
         method: "POST",
@@ -843,7 +888,7 @@
         // file:// pages often block fetch. A reload still delivers live updates.
         window.location.reload();
       }
-    }, 2500);
+    }, 1500);
   }
 
   function render() {

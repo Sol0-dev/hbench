@@ -146,9 +146,6 @@ def env_policy(policy: dict) -> dict:
         allow[f"{path}/**"] = "allow"
     return {
         "OPENCODE_PERMISSION": json.dumps({"external_directory": allow}),
-        "OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX": os.environ.get(
-            "OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX", "64000"
-        ),
     }
 
 

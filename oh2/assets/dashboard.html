@@ -96,7 +96,10 @@
 
             <div class="card section-card">
               <div class="section-head"><h3>OWASP coverage</h3><p>Findings mapped to the standard selected for this run</p></div>
-              <div id="owaspCoverage"></div>
+              <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap">
+                <svg id="owaspDonut" width="150" height="150" role="img" aria-label="OWASP category distribution"></svg>
+                <div id="owaspCoverage" style="flex:1"></div>
+              </div>
             </div>
 
             <div class="grid signals">

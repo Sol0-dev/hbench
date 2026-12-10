@@ -137,7 +137,7 @@ def render(store: RunStore, current: str | None = None, *, write_index: bool = T
 
 
 def control_run(store: RunStore, run_id: str, action: str) -> dict:
-    if action not in ("pause", "resume", "stop"):
+    if action not in ("pause", "resume", "stop", "complete"):
         raise ValueError("invalid control action")
     if not re.fullmatch(r"[A-Za-z0-9._-]+", run_id or ""):
         raise ValueError("invalid run id")
@@ -145,12 +145,26 @@ def control_run(store: RunStore, run_id: str, action: str) -> dict:
     root = store.root.resolve()
     if root not in run_dir.parents or not (run_dir / "results.json").is_file():
         raise FileNotFoundError("run not found")
-    control.write(run_dir, action)
+    control.write(run_dir, "stop" if action == "complete" else action)
     doc = store.load(run_id)
     if action == "pause":
         doc["status"] = "pausing"
     elif action == "resume":
         doc["status"] = "resuming"
+    elif action == "complete":
+        doc["status"] = "complete"
+        doc["finished_at"] = now_iso()
+        doc["live"] = {}
+        for item in doc.get("tasks", []):
+            if item.get("status") in ("pending", "running", "paused", "stopped"):
+                item["status"] = "complete"
+                item.setdefault("notes", []).append("marked complete from web")
+        pid = int((doc.get("run") or {}).get("pid") or 0)
+        if pid:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
     else:
         doc["status"] = "stopping"
         pid = int((doc.get("run") or {}).get("pid") or 0)

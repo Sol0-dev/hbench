@@ -35,6 +35,9 @@ class ControlTests(unittest.TestCase):
             self.assertEqual(result["status"], "resuming")
             result = dashboard.control_run(store, "run-a", "stop")
             self.assertEqual(result["status"], "stopping")
+            result = dashboard.control_run(store, "run-a", "complete")
+            self.assertEqual(result["status"], "complete")
+            self.assertEqual(control.read(Path(tmp) / "run-a")["action"], "stop")
             with self.assertRaises(ValueError):
                 dashboard.control_run(store, "run-a", "invalid")
 

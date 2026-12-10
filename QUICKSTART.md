@@ -1,7 +1,8 @@
 # hbench quick start
 
-hbench is a Harness2 style benchmark command for OpenCode. It uses the model
-already active in your OpenCode session. It does not ask for an LLM API key.
+hbench is a Harness2 style benchmark command for OpenCode. It is locked to
+`opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash 1017 on OpenCode Go).
+It does not ask for an LLM API key and does not set an output token cap.
 
 ## 1. Install
 
@@ -186,6 +187,15 @@ Same operations from the CLI:
 hbench delete <run-id> --yes
 hbench delete --completed --yes
 hbench delete --all --yes
+```
+
+Control a run:
+
+```bash
+hbench control <run-id> pause
+hbench control <run-id> resume
+hbench control <run-id> stop
+hbench control <run-id> complete
 ```
 
 Deletion is available from localhost only. The `/hbench` prompt command does

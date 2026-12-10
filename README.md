@@ -1,8 +1,9 @@
 # Harness2 for OpenCode
 
 One custom command, `/hbench`, benchmarks an agent harness on web apps, APIs,
-CTFs, AI systems, networks, or cloud labs. It uses the model that the current
-OpenCode session is already using. It never asks for an LLM API key.
+CTFs, AI systems, networks, or cloud labs. It is locked to
+`opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash 1017 on OpenCode Go).
+It never asks for an LLM API key and does not set an output token cap.
 
 The runner starts only when the user invokes `/hbench`. It has no file watcher,
 cron job, plugin hook, or background refiner. Inside that one run, the
@@ -86,16 +87,17 @@ When `--all` is selected, goals are not defined. The plan shows the number of
 domain tasks and runs all of them. When a specific task or goal is selected,
 goals are defined and shown as a count plus the task ids.
 
-A project scan adds one open ended discovery goal by default. Disable it with
-`--no-open-ended`. A `--one` or `--specific` run never adds extra tasks.
+Open ended discovery is optional. Add it only with `--open-ended` or by saying
+"open ended" in the request. It is not added automatically. A `--one` or
+`--specific` run never adds extra tasks.
 
 Lightweight defaults:
 
 ```text
 k=1
 probes=1
-timeout=240 seconds per rollout
-max-minutes=15 for the whole run
+timeout=180 seconds per rollout
+max-minutes=10 for the whole run
 ```
 
 Use `--probes 2` for contrastive candidates, `--max-minutes 0` for no overall
@@ -250,6 +252,10 @@ http://<lan-ip>:8787/index.html
 | `hbench delete <run> --yes` | Delete one specific run |
 | `hbench delete --all --yes` | Clear all runs |
 | `hbench delete --completed --yes` | Delete completed runs |
+| `hbench control <run> pause` | Pause a run |
+| `hbench control <run> resume` | Continue a run |
+| `hbench control <run> stop` | Stop a run |
+| `hbench control <run> complete` | Mark a run complete |
 
 There is one global template for every benchmark:
 
@@ -266,8 +272,8 @@ The dashboard polls its JSON every 2.5 seconds while the run is live. It has a
 sidebar layout that uses the full width, dense tables, status chips, and these
 sections: Overview, Tasks, Harness, Monitoring, All runs, Raw data.
 
-The All runs page has per-run Delete, Delete selected runs, and Delete completed
-runs buttons. Select one or more runs with the checkboxes, then delete them.
+The All runs page has Pause, Continue, Stop, Mark complete, per-run Delete,
+Delete selected runs, and Delete completed runs buttons. Select one or more runs with the checkboxes, then delete them.
 Deletion is allowed from localhost only.
 
 The CLI also supports:

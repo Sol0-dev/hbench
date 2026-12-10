@@ -41,8 +41,8 @@ DEFAULT_DOMAIN = "Web Application and API Security Researcher"
 DEFAULT_TARGET = "lab://fixture"
 DEFAULT_K = 1
 DEFAULT_PROBES = 1
-DEFAULT_TIMEOUT = 240
-DEFAULT_MAX_MINUTES = 15
+DEFAULT_TIMEOUT = 180
+DEFAULT_MAX_MINUTES = 10
 
 OPEN_ENDED_TASK = Task(
     id="open-ended",
@@ -307,8 +307,6 @@ def _run_from_args(args, intent: str) -> int:
     explicit_goals = bool(args.goal or args.goals or parsed.get("goals"))
     if selection == "all" and explicit_goals:
         print("note: all tasks selected, goals are ignored")
-    if profile is not None and not explicit_goals and selection != "one" and not getattr(args, "no_open_ended", False):
-        args.open_ended = True
     tasks = _resolve_tasks(args, parsed, domain, profile)
     k = _pick(args.k, parsed, "k", DEFAULT_K)
     probes = _pick(args.probes, parsed, "probes", DEFAULT_PROBES)
@@ -335,7 +333,9 @@ def _run_from_args(args, intent: str) -> int:
     if requested_standard and requested_standard.strip().lower() == "auto":
         requested_standard = None
     standard = standards.standard_for_domain(domain.id, requested_standard or (profile.standard_id if profile else None))
-    model_choice = config.detect_model(args.model)
+    if args.model and args.model != config.LOCKED_MODEL:
+        print(f"note: model is locked to {config.LOCKED_MODEL}; ignoring {args.model}")
+    model_choice = config.detect_model()
     model = model_choice.model
     agent = args.agent if args.agent is not None else config.detect_bench_agent()
     open_ended = bool(args.open_ended or parsed.get("open_ended"))
@@ -851,7 +851,6 @@ def cmd_demo(args) -> int:
     args.k = args.k if args.k is not None else 3
     args.goals = args.goals or ["recon", "authz", "injection"]
     args.max_tasks = args.max_tasks or 3
-    args.open_ended = True
     args.probes = args.probes or 2
     if not hasattr(args, "standard"):
         args.standard = None
@@ -864,7 +863,8 @@ def cmd_doctor(args) -> int:
     print(f"{config.APP} {config.VERSION}")
     print(f"python:          {sys.version.split()[0]}")
     print(f"opencode:        {config.opencode_version()} ({config.opencode_bin()})")
-    print(f"model:           {choice.model or 'not detected'} [{choice.source}]")
+    print(f"model:           {choice.model} [{choice.source}]")
+    print(f"model lock:      {config.LOCKED_MODEL}")
     print(f"command agent:   {agent or 'default'}")
     print(f"bench agent:     {config.detect_bench_agent()}")
     print(f"runs:            {store_root(args.runs_dir)}")
@@ -914,6 +914,17 @@ def cmd_list(args) -> int:
             f"{overall.get('avg_score', 0):>6} {achieved:>8} {run.get('k', 0):>3}  {run.get('domain', '')}"
         )
     print(f"\ndashboard: {store.root / 'index.html'}")
+    return 0
+
+
+def cmd_control(args) -> int:
+    store = RunStore(args.runs_dir or config.DEFAULT_RUNS_DIR)
+    try:
+        result = dash.control_run(store, args.run_id, args.action)
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"{result['action']}: {result['run_id']} -> {result['status']}")
     return 0
 
 
@@ -1124,6 +1135,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("packs", help="list built in domain packs")
 
+    control = sub.add_parser("control", help="pause, resume, stop, or mark a run complete")
+    control.add_argument("run_id")
+    control.add_argument("action", choices=("pause", "resume", "stop", "complete"))
+    control.add_argument("--runs-dir")
+
     delete = sub.add_parser("delete", help="delete one run, completed runs, or all runs")
     delete.add_argument("run_id", nargs="?")
     delete.add_argument("--completed", action="store_true")
@@ -1159,6 +1175,7 @@ def main(argv: list[str] | None = None) -> int:
         "dashboard": cmd_dashboard,
         "packs": cmd_packs,
         "delete": cmd_delete,
+        "control": cmd_control,
         "mcp": cmd_mcp,
         "scan": cmd_scan,
         "serve": cmd_serve,
