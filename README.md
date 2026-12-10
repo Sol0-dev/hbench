@@ -102,6 +102,24 @@ python3 hbench.py doctor
 The runner prints the exact plan before any model rollout. It creates the
 dashboard before the baseline run and updates it after every attempt and round.
 
+## Prompt syntax
+
+```text
+/hbench domain "Custom Domain" target: http://127.0.0.1:3000 all task goal: "anything here" -k 2
+```
+
+```text
+/hbench domain "Custom Domain" target: http://127.0.0.1:3000 task: 3 goal: "anything here" -k 2
+```
+
+- `domain "..."` sets any domain name, including a custom one.
+- `target: ...` sets the target.
+- `all task` runs the whole domain task list and leaves goals undefined.
+- `task: 3` selects the first three tasks from the domain.
+- `goal: "..."` defines the user goal and is added to each selected task.
+- `-k 2` sets two refinement rounds.
+- If `goal` is supplied without a task count, it becomes one custom task.
+
 ## Selection
 
 | Choice | Flag | Meaning |

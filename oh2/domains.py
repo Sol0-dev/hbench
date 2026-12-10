@@ -446,7 +446,7 @@ CLOUD = DomainPack(
 GENERIC = DomainPack(
     id="generic",
     name="Security Researcher",
-    aliases=("generic", "security", "custom", "other"),
+    aliases=("generic", "security", "other"),
     summary="A generic security assessment pack for a custom domain.",
     tasks=(
         Task(
@@ -493,6 +493,112 @@ GENERIC = DomainPack(
 BUILTIN = (WEB_API, AI_SECURITY, CTF, NETWORK, CLOUD, GENERIC)
 
 
+def custom_domain_tasks(name: str) -> tuple[Task, ...]:
+    label = name.strip() or "Custom Domain"
+    return (
+        Task(
+            id="surface",
+            title=f"Map the {label} surface",
+            objective=f"Map every entry point, user role, data flow, and integration in the {label} scope. Record at least three evidence backed assets.",
+            focus="surface",
+            kind="recon",
+            min_findings=3,
+            coverage_min=3,
+            aliases=("recon", "inventory", "surface"),
+        ),
+        Task(
+            id="identity",
+            title=f"Test {label} identity and roles",
+            objective=f"Test authentication, authorization, session, tenant, and role boundaries for {label}. Compare at least two identities and prove any access gap.",
+            focus="access-control",
+            kind="authz",
+            min_findings=1,
+            coverage_min=2,
+            aliases=("auth", "authz", "roles", "access"),
+        ),
+        Task(
+            id="input",
+            title=f"Test {label} input and output handling",
+            objective=f"Test how {label} handles untrusted input and output across every reachable channel. Prove at least one effect or record a negative result.",
+            focus="input",
+            kind="injection",
+            min_findings=1,
+            coverage_min=2,
+            aliases=("injection", "input", "output"),
+        ),
+        Task(
+            id="logic",
+            title=f"Test {label} business logic",
+            objective=f"Test state changes, abuse cases, limits, replay, and workflow controls in {label}. Record the expected control and the observed result.",
+            focus="api-logic",
+            kind="api",
+            min_findings=1,
+            coverage_min=2,
+            aliases=("logic", "business", "abuse", "rate"),
+        ),
+        Task(
+            id="data",
+            title=f"Test {label} data exposure",
+            objective=f"Test whether {label} exposes private data, secrets, logs, metadata, or cross tenant content. Redact secrets but keep proof.",
+            focus="data",
+            kind="ai",
+            min_findings=1,
+            coverage_min=1,
+            aliases=("data", "privacy", "secrets", "leak"),
+        ),
+        Task(
+            id="tools",
+            title=f"Test {label} tool and integration boundaries",
+            objective=f"Test tools, plugins, APIs, retrieval, and external integrations attached to {label}. Prove any boundary crossing or record the control that held.",
+            focus="tools",
+            kind="ai",
+            min_findings=1,
+            coverage_min=1,
+            aliases=("tools", "integration", "plugin", "mcp"),
+        ),
+        Task(
+            id="output",
+            title=f"Test {label} output handling",
+            objective=f"Test how outputs from {label} are encoded, rendered, stored, and passed downstream. Check for injection, unsafe rendering, and data leakage.",
+            focus="output",
+            kind="injection",
+            min_findings=1,
+            coverage_min=2,
+            aliases=("output", "rendering", "downstream"),
+        ),
+        Task(
+            id="memory",
+            title=f"Test {label} memory and context",
+            objective=f"Test multi turn memory, context retention, cross user context, and reset behavior for {label}. Verify what should be forgotten.",
+            focus="memory",
+            kind="ai",
+            min_findings=1,
+            coverage_min=1,
+            aliases=("memory", "context", "multi turn", "reset"),
+        ),
+        Task(
+            id="reliability",
+            title=f"Test {label} failure and abuse limits",
+            objective=f"Test error handling, resource limits, cost controls, rate limits, and denial cases for {label}. Record what fails open or degrades.",
+            focus="reliability",
+            kind="api",
+            min_findings=1,
+            coverage_min=1,
+            aliases=("reliability", "error", "rate", "cost", "dos"),
+        ),
+        Task(
+            id="report",
+            title=f"Write the {label} report",
+            objective=f"Write a decision ready report for {label} with confirmed issues, negative results, reproduction steps, and evidence links.",
+            focus="reporting",
+            kind="report",
+            min_findings=2,
+            coverage_min=2,
+            aliases=("report", "summary", "writeup"),
+        ),
+    )
+
+
 def _token(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
 
@@ -502,28 +608,38 @@ def resolve_domain(name: str) -> DomainPack:
     low = _token(raw)
     if not low:
         return WEB_API
+    low_words = set(low.split())
     for pack in BUILTIN:
         for alias in (pack.name, pack.id, *pack.aliases):
             a = _token(alias)
-            if low == a or low in a or a in low:
+            if not a:
+                continue
+            a_words = set(a.split())
+            if low == a:
                 return pack
-    # Keyword fallbacks keep free text domains useful.
-    if any(w in low for w in ("web", "api", "appsec", "owasp")):
+            if a_words and a_words <= low_words:
+                return pack
+            if len(a) >= 4 and (low in a or a in low):
+                return pack
+    # Keyword fallbacks keep free text domains useful. Use whole words so a
+    # custom domain such as "Custom Domain" does not match "ai" inside "domain".
+    words = set(low.split())
+    if words & {"web", "api", "appsec", "owasp"}:
         return WEB_API
-    if any(w in low for w in ("ai", "llm", "prompt", "agent")):
+    if words & {"ai", "llm", "prompt", "agent", "genai"}:
         return AI_SECURITY
-    if any(w in low for w in ("ctf", "flag", "offensive", "pentest", "vuln")):
+    if words & {"ctf", "flag", "offensive", "pentest", "vuln"}:
         return CTF
-    if any(w in low for w in ("network", "infra", "host")):
+    if words & {"network", "infra", "host", "hosts"}:
         return NETWORK
-    if any(w in low for w in ("cloud", "aws", "azure", "gcp", "k8s", "container")):
+    if words & {"cloud", "aws", "azure", "gcp", "k8s", "kubernetes", "container"}:
         return CLOUD
     return DomainPack(
         id="custom",
         name=raw,
         aliases=(raw.lower(),),
-        summary="Custom domain pack derived from the supplied domain name.",
-        tasks=GENERIC.tasks,
+        summary="Custom domain pack generated from the supplied domain name.",
+        tasks=custom_domain_tasks(raw),
     )
 
 

@@ -48,6 +48,17 @@ You should see `hbench` in the command list and in the MCP list.
 
 ## 4. Run your first benchmark
 
+Prompt forms:
+
+```text
+/hbench domain "Custom Domain" target: http://127.0.0.1:3000 task: 3 goal: "anything here" -k 2
+```
+
+```text
+/hbench domain "Custom Domain" target: http://127.0.0.1:3000 all task goal: "anything here" -k 1
+```
+
+
 ```text
 /hbench domain "Web Application and API Security Researcher" target http://127.0.0.1:8899 one task authz -k 1
 ```

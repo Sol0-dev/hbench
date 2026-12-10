@@ -194,7 +194,8 @@
       '<div><p style="margin:0 0 6px"><strong>' + esc(profile.domain_name || run.domain) + '</strong> <span class="badge good">' + esc(profile.confidence || "explicit") + ' confidence</span></p>' +
       '<p style="margin:0 0 6px;color:var(--muted)">Root: <code>' + esc(profile.root) + '</code></p>' +
       '<p style="margin:0 0 6px;color:var(--muted)">Judge basis: <strong>' + esc(profile.standard_name || run.standard_name || "OWASP") + '</strong></p>' +
-      '<p style="margin:0 0 8px;color:var(--muted)">Target: <code>' + esc(profile.target) + '</code></p>' +
+      '<p style="margin:0 0 6px;color:var(--muted)">Target: <code>' + esc(profile.target || run.target) + '</code></p>' +
+      (run.intent ? '<p style="margin:0 0 8px;color:var(--muted)">User request: <code>' + esc(run.intent) + '</code></p>' : '') +
       '<div style="display:flex;gap:6px;flex-wrap:wrap">' + chips.join("") + '</div></div>' +
       '<div><p style="margin:0 0 4px;color:var(--muted);font-size:12px">' + (selected.length ? "Goals selected for this run" : "Scan suggestions for this run") + '</p>' +
       '<p style="margin:0 0 6px;color:var(--muted);font-size:12px">Selection: <strong>' + esc(run.selection || "auto") + '</strong> | count: <strong>' + esc(run.goal_count || goalSource.length) + '</strong></p>' +

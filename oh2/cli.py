@@ -71,7 +71,7 @@ def _section(text: str, keys: str) -> str:
     pattern = (
         r"(?:^|\n|\s)(?:" + keys + r")\s*(?:is|are|:|=)\s*(.+?)"
         r"(?=\s+(?:domain|target|k|goals?|tasks?|mode|engine|probes?|timeout|agent|model|pack|"
-        r"authorized|docker|open[- ]ended)\b|$)"
+        r"authorized|docker|open[- ]ended|adopt|flags?|flag[- ]task|no[- ]refine|keep it isolated|-k)\b|$)"
     )
     match = re.search(pattern, text, re.I | re.S)
     return _clean(match.group(1)).strip().strip(" .;") if match else ""
@@ -84,6 +84,14 @@ def parse_intent(text: str) -> dict:
 
     domain = _section(raw, "domain")
     if not domain:
+        dm = re.search(
+            r"\bdomain\s*(?:is|are|:|=)?\s*(\"[^\"]+\"|'[^']+'|[^\n]+?)(?=\s+(?:target|tasks?|goals?|k)\b|$)",
+            raw,
+            re.I,
+        )
+        if dm:
+            domain = dm.group(1).strip().strip('"').strip("'").strip(" .,;")
+    if not domain:
         names = []
         for pack in all_packs():
             names.append((pack.name, pack.name))
@@ -93,8 +101,9 @@ def parse_intent(text: str) -> dict:
                 domain = name
                 break
     if domain:
-        out["domain"] = domain
+        out["domain"] = domain.strip().strip('"').strip("'").strip(" .,;")
 
+    raw = raw.replace("http//", "http://").replace("https//", "https://")
     urls = re.findall(r"https?://[^\s<>'\"]+", raw)
     if not urls:
         urls = re.findall(r"(?:www\.)?github\.com/[\w./-]+", raw)
@@ -118,13 +127,21 @@ def parse_intent(text: str) -> dict:
             break
 
     goals = _section(raw, "goals?")
-    if not goals:
-        goals = _section(raw, "tasks?")
+    task_section = _section(raw, "tasks?")
+    if not goals and task_section and not task_section.strip().isdigit():
+        goals = task_section
     if goals:
         parts = re.split(r"[,\n;]|\band\b|\+", goals)
-        out["goals"] = [p.strip() for p in parts if p.strip()]
+        cleaned = []
+        for part in parts:
+            value = re.sub(r"\s+-k\s*\d+\s*$", "", part.strip(), flags=re.I)
+            value = value.strip().strip('"').strip("'").strip(" .,;")
+            if value and not value.isdigit():
+                cleaned.append(value)
+        if cleaned:
+            out["goals"] = cleaned
 
-    max_tasks = re.search(r"(?:max[- ]?tasks?|top|first)\s*[:=]?\s*(\d+)", low)
+    max_tasks = re.search(r"(?:max[- ]?tasks?|task[- ]?count|tasks?|number of tasks?|top|first)\s*[:=]?\s*(\d+)\b", low)
     if max_tasks:
         out["max_tasks"] = max(1, min(20, int(max_tasks.group(1))))
     else:
@@ -199,50 +216,73 @@ def _pick(explicit, parsed, key, default=None):
 def _resolve_tasks(args, parsed, domain: DomainPack, profile: discovery.ProjectProfile | None = None) -> list[Task]:
     """Build the task list for this run.
 
-    The benchmark is not fixed. Exact task ids use the pack. Recognized goal
-    names reuse a pack task. A freeform goal such as "IDOR on /api/orders"
-    becomes a new task for this run. --task, --goal, --goals, and --pack all
-    change the suite without editing code.
+    Number of tasks is independent from the goal text. A prompt such as
+    ``task: 3 goal: "test auth"`` selects the first three domain tasks and adds
+    the goal as context to each. ``all task`` selects the whole domain suite.
+    A goal without a task count becomes its own custom task.
     """
     task_ids = args.task or []
     selection = getattr(args, "selection", None) or parsed.get("selection")
-    if selection == "all" and not task_ids:
-        # All tasks means the whole domain suite. Goals are not defined here.
-        tasks = list(domain.tasks)
-    elif task_ids:
-        tasks = select_tasks(domain, task_ids=task_ids)
-    else:
-        raw_goals: list[str] = []
-        for source in (args.goal or [], args.goals or [], parsed.get("goals", [])):
-            if isinstance(source, str):
-                raw_goals.extend(g for g in re.split(r"[,\n;]|\band\b", source) if g.strip())
-            else:
-                raw_goals.extend(str(g) for g in source if str(g).strip())
-        if not raw_goals and profile is not None:
-            raw_goals = list(profile.suggested_goals)
-        if raw_goals:
-            tasks = []
-            seen = set()
-            custom_index = 1
-            for goal in raw_goals:
-                specific = bool(re.search(r"\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b", goal, re.I)) or "/" in goal
-                matched = None if specific else match_task(domain, goal)
-                if matched is not None:
-                    item = matched
-                else:
-                    item = make_custom_task(goal, custom_index)
-                    custom_index += 1
-                if item.id not in seen:
-                    tasks.append(item)
-                    seen.add(item.id)
+    cap = _pick(args.max_tasks, parsed, "max_tasks", None)
+
+    raw_goals: list[str] = []
+    for source in (args.goal or [], args.goals or [], parsed.get("goals", [])):
+        if isinstance(source, str):
+            raw_goals.extend(g for g in re.split(r"[,\n;]|\band\b", source) if g.strip())
         else:
-            tasks = list(domain.tasks)
+            raw_goals.extend(str(g) for g in source if str(g).strip())
+    if not raw_goals and profile is not None and selection != "all":
+        raw_goals = list(profile.suggested_goals)
+    goal_text = raw_goals[0] if raw_goals else ""
+
+    if task_ids:
+        tasks = select_tasks(domain, task_ids=task_ids)
+    elif selection == "all":
+        tasks = list(domain.tasks)
+    elif cap is not None and cap > 0:
+        base = list(domain.tasks)[:cap]
+        tasks = []
+        for focus in base:
+            if not goal_text:
+                tasks.append(focus)
+            else:
+                tasks.append(
+                    Task(
+                        id=focus.id,
+                        title=f"{focus.title} | {goal_text}",
+                        objective=f"{goal_text}. {focus.objective}",
+                        focus=focus.focus,
+                        kind=focus.kind,
+                        min_findings=focus.min_findings,
+                        min_score=focus.min_score,
+                        coverage_min=focus.coverage_min,
+                        aliases=(goal_text.lower(), *focus.aliases),
+                        hint=f"User goal: {goal_text}",
+                    )
+                )
+    elif raw_goals:
+        tasks = []
+        seen = set()
+        custom_index = 1
+        for goal in raw_goals:
+            specific = bool(re.search(r"\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b", goal, re.I)) or "/" in goal
+            matched = None if specific else match_task(domain, goal)
+            if matched is not None:
+                item = matched
+            else:
+                item = make_custom_task(goal, custom_index)
+                custom_index += 1
+            if item.id not in seen:
+                tasks.append(item)
+                seen.add(item.id)
+    else:
+        tasks = list(domain.tasks)
 
     if selection in ("one", "specific"):
         tasks = tasks[:1]
-    cap = _pick(args.max_tasks, parsed, "max_tasks", None)
     if cap is not None and cap > 0:
         tasks = tasks[:cap]
+
     open_ended = bool(args.open_ended or parsed.get("open_ended"))
     if getattr(args, "no_open_ended", False):
         open_ended = False
@@ -412,6 +452,7 @@ def _run_from_args(args, intent: str) -> int:
         "max_minutes": max_minutes,
         "seed": args.seed,
         "isolation": "workspace and target only",
+        "intent": intent.strip(),
         "pid": os.getpid(),
         "version": config.VERSION,
     }
@@ -1108,7 +1149,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--selection", choices=("auto", "all", "one", "specific"), help="how many tasks to run")
     run.add_argument("--standard", help="OWASP standard: web2025, web2021, llm2025, llm2026")
     run.add_argument("--task", action="append", help="exact task id, repeatable")
-    run.add_argument("--max-tasks", type=int, help="cap the number of selected tasks")
+    run.add_argument("--max-tasks", "--tasks", "--task-count", dest="max_tasks", type=int, help="cap the number of selected tasks")
     run.add_argument("--mode", choices=("parallel", "sequential"), help="probe scheduling")
     run.add_argument("--engine", choices=("opencode", "mock", "command"), help="execution backend")
     run.add_argument("--probes", type=int, help="candidate probes per recursion round, 1 to 3")
