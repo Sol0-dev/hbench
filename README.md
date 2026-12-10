@@ -122,17 +122,19 @@ Open ended discovery is optional. Add it only with `--open-ended` or by saying
 "open ended" in the request. It is not added automatically. A `--one` or
 `--specific` run never adds extra tasks.
 
-Lightweight defaults:
+Defaults:
 
 ```text
 k=1
 probes=1
-timeout=180 seconds per rollout
-max-minutes=10 for the whole run
+no rollout timeout
+no overall time budget
+no output token cap
 ```
 
-Use `--probes 2` for contrastive candidates, `--max-minutes 0` for no overall
-limit, or `--no-refine` for a baseline only benchmark.
+Runs do not stop early because of time, budget, exhaustion, or a plateau. Every
+selected task goes through every k round. Use `--probes 2` for contrastive
+candidates or `--no-refine` for a baseline only benchmark.
 
 ## Use the adopted work outside the benchmark
 

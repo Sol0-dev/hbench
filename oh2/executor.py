@@ -237,7 +237,7 @@ def _run_opencode(req: AttemptRequest) -> AttemptOutput:
             with _ACTIVE_LOCK:
                 _ACTIVE.add(proc)
             try:
-                code = proc.wait(timeout=req.timeout)
+                code = proc.wait(timeout=req.timeout if req.timeout and req.timeout > 0 else None)
                 error = "" if code == 0 else f"opencode exited with code {code}"
             except subprocess.TimeoutExpired:
                 _terminate(proc)
@@ -363,7 +363,7 @@ def _run_command(req: AttemptRequest) -> AttemptOutput:
                 stderr=subprocess.STDOUT,
                 text=True,
                 env=_env(req),
-                timeout=req.timeout,
+                timeout=req.timeout if req.timeout and req.timeout > 0 else None,
                 executable="/bin/bash",
             )
         duration = time.monotonic() - started

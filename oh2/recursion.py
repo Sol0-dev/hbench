@@ -403,7 +403,7 @@ def run_task(
                     context_dir,
                     model=model,
                     agent=agent,
-                    timeout=min(300, max(60, timeout)),
+                    timeout=0 if timeout <= 0 else min(300, max(60, timeout)),
                     base=best_harness,
                 )
                 if proposed:

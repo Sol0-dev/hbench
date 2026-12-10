@@ -350,7 +350,7 @@ def model_candidates(
             env=env,
             capture_output=True,
             text=True,
-            timeout=timeout,
+            timeout=timeout if timeout and timeout > 0 else None,
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):

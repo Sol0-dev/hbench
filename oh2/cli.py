@@ -41,8 +41,8 @@ DEFAULT_DOMAIN = "Web Application and API Security Researcher"
 DEFAULT_TARGET = "lab://fixture"
 DEFAULT_K = 1
 DEFAULT_PROBES = 1
-DEFAULT_TIMEOUT = 180
-DEFAULT_MAX_MINUTES = 10
+DEFAULT_TIMEOUT = 0
+DEFAULT_MAX_MINUTES = 0
 
 OPEN_ENDED_TASK = Task(
     id="open-ended",
@@ -421,6 +421,7 @@ def _run_from_args(args, intent: str) -> int:
     print(f"proposer:{' ' + proposer_mode}")
     print(f"adopt:   {adopt_scope}")
     print(f"budget:  {max_minutes} minute(s)" if max_minutes > 0 else "budget:  no limit")
+    print("timeout: no limit per rollout" if timeout <= 0 else f"timeout: {timeout}s per rollout")
     print()
 
     if existing is None:
