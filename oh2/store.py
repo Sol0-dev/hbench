@@ -167,6 +167,7 @@ class RunStore:
             run["created_at"] = doc.get("created_at", "")
             run["finished_at"] = doc.get("finished_at", "")
             run["target"] = doc.get("target", {})
+            run["live"] = doc.get("live", {})
             runs.append(run)
         return sorted(runs, key=lambda r: r.get("created_at", ""), reverse=True)
 

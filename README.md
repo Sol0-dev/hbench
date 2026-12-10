@@ -289,6 +289,9 @@ http://<lan-ip>:8787/index.html
 | `hbench control <run> resume` | Continue a run |
 | `hbench control <run> stop` | Stop a run |
 | `hbench control <run> complete` | Mark a run complete |
+| `hbench running` | List running run ids, PIDs, status, and live task |
+| `hbench list --running` | Same running list |
+| `hbench stop` | Stop all running hbench runs and the dashboard server |
 
 There is one global template for every benchmark:
 
@@ -305,8 +308,8 @@ The dashboard polls its JSON every 2.5 seconds while the run is live. It has a
 sidebar layout that uses the full width, dense tables, status chips, and these
 sections: Overview, Tasks, Harness, Monitoring, All runs, Raw data.
 
-The All runs page has Pause, Continue, Stop, Mark complete, per-run Delete,
-Delete selected runs, and Delete completed runs buttons. Select one or more runs with the checkboxes, then delete them.
+The All runs page has Pause, Continue, Stop, Mark complete, Stop all runs,
+per-run Delete, Delete selected runs, and Delete completed runs buttons. Select one or more runs with the checkboxes, then delete them.
 Deletion is allowed from localhost only.
 
 The CLI also supports:

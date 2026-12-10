@@ -212,6 +212,66 @@ def delete_runs(store: RunStore, run_ids: list[str], *, force: bool = False) -> 
     return {"deleted": [path.name for path in allowed]}
 
 
+def stop_all_runs(store: RunStore) -> dict:
+    stopped = []
+    for result in sorted(store.root.glob("*/results.json")):
+        try:
+            doc = json.loads(result.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        status = doc.get("status")
+        if status not in ("running", "preparing", "ready", "queued", "resuming", "paused", "pausing", "stopping"):
+            continue
+        run_id = result.parent.name
+        control.write(result.parent, "stop")
+        pid = int((doc.get("run") or {}).get("pid") or 0)
+        if pid and pid != os.getpid():
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+        doc["status"] = "stopped"
+        doc["finished_at"] = now_iso()
+        doc["live"] = {}
+        for item in doc.get("tasks", []):
+            if item.get("status") in ("pending", "running", "paused"):
+                item["status"] = "stopped"
+                item.setdefault("notes", []).append("stopped by hbench stop")
+        store.save(run_id, doc)
+        stopped.append(run_id)
+    server = stop_background(store)
+    if stopped:
+        render(store)
+    return {"stopped": stopped, "server": server}
+
+
+def stop_hbench_processes() -> list[int]:
+    killed = []
+    if not Path("/proc").is_dir():
+        return killed
+    me = os.getpid()
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        if pid == me:
+            continue
+        try:
+            raw = (entry / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", "replace")
+        except OSError:
+            continue
+        if "hbench.py" not in raw:
+            continue
+        if " run " not in raw and "dashboard --serve" not in raw:
+            continue
+        try:
+            os.kill(pid, signal.SIGTERM)
+            killed.append(pid)
+        except OSError:
+            pass
+    return killed
+
+
 def delete_all(store: RunStore, *, force: bool = False) -> dict:
     removed = []
     for result in sorted(store.root.glob("*/results.json")):
@@ -248,7 +308,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=str(store.root) if store else None, **kwargs)
 
     def do_POST(self) -> None:  # noqa: N802
-        if self.path not in ("/api/delete-run", "/api/control-run"):
+        if self.path not in ("/api/delete-run", "/api/control-run", "/api/stop-all"):
             self.send_error(404)
             return
         client = self.client_address[0] if self.client_address else ""
@@ -258,7 +318,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length", "0"))
             body = json.loads(self.rfile.read(length) or b"{}")
-            if self.path == "/api/control-run":
+            if self.path == "/api/stop-all":
+                result = stop_all_runs(self.store)
+            elif self.path == "/api/control-run":
                 result = control_run(self.store, str(body.get("run_id", "")), str(body.get("action", "")))
             elif body.get("all_completed"):
                 result = delete_completed(self.store)

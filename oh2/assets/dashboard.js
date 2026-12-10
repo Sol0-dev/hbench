@@ -756,6 +756,19 @@
     }
   }
 
+  async function stopAllRuns() {
+    if (!window.confirm("Stop every running hbench run and the dashboard server?")) return;
+    try {
+      const response = await fetch("/api/stop-all", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "stop failed");
+      window.alert("Stopped runs: " + ((data.stopped || []).length));
+      window.location.reload();
+    } catch (err) {
+      window.alert("Stop failed: " + err.message);
+    }
+  }
+
   async function deleteRuns(ids) {
     if (!ids.length) { window.alert("Select at least one run."); return; }
     if (!window.confirm("Delete " + ids.length + " selected run(s)? This removes their tasks, findings, and history.")) return;
@@ -979,6 +992,8 @@
     if (reload) reload.addEventListener("click", () => window.location.reload());
     const deleteAll = document.getElementById("deleteCompleted");
     if (deleteAll) deleteAll.addEventListener("click", deleteCompleted);
+    const stopAll = document.getElementById("stopAllRuns");
+    if (stopAll) stopAll.addEventListener("click", stopAllRuns);
     setupTabs();
     setupTheme();
     setupLiveToggle();

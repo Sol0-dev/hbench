@@ -20,6 +20,18 @@ class ControlTests(unittest.TestCase):
             control.clear(root)
             self.assertEqual(control.read(root), {})
 
+    def test_stop_all_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = RunStore(tmp)
+            task = Task(id="recon", title="Recon", objective="test", focus="surface", kind="recon")
+            store.create(run_id="run-a", spec={"domain": "test", "k": 0, "pid": 0}, tasks=[task], target={"raw": "lab://x"})
+            doc = store.load("run-a")
+            doc["status"] = "running"
+            store.save("run-a", doc)
+            result = dashboard.stop_all_runs(store)
+            self.assertEqual(result["stopped"], ["run-a"])
+            self.assertEqual(store.load("run-a")["status"], "stopped")
+
     def test_web_control_actions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store = RunStore(tmp)

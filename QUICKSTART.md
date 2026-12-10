@@ -198,6 +198,19 @@ hbench control <run-id> stop
 hbench control <run-id> complete
 ```
 
+List running runs:
+
+```bash
+hbench running
+hbench list --running
+```
+
+Stop everything:
+
+```bash
+hbench stop
+```
+
 Deletion is available from localhost only. The `/hbench` prompt command does
 not delete runs.
 

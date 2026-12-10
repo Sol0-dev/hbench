@@ -110,6 +110,25 @@ class CliTests(unittest.TestCase):
             self.assertEqual(doc["run"]["goals"], ["authz"])
             self.assertEqual(doc["run"]["goal_count"], 1)
 
+    def test_running_lists_run_id_and_pid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            from oh2.domains import Task
+            from oh2.store import RunStore
+            store = RunStore(tmp)
+            task = Task(id="recon", title="Recon", objective="test", focus="surface", kind="recon")
+            store.create(run_id="run-running", spec={"domain": "test", "k": 0, "pid": 12345}, tasks=[task], target={"raw": "lab://x"})
+            doc = store.load("run-running")
+            doc["status"] = "running"
+            doc["live"] = {"task_id": "recon", "k": 0, "candidate": "base", "score": 10, "status": "running"}
+            store.save("run-running", doc)
+            proc = self.run_cli("running", "--runs-dir", tmp)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("run-running", proc.stdout)
+            self.assertIn("12345", proc.stdout)
+            self.assertIn("recon", proc.stdout)
+            proc = self.run_cli("list", "--running", "--runs-dir", tmp)
+            self.assertIn("run-running", proc.stdout)
+
     def test_list_after_run(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             self.run_cli("demo", "--no-serve", "--runs-dir", tmp)

@@ -903,8 +903,32 @@ def store_root(raw: str | None) -> Path:
 def cmd_list(args) -> int:
     store = RunStore(args.runs_dir or config.DEFAULT_RUNS_DIR)
     runs = store.list()
+    active = {"running", "preparing", "ready", "queued", "resuming", "paused", "pausing", "stopping"}
+    if getattr(args, "running", False):
+        runs = [run for run in runs if run.get("status") in active]
     if not runs:
-        print("no runs yet. start one with /hbench or hbench demo")
+        print("no running runs" if getattr(args, "running", False) else "no runs yet. start one with /hbench or hbench demo")
+        return 0
+    if getattr(args, "running", False):
+        print(f"{'run':<52} {'pid':>8} {'status':<10} {'k':>3}  live")
+        for run in runs:
+            live = run.get("live") or {}
+            detail = " ".join(
+                str(item)
+                for item in (
+                    live.get("task_id"),
+                    f"k{live.get('k')}" if live.get("k") is not None else "",
+                    live.get("candidate"),
+                    f"score {live.get('score')}" if live.get("score") is not None else "",
+                    live.get("status"),
+                )
+                if item
+            )
+            print(
+                f"{run.get('id', ''):<52} {run.get('pid', 0):>8} {run.get('status', ''):<10} "
+                f"{run.get('k', 0):>3}  {detail}"
+            )
+        print(f"\ndashboard: {store.root / 'index.html'}")
         return 0
     print(f"{'run':<52} {'status':<10} {'score':>6} {'achieved':>8} {'k':>3}  domain")
     for run in runs:
@@ -915,6 +939,23 @@ def cmd_list(args) -> int:
             f"{overall.get('avg_score', 0):>6} {achieved:>8} {run.get('k', 0):>3}  {run.get('domain', '')}"
         )
     print(f"\ndashboard: {store.root / 'index.html'}")
+    return 0
+
+def cmd_running(args) -> int:
+    args.running = True
+    return cmd_list(args)
+
+
+def cmd_stop(args) -> int:
+    store = RunStore(args.runs_dir or config.DEFAULT_RUNS_DIR)
+    result = dash.stop_all_runs(store)
+    pids = dash.stop_hbench_processes()
+    print(f"stopped {len(result['stopped'])} run(s)")
+    for run_id in result["stopped"]:
+        print(f"  {run_id}")
+    print(result["server"].get("message", "dashboard server stopped"))
+    if pids:
+        print("stopped processes: " + ", ".join(str(pid) for pid in pids))
     return 0
 
 
@@ -1118,7 +1159,11 @@ def build_parser() -> argparse.ArgumentParser:
     doctor.add_argument("--runs-dir")
 
     listing = sub.add_parser("list", help="list runs")
+    listing.add_argument("--running", action="store_true", help="show only running or paused runs")
     listing.add_argument("--runs-dir")
+
+    running = sub.add_parser("running", help="list running hbench run ids")
+    running.add_argument("--runs-dir")
 
     board = sub.add_parser("dashboard", help="render or serve the dashboard")
     board.add_argument("run", nargs="?", default="latest", help="run id or latest")
@@ -1135,6 +1180,9 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--runs-dir")
 
     sub.add_parser("packs", help="list built in domain packs")
+
+    stop = sub.add_parser("stop", help="stop all running hbench runs and the dashboard server")
+    stop.add_argument("--runs-dir")
 
     control = sub.add_parser("control", help="pause, resume, stop, or mark a run complete")
     control.add_argument("run_id")
@@ -1173,10 +1221,12 @@ def main(argv: list[str] | None = None) -> int:
         "demo": cmd_demo,
         "doctor": cmd_doctor,
         "list": cmd_list,
+        "running": cmd_running,
         "dashboard": cmd_dashboard,
         "packs": cmd_packs,
         "delete": cmd_delete,
         "control": cmd_control,
+        "stop": cmd_stop,
         "mcp": cmd_mcp,
         "scan": cmd_scan,
         "serve": cmd_serve,
