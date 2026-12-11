@@ -275,16 +275,10 @@ def _requested_scope(intent: str, goal_hint: str, task_count: int) -> dict:
     text = f"{intent or ''} {goal_hint or ''}"
     flag_mention = bool(re.search(r"\bflags?\b", text, re.I))
     report = bool(re.search(r"\breport\b|\bwrite[- ]?up\b", text, re.I))
-    build = bool(re.search(r"\b(build|prototype|implement|scaffold|create)\b", text, re.I))
-    review = bool(re.search(r"\b(review|audit|contract|policy|legal)\b", text, re.I))
     if report:
         kind = "report"
     elif flag_mention:
         kind = "flags"
-    elif build:
-        kind = "build"
-    elif review:
-        kind = "review"
     else:
         kind = "tasks"
     return {

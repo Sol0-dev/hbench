@@ -82,7 +82,7 @@ class IntentTests(unittest.TestCase):
                 [
                     sys.executable, str(ENTRY), "run", "--engine", "mock", "--no-scan",
                     "--target", "lab://x", "--intent",
-                    'domain "Business Analysis" goals "analyze the data", "write the memo", "review the plan" -k 1',
+                    'domain "Web Application and API Security Researcher" goals "map the surface", "test auth", "test input" -k 1',
                     "--dry-run", "--no-serve", "--runs-dir", tmp,
                 ],
                 cwd=str(REPO), capture_output=True, text=True, timeout=60,

@@ -33,19 +33,6 @@ class CoreFixTests(unittest.TestCase):
         domain = resolve_domain("Web Application and API Security Researcher")
         self.assertEqual(select_tasks(domain, task_ids=["does-not-exist"]), [])
 
-    def test_prompt_can_set_general_domains(self) -> None:
-        for name, domain_id, task_kind, standard_id in (
-            ("Frontend Development", "frontend", "build", "general"),
-            ("Finance and Accounting", "finance", "reconcile", "general"),
-            ("Legal Review", "legal", "review", "general"),
-            ("Business Analysis", "business", "analysis", "general"),
-        ):
-            parsed = parse_intent(f'domain "{name}" task: 2 goal: "do the work" -k 1')
-            domain = resolve_domain(parsed["domain"])
-            self.assertEqual(domain.id, domain_id)
-            self.assertEqual(domain.tasks[0].kind, task_kind)
-            self.assertEqual(standards.standard_for_domain(domain.id).id, standard_id)
-
     def test_explicit_domain_controls_judge_standard(self) -> None:
         domain = resolve_domain("AI Security Researcher")
         args = SimpleNamespace(domain="AI Security Researcher", standard=None, pack=None)
@@ -179,40 +166,6 @@ class CoreFixTests(unittest.TestCase):
         findings, raw, _flags = unique_findings(tasks)
         self.assertEqual(len(findings), 2)
         self.assertEqual(len(raw), 2)
-
-    def test_general_domain_judge_accepts_legal_review(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            ws = Path(tmp)
-            (ws / "artifacts" / "raw").mkdir(parents=True)
-            (ws / "artifacts" / "raw" / "review.txt").write_text(
-                "contract.md line 12: the supplier may terminate without notice.\n",
-                encoding="utf-8",
-            )
-            finding = {
-                "id": "legal-1",
-                "title": "Termination clause has no notice period",
-                "severity": "high",
-                "category": "G5 Risk and Impact",
-                "endpoint": "contract.md line 12",
-                "evidence": (
-                    "Quote from contract.md line 12: the supplier may terminate without notice. "
-                    "Raw capture at artifacts/raw/review.txt. This creates an operational risk."
-                ),
-                "reproduction": "Open contract.md line 12 and compare it with the service level section. The clause is present on the second read.",
-                "verified": True,
-                "impact": "The customer can lose service without notice, which creates a material operational and financial risk.",
-                "owasp": "G5",
-            }
-            (ws / "artifacts" / "findings.json").write_text(json.dumps([finding]), encoding="utf-8")
-            (ws / "artifacts" / "report.md").write_text(
-                "# Report\n\n## Scope\ncontract\n## Method\nclause review\n## Findings\none\n## Evidence\nline 12\n## Limitations\nsingle document\n",
-                encoding="utf-8",
-            )
-            task = Task(id="review", title="Review", objective="test", focus="review", kind="review")
-            result = judge_workspace(ws, task, standard=standards.GENERAL)
-            self.assertGreaterEqual(result.score, 70, result.to_dict())
-            self.assertTrue(result.achieved)
-            self.assertEqual(result.checks["mapped_good"], 1)
 
     def test_strict_judge_rejects_inline_only_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

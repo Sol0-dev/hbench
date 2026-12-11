@@ -188,17 +188,7 @@ def scan_project(root: Path | str | None = None) -> ProjectProfile:
     languages: set[str] = set()
     frameworks: dict[str, str] = {}
     reasons: list[str] = []
-    signals = {
-        "frontend": 0,
-        "finance": 0,
-        "legal": 0,
-        "business": 0,
-        "web": 0,
-        "ai": 0,
-        "ctf": 0,
-        "cloud": 0,
-        "network": 0,
-    }
+    signals = {"web": 0, "ai": 0, "ctf": 0, "cloud": 0, "network": 0}
     openapi_paths: list[str] = []
     readme_urls: list[str] = []
     ai_files: list[str] = []
@@ -217,9 +207,6 @@ def scan_project(root: Path | str | None = None) -> ProjectProfile:
             for dep, label in FRAMEWORKS.items():
                 if dep in deps:
                     frameworks[dep] = label
-                    if dep in ("react", "vue", "svelte", "angular", "vite", "next", "nuxt", "tailwindcss"):
-                        signals["frontend"] += 4
-                        reasons.append(f"{label} dependency in package.json")
             for dep, label in AI_DEPS.items():
                 if dep in deps:
                     frameworks[dep] = label
@@ -281,14 +268,6 @@ def scan_project(root: Path | str | None = None) -> ProjectProfile:
             signals["cloud"] += 1
         if "nmap" in low or "ansible" in low or "snmp" in low:
             signals["network"] += 1
-        if ext in (".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss", ".html") or "components/" in low or "src/" in low:
-            signals["frontend"] += 1
-        if ext in (".csv", ".xlsx", ".xls") or any(word in low for word in ("ledger", "invoice", "budget", "expense", "revenue", "forecast", "balance")):
-            signals["finance"] += 3
-        if ext in (".pdf", ".docx") or any(word in low for word in ("contract", "policy", "nda", "terms", "agreement", "compliance", "clause")):
-            signals["legal"] += 3
-        if any(word in low for word in ("business", "strategy", "plan", "marketing", "sales", "operations", "proposal", "memo")):
-            signals["business"] += 2
 
     if ai_files:
         signals["ai"] += min(6, len(ai_files))
@@ -305,14 +284,6 @@ def scan_project(root: Path | str | None = None) -> ProjectProfile:
         signals["web"] += 1
     if readme_urls:
         signals["web"] += 1
-    if signals["frontend"]:
-        reasons.append(f"{signals['frontend']} frontend file signal(s)")
-    if signals["finance"]:
-        reasons.append(f"{signals['finance']} finance or ledger signal(s)")
-    if signals["legal"]:
-        reasons.append(f"{signals['legal']} legal or policy signal(s)")
-    if signals["business"]:
-        reasons.append(f"{signals['business']} business signal(s)")
 
     # Route extraction from a small sample of code files keeps the scan cheap.
     sampled = 0
@@ -333,22 +304,17 @@ def scan_project(root: Path | str | None = None) -> ProjectProfile:
 
     winner = max(signals, key=lambda key: signals[key])
     if signals[winner] < 2:
-        winner = "general"
+        winner = "web"
         confidence = "low"
     else:
         confidence = "high" if signals[winner] >= 6 else "medium"
     domain = resolve_domain(
         {
-            "frontend": "Frontend Development",
-            "finance": "Finance and Accounting",
-            "legal": "Legal Review",
-            "business": "Business Analysis",
             "web": "Web Application and API Security Researcher",
             "ai": "AI Security Researcher",
             "ctf": "CTF and Offensive Security Researcher",
             "cloud": "Cloud Security Researcher",
             "network": "Network and Infrastructure Security Researcher",
-            "general": "General",
         }[winner]
     )
     standard = standards.standard_for_domain(domain.id)
@@ -412,47 +378,6 @@ def suggest_goals(
         goals.extend(["inventory identities and permissions", "test a storage boundary", "review logging and detection"])
     elif domain.id == "network":
         goals.extend(["discover hosts and services", "enumerate the most promising service", "validate one finding safely"])
-    elif domain.id == "frontend":
-        goals.extend(
-            [
-                "build or improve the requested component",
-                "run the build, tests, and preview",
-                "check accessibility, keyboard access, and small-screen layout",
-                "write the delivery report with screenshots",
-            ]
-        )
-    elif domain.id == "finance":
-        goals.extend(
-            [
-                "reconcile the ledger against the source records",
-                "build the forecast or variance analysis",
-                "write the finance report with totals and differences",
-            ]
-        )
-    elif domain.id == "legal":
-        goals.extend(
-            [
-                "review the contract or policy and quote each risk",
-                "produce the risk memo with consequences",
-                "write the legal review report",
-            ]
-        )
-    elif domain.id == "business":
-        goals.extend(
-            [
-                "analyze the business question from the project files",
-                "create the plan or memo",
-                "write the decision report",
-            ]
-        )
-    elif domain.id == "custom":
-        goals.extend(
-            [
-                "deliver the requested artifact",
-                "review the result for correctness and quality",
-                "write the report with evidence",
-            ]
-        )
     else:
         goals.append("map the application and API attack surface")
         if openapi_paths:

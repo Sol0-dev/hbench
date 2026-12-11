@@ -194,64 +194,11 @@ LLM_2026 = Standard(
     ),
 )
 
-GENERAL = Standard(
-    id="general",
-    name="General Delivery and Evidence",
-    short="General delivery",
-    version="2026",
-    sources=(
-        "https://opencode.ai/docs/",
-        "https://www.nngroup.com/articles/ten-usability-heuristics/",
-        "https://www.w3.org/WAI/WCAG22/quickref/",
-        "https://www.legaltech.com/",
-    ),
-    categories=(
-        Category(
-            "G1",
-            "Deliverable Completeness",
-            "The requested artifact exists, is usable, and matches the requested scope.",
-            ("deliverable", "complete", "missing", "artifact", "output", "report", "prototype", "build", "contract", "ledger", "result"),
-        ),
-        Category(
-            "G2",
-            "Evidence and Sources",
-            "Claims are linked to source files, commands, data, quotes, or screenshots.",
-            ("evidence", "source", "citation", "quote", "screenshot", "command", "data", "raw", "file", "reference"),
-        ),
-        Category(
-            "G3",
-            "Accuracy and Consistency",
-            "Numbers, statements, and comparisons agree with the source material.",
-            ("accuracy", "consistent", "total", "reconcile", "mismatch", "incorrect", "wrong", "calculate", "sum", "balance"),
-        ),
-        Category(
-            "G4",
-            "Quality and Usability",
-            "The result is understandable, accessible, maintainable, and fit for the audience.",
-            ("quality", "usable", "readable", "accessible", "maintainable", "layout", "design", "clarity", "performance"),
-        ),
-        Category(
-            "G5",
-            "Risk and Impact",
-            "The result states the consequence, risk, or tradeoff with a concrete impact.",
-            ("risk", "impact", "consequence", "liability", "cost", "breach", "regression", "tradeoff", "severity"),
-        ),
-        Category(
-            "G6",
-            "Report and Communication",
-            "The report states scope, method, result, evidence, and limits.",
-            ("report", "scope", "method", "limitations", "summary", "recommendation", "memo"),
-        ),
-    ),
-    note="Used for frontend, business, finance, legal, and custom domains. It does not replace the OWASP rubrics for security domains.",
-)
-
 CATALOGS = {
     "web2025": WEB_2025,
     "web2021": WEB_2021,
     "llm2025": LLM_2025,
     "llm2026": LLM_2026,
-    "general": GENERAL,
 }
 
 ALIASES = {
@@ -271,12 +218,6 @@ ALIASES = {
     "ai2026": "llm2026",
     "2025": "llm2025",
     "2026": "llm2026",
-    "general": "general",
-    "delivery": "general",
-    "frontend": "general",
-    "business": "general",
-    "finance": "general",
-    "legal": "general",
 }
 
 
@@ -294,8 +235,6 @@ def resolve_standard(name: str | None, *, ai: bool = False) -> Standard:
 
 
 def standard_for_domain(domain_id: str, name: str | None = None) -> Standard:
-    if not name and domain_id in {"frontend", "business", "finance", "legal", "custom"}:
-        return GENERAL
     return resolve_standard(name, ai=domain_id == "ai-security")
 
 
@@ -340,10 +279,8 @@ def classify(finding: dict, standard: Standard, *, strict: bool = False) -> tupl
         score = _hits(blob, category.keywords)
         if score:
             scored.append((score, category))
-    if not scored and standard.id == "general":
-        return standard.categories[0], "general deliverable category", 60
     if not scored:
-        return None, "no standard category matched", 0
+        return None, "no OWASP category matched", 0
     scored.sort(key=lambda item: item[0], reverse=True)
     best_score, best = scored[0]
     confidence = min(85, 35 + best_score * 12)

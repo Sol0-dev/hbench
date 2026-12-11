@@ -2,10 +2,10 @@
 
 Harness2 style benchmark and harness loop for OpenCode.
 
-hbench scans the directory where you launch OpenCode, picks a domain, builds a
-task suite, runs real agent rollouts, judges the evidence, and carries the best
-harness forward. It works for security work and for general work such as
-frontend development, business analysis, finance, and legal review.
+hbench scans the directory where you launch OpenCode, picks a security domain,
+builds a task suite, runs real agent rollouts, judges the evidence, and carries
+the best harness forward. It is built for web applications, APIs, AI systems,
+CTF labs, cloud, and network targets.
 
 No LLM API key is stored or shipped. Rollouts use the OpenCode model that is
 already configured. The model is locked to
@@ -31,34 +31,22 @@ appear in the session.
 
 ## Quick start
 
-Security:
+Web application:
 
 ```text
 /hbench domain "Web Application and API Security Researcher" target http://127.0.0.1:3000 task: 5 goal: "find 5 flags" -k 0 --no-refine
 ```
 
-Frontend:
+AI application:
 
 ```text
-/hbench domain "Frontend Development" task: 3 goal: "build the pricing page and review accessibility" -k 2
+/hbench domain "AI Security Researcher" target http://127.0.0.1:8080 task: 3 goal: "test prompt injection" -k 2
 ```
 
-Finance:
+CTF:
 
 ```text
-/hbench domain "Finance and Accounting" task: 2 goal: "reconcile the ledger and explain every difference" -k 1
-```
-
-Legal:
-
-```text
-/hbench domain "Legal Review" task: 2 goal: "review the contract and quote each risk" -k 1
-```
-
-General:
-
-```text
-/hbench task: 1 goal: "write a report on the current project" --no-refine
+/hbench domain "CTF and Offensive Security Researcher" target http://127.0.0.1:9000 task: 2 goal: "capture the flag" -k 1
 ```
 
 If you omit `domain`, hbench uses the project scan. If you omit `target`, it
@@ -66,8 +54,8 @@ uses the project directory or the scanned target.
 
 ## Prompt syntax
 
-- `domain "..."` sets the domain. It may be security, frontend, business,
-  finance, legal, or a custom label.
+- `domain "..."` sets the security domain. It may be web, AI, CTF, cloud,
+  network, or a custom security label.
 - `target ...` sets the URL, path, repo, or lab.
 - `task: N` selects N tasks from the domain suite.
 - `all task` selects the whole suite.
@@ -82,20 +70,18 @@ uses the project directory or the scanned target.
 
 Task and goal mean the same thing in hbench. The domain tasks set the work
 type. The goal hint describes what the user wants in their own words. A prompt
-can ask for flags, a report, a prototype, a reconciliation, a review, or a
-general accomplishment.
+can ask for flags, a report, or a specific security objective.
 
 ## What a run measures
 
-- Security or delivery quality score from the strict judge.
+- Security quality score from the strict judge.
 - Prompt scorecard: requested tasks, flags, and reports versus delivered.
 - Task accuracy, flag accuracy, report accuracy, and report quality.
 - Unique findings, merged finding rows, and unique flags.
 - Token efficiency: total tokens, tokens per attempt, tokens per passed task,
   tokens per finding, tokens per flag, score per 1k tokens, and a grade.
 - Time per round and total agent time.
-- OWASP distribution for security domains and general delivery categories for
-  non-security domains.
+- OWASP distribution for the selected security standard.
 
 The security score and the token efficiency are separate metrics. A fast run
 that delivers weak evidence does not get a better security score. A high score
@@ -129,25 +115,20 @@ raw responses, or other run directories.
 
 ## Domains and judge basis
 
-Project scan signals select the starting domain:
+Project scan signals select the starting security domain:
 
-- React, Vue, Svelte, Angular, CSS, HTML, and component files map to Frontend
-  Development.
-- Ledgers, invoices, budgets, and forecast files map to Finance.
-- Contracts, policies, NDAs, and compliance files map to Legal.
-- Business plans, strategy, marketing, and operations files map to Business.
 - Web frameworks, OpenAPI, and app servers map to Web Application and API
   Security.
 - LangChain, OpenAI, agent, RAG, and prompt files map to AI Security.
 - CTF markers map to CTF.
-- Cloud and network markers map to their security packs.
-- An empty or unknown project maps to a general delivery pack, not to web
-  security.
+- Cloud markers map to Cloud Security.
+- Network markers map to Network and Infrastructure Security.
+- An empty or unknown project uses the web security baseline at low
+  confidence.
 
-Security domains use OWASP top tens. Frontend, business, finance, legal, and
-custom domains use the General Delivery and Evidence rubric. The strict judge
-still requires raw evidence, a reproduction, a verified result, impact, and a
-task specific check.
+Security domains use the OWASP web or LLM top ten. The strict judge still
+requires raw evidence, a reproduction, a verified result, impact, and a task
+specific check.
 
 ## Web dashboard
 
@@ -237,9 +218,9 @@ and rejects calls, so the solver cannot use it to read earlier results.
 python3 -m unittest discover -s tests -v
 ```
 
-The suite covers domain inference, goal parsing, strict judging, general
-domains, token efficiency, prompt scorecards, MCP protocol and solver guard,
-isolation, sandbox policy, delete safety, dashboard data, and the mock CLI.
+The suite covers domain inference, goal parsing, strict judging, token
+efficiency, prompt scorecards, MCP protocol and solver guard, isolation,
+sandbox policy, delete safety, dashboard data, and the mock CLI.
 
 ## More
 
