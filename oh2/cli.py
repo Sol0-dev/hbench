@@ -126,7 +126,11 @@ def parse_intent(text: str) -> dict:
             out["k"] = max(0, min(12, int(match.group(1))))
             break
 
-    goal_block = re.search(r"\bgoals?\s*(?::|=)?\s*(.+)$", raw, re.I | re.S)
+    goal_block = re.search(
+        r"\bgoals?\s*(?::|=)?\s*(.+?)(?=\s+(?:-k|--|target|domain|tasks?|max[- ]?tasks?|probes?|timeout|adopt|flags?)\b|$)",
+        raw,
+        re.I | re.S,
+    )
     quoted_goals = (
         re.findall(r"[\"']([^\"']+)[\"']", goal_block.group(1))
         if goal_block
