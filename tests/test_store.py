@@ -67,9 +67,10 @@ class AggregateTests(unittest.TestCase):
 
         overall = aggregate(tasks)
 
-        self.assertEqual(overall["raw_new_total"], 3)
+        self.assertEqual(overall["raw_new_total"], 5)
         self.assertEqual(overall["finding_count"], 3)
-        self.assertEqual(overall["raw_finding_count"], 3)
+        self.assertEqual(overall["raw_finding_count"], 5)
+        self.assertEqual(overall["merged_finding_count"], 3)
         self.assertEqual(overall["new_total"], 3)
         self.assertEqual(overall["flag_count"], 2)
         self.assertIn("FLAG{test_idor_0001}", overall["flags"])

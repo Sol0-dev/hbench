@@ -33,12 +33,87 @@ class CoreFixTests(unittest.TestCase):
         domain = resolve_domain("Web Application and API Security Researcher")
         self.assertEqual(select_tasks(domain, task_ids=["does-not-exist"]), [])
 
+    def test_prompt_can_set_general_domains(self) -> None:
+        for name, domain_id, task_kind, standard_id in (
+            ("Frontend Development", "frontend", "build", "general"),
+            ("Finance and Accounting", "finance", "reconcile", "general"),
+            ("Legal Review", "legal", "review", "general"),
+            ("Business Analysis", "business", "analysis", "general"),
+        ):
+            parsed = parse_intent(f'domain "{name}" task: 2 goal: "do the work" -k 1')
+            domain = resolve_domain(parsed["domain"])
+            self.assertEqual(domain.id, domain_id)
+            self.assertEqual(domain.tasks[0].kind, task_kind)
+            self.assertEqual(standards.standard_for_domain(domain.id).id, standard_id)
+
     def test_explicit_domain_controls_judge_standard(self) -> None:
         domain = resolve_domain("AI Security Researcher")
         args = SimpleNamespace(domain="AI Security Researcher", standard=None, pack=None)
         profile = SimpleNamespace(standard_id="web2025")
         standard = _resolve_run_standard(domain, args, {"domain": "AI Security Researcher"}, profile)
         self.assertEqual(standard.id, "llm2025")
+
+    def test_token_efficiency_and_prompt_scorecard(self) -> None:
+        from oh2.store import aggregate, prompt_scorecard
+
+        tasks = [
+            {
+                "task_id": "flags",
+                "title": "Find flags",
+                "kind": "flag",
+                "status": "complete",
+                "best_score": 90,
+                "achieved": True,
+                "cumulative_s": 10,
+                "new_total": 1,
+                "per_k": [{"k": 0, "score": 90, "achieved": True, "time_s": 10, "new": 1}],
+                "attempts": [
+                    {
+                        "k": 0,
+                        "tokens": {"input": 1000, "output": 200, "reasoning": 100},
+                        "cost": 0.01,
+                        "judge": {
+                            "findings": [
+                                {
+                                    "title": "Flag captured",
+                                    "endpoint": "GET /flag",
+                                    "owasp": "A01",
+                                    "flag": "FLAG{test_0001}",
+                                }
+                            ]
+                        },
+                    }
+                ],
+            }
+        ]
+        overall = aggregate(tasks)
+        self.assertEqual(overall["efficiency"]["total_tokens"], 1300)
+        self.assertEqual(overall["efficiency"]["tokens_per_flag"], 1300)
+        self.assertEqual(overall["efficiency"]["tokens_per_achieved_task"], 1300)
+        self.assertEqual(overall["per_k"][0]["tokens"], 1300)
+        scorecard = prompt_scorecard(
+            {"requested": {"tasks": 1, "flags": 5, "reports": 0, "kind": "flags"}},
+            overall,
+            tasks,
+        )
+        self.assertEqual(scorecard["delivered_flags"], 1)
+        self.assertEqual(scorecard["requested_flags"], 5)
+        self.assertEqual(scorecard["flag_accuracy"], 0.2)
+        self.assertEqual(scorecard["task_accuracy"], 1.0)
+
+    def test_docs_are_minimal_and_use_plain_hyphens(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        suffixes = {".md", ".py", ".html", ".js", ".css", ".json", ".toml"}
+        for path in root.rglob("*"):
+            if not path.is_file() or ".git" in path.parts or "screenshots" in path.parts:
+                continue
+            if path.suffix.lower() not in suffixes:
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            self.assertNotIn("\u2014", text, str(path))
+            self.assertNotIn("\u2013", text, str(path))
+        self.assertFalse((root / "QUICKSTART.md").exists())
+        self.assertLess(len((root / "README.md").read_text(encoding="utf-8").splitlines()), 260)
 
     def test_generated_assets_reach_every_candidate(self) -> None:
         from oh2.harness import build_base, propose
@@ -104,6 +179,40 @@ class CoreFixTests(unittest.TestCase):
         findings, raw, _flags = unique_findings(tasks)
         self.assertEqual(len(findings), 2)
         self.assertEqual(len(raw), 2)
+
+    def test_general_domain_judge_accepts_legal_review(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            (ws / "artifacts" / "raw").mkdir(parents=True)
+            (ws / "artifacts" / "raw" / "review.txt").write_text(
+                "contract.md line 12: the supplier may terminate without notice.\n",
+                encoding="utf-8",
+            )
+            finding = {
+                "id": "legal-1",
+                "title": "Termination clause has no notice period",
+                "severity": "high",
+                "category": "G5 Risk and Impact",
+                "endpoint": "contract.md line 12",
+                "evidence": (
+                    "Quote from contract.md line 12: the supplier may terminate without notice. "
+                    "Raw capture at artifacts/raw/review.txt. This creates an operational risk."
+                ),
+                "reproduction": "Open contract.md line 12 and compare it with the service level section. The clause is present on the second read.",
+                "verified": True,
+                "impact": "The customer can lose service without notice, which creates a material operational and financial risk.",
+                "owasp": "G5",
+            }
+            (ws / "artifacts" / "findings.json").write_text(json.dumps([finding]), encoding="utf-8")
+            (ws / "artifacts" / "report.md").write_text(
+                "# Report\n\n## Scope\ncontract\n## Method\nclause review\n## Findings\none\n## Evidence\nline 12\n## Limitations\nsingle document\n",
+                encoding="utf-8",
+            )
+            task = Task(id="review", title="Review", objective="test", focus="review", kind="review")
+            result = judge_workspace(ws, task, standard=standards.GENERAL)
+            self.assertGreaterEqual(result.score, 70, result.to_dict())
+            self.assertTrue(result.achieved)
+            self.assertEqual(result.checks["mapped_good"], 1)
 
     def test_strict_judge_rejects_inline_only_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

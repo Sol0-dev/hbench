@@ -59,6 +59,7 @@ def task_placeholder(task: Task) -> dict:
         "best_score": 0,
         "achieved": False,
         "best_k": 0,
+        "achieved_k": None,
         "time_to_achieve_s": None,
         "cumulative_s": 0.0,
         "finding_ids": [],
@@ -272,19 +273,144 @@ def unique_findings(tasks: list[dict]) -> tuple[list[dict], list[dict], list[str
     return evidence_findings, all_findings, sorted(all_flags)
 
 
+def attempt_tokens(attempt: dict) -> dict:
+    tokens = attempt.get("tokens") or {}
+    if not isinstance(tokens, dict):
+        tokens = {}
+    cache = tokens.get("cache") or {}
+    if not isinstance(cache, dict):
+        cache = {}
+    values = {
+        "input": int(tokens.get("input", 0) or 0),
+        "output": int(tokens.get("output", 0) or 0),
+        "reasoning": int(tokens.get("reasoning", 0) or 0),
+        "cache_read": int(cache.get("read", 0) or 0),
+        "cache_write": int(cache.get("write", 0) or 0),
+    }
+    values["total"] = (
+        values["input"]
+        + values["output"]
+        + values["reasoning"]
+        + values["cache_read"]
+        + values["cache_write"]
+    )
+    return values
+
+
+def prompt_scorecard(spec: dict, overall: dict, tasks: list[dict]) -> dict:
+    requested = spec.get("requested") or {}
+    if not isinstance(requested, dict):
+        requested = {}
+    requested_tasks = int(requested.get("tasks") or spec.get("goal_count") or len(tasks) or 0)
+    requested_flags = int(requested.get("flags") or 0)
+    requested_reports = int(requested.get("reports") or 0)
+    prompt_text = f"{spec.get('intent', '')} {spec.get('goal_hint', '')}"
+    if not requested_flags:
+        match = re.search(r"\b(\d+)\s+flags?\b", prompt_text, re.I)
+        requested_flags = int(match.group(1)) if match else 0
+    if not requested_reports and re.search(r"\breport\b|\bwrite[- ]?up\b", prompt_text, re.I):
+        requested_reports = 1
+    tasks_achieved = int(overall.get("tasks_achieved") or 0)
+    flags = int(overall.get("flag_count") or 0)
+    report_tasks = [
+        task
+        for task in tasks
+        if str(task.get("kind") or "").lower() == "report"
+        or str(task.get("task_id") or "").lower() == "report"
+        or "report" in str(task.get("title") or "").lower()
+    ]
+    report_scores = [int(task.get("best_score") or 0) for task in report_tasks]
+    report_quality = round(max(report_scores) / 100, 3) if report_scores else None
+    report_present = bool(report_scores and max(report_scores) > 0)
+
+    def accuracy(delivered: int, requested_count: int) -> float | None:
+        if requested_count <= 0:
+            return None
+        return round(min(1.0, delivered / requested_count), 3)
+
+    task_accuracy = accuracy(tasks_achieved, requested_tasks)
+    flag_accuracy = accuracy(flags, requested_flags)
+    report_accuracy = 1.0 if report_present else (0.0 if requested_reports else None)
+    kind = str(requested.get("kind") or "tasks")
+    if requested_flags:
+        goal_accuracy = flag_accuracy
+    elif requested_reports:
+        goal_accuracy = report_accuracy
+    else:
+        goal_accuracy = task_accuracy
+    return {
+        "kind": kind,
+        "goal": str(requested.get("goal") or spec.get("goal_hint") or ""),
+        "requested_tasks": requested_tasks,
+        "delivered_tasks": tasks_achieved,
+        "task_accuracy": task_accuracy,
+        "requested_flags": requested_flags,
+        "delivered_flags": flags,
+        "flag_accuracy": flag_accuracy,
+        "requested_reports": requested_reports,
+        "delivered_reports": 1 if report_present else 0,
+        "report_accuracy": report_accuracy,
+        "report_quality": report_quality,
+        "goal_accuracy": goal_accuracy,
+    }
+
+
 def aggregate(tasks: list[dict]) -> dict:
     done = [t for t in tasks if t.get("status") == "complete"]
     total = len(tasks)
     achieved = sum(1 for t in done if t.get("achieved"))
     scores = [int(t.get("best_score", 0)) for t in done]
-    max_k = max((len(t.get("per_k", [])) for t in tasks), default=0)
     findings, raw_findings, flags = unique_findings(tasks)
+
+    token_totals = {
+        "input": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "total": 0,
+        "cost": 0.0,
+    }
+    attempt_count = 0
+    raw_rows_total = 0
+    k_tokens: dict[int, int] = {}
+    for task in tasks:
+        task_tokens = 0
+        for attempt in task.get("attempts", []):
+            judge = attempt.get("judge") or {}
+            raw_rows_total += len(judge.get("findings") or [])
+            tokens = attempt_tokens(attempt)
+            for key in ("input", "output", "reasoning", "cache_read", "cache_write", "total"):
+                token_totals[key] += tokens[key]
+            try:
+                token_totals["cost"] += float(attempt.get("cost") or 0)
+            except (TypeError, ValueError):
+                pass
+            task_tokens += tokens["total"]
+            attempt_count += 1
+            k = int(attempt.get("k", 0) or 0)
+            k_tokens[k] = k_tokens.get(k, 0) + tokens["total"]
+        task["tokens_total"] = task_tokens
+
     first_seen: dict[int, int] = {}
+    flag_first: dict[str, int] = {}
     for finding in findings:
         first_seen[finding["first_k"]] = first_seen.get(finding["first_k"], 0) + 1
+        for flag in finding.get("flags") or []:
+            flag_first[flag] = min(flag_first.get(flag, finding["first_k"]), finding["first_k"])
+    flags_first: dict[int, int] = {}
+    for first_k in flag_first.values():
+        flags_first[first_k] = flags_first.get(first_k, 0) + 1
+
     per_k = []
-    for k in range(max_k):
-        rows = [t["per_k"][k] for t in tasks if len(t.get("per_k", [])) > k]
+    all_k = sorted({int(row.get("k", 0) or 0) for task in tasks for row in task.get("per_k", [])})
+    for k in all_k:
+        rows = [
+            row
+            for task in tasks
+            for row in task.get("per_k", [])
+            if int(row.get("k", 0) or 0) == k
+        ]
         if not rows:
             continue
         per_k.append(
@@ -294,28 +420,70 @@ def aggregate(tasks: list[dict]) -> dict:
                 "achieved": sum(1 for r in rows if r.get("achieved")),
                 "total": len(rows),
                 "time_s": round(sum(float(r.get("time_s", 0.0)) for r in rows), 1),
+                "tokens": k_tokens.get(k, 0),
                 "improved": sum(int(r.get("improved", 0)) for r in rows),
                 "new": first_seen.get(k, 0),
+                "flags": flags_first.get(k, 0),
                 "refined": sum(int(r.get("refined", 0)) for r in rows),
+                "status": [r.get("status", "") for r in rows],
+                "notes": [note for r in rows for note in (r.get("notes") or [])][:8],
+                "edits": [edit for r in rows for edit in (r.get("edits") or [])][:8],
+                "adopted_candidate": [r.get("adopted_candidate", "") for r in rows],
             }
         )
+
     owasp: dict[str, int] = {}
     for finding in findings:
         code = finding["owasp"]
         if code:
             owasp[code] = owasp.get(code, 0) + 1
+
+    avg_score = round(sum(scores) / len(scores), 1) if scores else 0
+    total_tokens = token_totals["total"]
+    tokens_per_1k = total_tokens / 1000 if total_tokens else 0
+    score_per_1k = round(avg_score / tokens_per_1k, 2) if tokens_per_1k else 0
+    if not total_tokens:
+        grade = "n/a"
+    elif score_per_1k >= 1:
+        grade = "A"
+    elif score_per_1k >= 0.5:
+        grade = "B"
+    elif score_per_1k >= 0.2:
+        grade = "C"
+    elif score_per_1k >= 0.1:
+        grade = "D"
+    else:
+        grade = "E"
+    efficiency = {
+        "total_tokens": total_tokens,
+        "input_tokens": token_totals["input"],
+        "output_tokens": token_totals["output"],
+        "reasoning_tokens": token_totals["reasoning"],
+        "cache_read_tokens": token_totals["cache_read"],
+        "cache_write_tokens": token_totals["cache_write"],
+        "cost_total": round(token_totals["cost"], 4),
+        "attempts": attempt_count,
+        "tokens_per_attempt": round(total_tokens / attempt_count, 1) if attempt_count else 0,
+        "tokens_per_completed_task": round(total_tokens / len(done), 1) if done else 0,
+        "tokens_per_achieved_task": round(total_tokens / achieved, 1) if achieved else 0,
+        "tokens_per_finding": round(total_tokens / len(findings), 1) if findings else 0,
+        "tokens_per_flag": round(total_tokens / len(flags), 1) if flags else 0,
+        "score_per_1k_tokens": score_per_1k,
+        "grade": grade,
+    }
     return {
         "tasks_total": total,
         "tasks_complete": len(done),
         "tasks_achieved": achieved,
-        "avg_score": round(sum(scores) / len(scores), 1) if scores else 0,
+        "avg_score": avg_score,
         "best_score": max(scores) if scores else 0,
         "time_s": round(sum(float(t.get("cumulative_s", 0.0)) for t in tasks), 1),
         "new_total": len(findings),
-        "raw_new_total": len(raw_findings),
+        "raw_new_total": raw_rows_total,
         "raw_task_total": sum(int(t.get("new_total", 0)) for t in tasks),
         "finding_count": len(findings),
-        "raw_finding_count": len(raw_findings),
+        "raw_finding_count": raw_rows_total,
+        "merged_finding_count": len(raw_findings),
         "unique_findings": len(findings),
         "findings": findings,
         "raw_findings": raw_findings,
@@ -323,6 +491,9 @@ def aggregate(tasks: list[dict]) -> dict:
         "flags": flags,
         "refined_total": sum(int(r.get("refined", 0)) for r in per_k),
         "improved_total": sum(int(r.get("improved", 0)) for r in per_k),
+        "tokens_total": total_tokens,
+        "cost_total": efficiency["cost_total"],
+        "efficiency": efficiency,
         "owasp": dict(sorted(owasp.items())),
         "per_k": per_k,
     }
@@ -378,16 +549,28 @@ class RunStore:
         doc = json.loads(path.read_text(encoding="utf-8"))
         # Recompute derived metrics so older runs get the same deduplication,
         # flag counting, and goal hint display as new runs.
-        doc["overall"] = aggregate(doc.get("tasks", []))
         run = doc.get("run", {})
         if isinstance(run, dict) and not run.get("goal_hint"):
             run["goal_hint"] = intent_goal(run.get("intent", ""))
+        overall = aggregate(doc.get("tasks", []))
+        overall["prompt"] = prompt_scorecard(
+            run if isinstance(run, dict) else {},
+            overall,
+            doc.get("tasks", []),
+        )
+        doc["overall"] = overall
         return doc
 
     def save(self, run_id: str, doc: dict) -> None:
         doc = dict(doc)
         doc["updated_at"] = now_iso()
-        doc["overall"] = aggregate(doc.get("tasks", []))
+        overall = aggregate(doc.get("tasks", []))
+        overall["prompt"] = prompt_scorecard(
+            doc.get("run", {}) if isinstance(doc.get("run"), dict) else {},
+            overall,
+            doc.get("tasks", []),
+        )
+        doc["overall"] = overall
         atomic_write(self.dir(run_id) / "results.json", json.dumps(doc, indent=2) + "\n")
 
     def list(self) -> list[dict]:
@@ -401,7 +584,9 @@ class RunStore:
             if not run.get("goal_hint"):
                 run["goal_hint"] = intent_goal(run.get("intent", ""))
             run["status"] = doc.get("status", "unknown")
-            run["overall"] = aggregate(doc.get("tasks", []))
+            overall = aggregate(doc.get("tasks", []))
+            overall["prompt"] = prompt_scorecard(run, overall, doc.get("tasks", []))
+            run["overall"] = overall
             run["created_at"] = doc.get("created_at", "")
             run["finished_at"] = doc.get("finished_at", "")
             run["target"] = doc.get("target", {})

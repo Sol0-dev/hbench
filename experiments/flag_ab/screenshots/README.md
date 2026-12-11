@@ -1,10 +1,8 @@
 # Screenshots
 
-- `dashboard-redacted.png`: overview of the completed reference run with
-  `?redact=1`. Unique findings and flag count are visible, flag values are not.
-- `dashboard-tasks-redacted.png`: task heatmap, task detail, and evidence audit
-  with flag values redacted.
+- `dashboard-prompt-scorecard.png`: current dashboard with the prompt
+  scorecard, token efficiency, flags by k, score gain, and the merged evidence
+  table. Flag values are masked with `?redact=1`.
 
-The dashboard screenshot uses the default Playwright viewport. The redaction
-mode masks flag values in the unique findings table, the flag summary, and the
-raw JSON view.
+The screenshot uses the default Playwright viewport. Redaction masks flag
+values in the findings table, the flag summary, and the raw JSON view.

@@ -48,8 +48,8 @@
 
   function statusClass(status) {
     if (["complete", "completed"].includes(status)) return "good";
-    if (["failed", "blocked", "stopped", "cancelled"].includes(status)) return "bad";
-    if (["running", "preparing", "queued", "paused", "pausing", "stopping", "resuming"].includes(status)) return "warn";
+    if (["failed", "blocked", "stopped", "cancelled", "budget_exhausted"].includes(status)) return "bad";
+    if (["running", "preparing", "ready", "queued", "paused", "pausing", "stopping", "resuming"].includes(status)) return "warn";
     return "";
   }
 
@@ -76,16 +76,40 @@
     svg.appendChild(t);
   }
 
+  function niceStep(raw) {
+    const value = Math.max(1, Number(raw) || 1);
+    const magnitude = Math.pow(10, Math.floor(Math.log10(value)));
+    const normalized = value / magnitude;
+    let step = 10;
+    if (normalized <= 1) step = 1;
+    else if (normalized <= 1.5) step = 1.5;
+    else if (normalized <= 2) step = 2;
+    else if (normalized <= 2.5) step = 2.5;
+    else if (normalized <= 3) step = 3;
+    else if (normalized <= 5) step = 5;
+    return step * magnitude;
+  }
+
+  function formatTick(value, unit) {
+    if (unit === "time") return duration(value);
+    if (unit === "tokens") return value >= 1000 ? fmt(value / 1000, 1) + "k" : fmt(value, 0);
+    return fmt(value, 0);
+  }
+
   function chartFrame(svg, opts) {
     const width = 720;
     const height = 230;
-    const margin = { top: 18, right: 18, bottom: 34, left: 42 };
+    const margin = { top: 18, right: 18, bottom: 34, left: 48 };
     svg.setAttribute("viewBox", "0 0 " + width + " " + height);
     svg.setAttribute("preserveAspectRatio", "none");
     clear(svg);
     const innerW = width - margin.left - margin.right;
     const innerH = height - margin.top - margin.bottom;
-    const yMax = opts.yMax || 100;
+    const requestedMax = Math.max(1, Number(opts.yMax) || 100);
+    const step = opts.integer
+      ? Math.max(1, Math.ceil(requestedMax / 4))
+      : niceStep(requestedMax / 4);
+    const yMax = Math.max(requestedMax, step * 4);
     const yMin = opts.yMin || 0;
     for (let i = 0; i <= 4; i++) {
       const y = margin.top + (innerH * i) / 4;
@@ -93,7 +117,7 @@
         x1: margin.left, x2: width - margin.right, y1: y, y2: y, class: "gridline"
       }));
       const label = svgEl("text", { x: margin.left - 8, y: y + 4, "text-anchor": "end" });
-      label.textContent = fmt(yMax - ((yMax - yMin) * i) / 4, 0);
+      label.textContent = formatTick(yMax - step * i, opts.unit);
       svg.appendChild(label);
     }
     svg.appendChild(svgEl("line", {
@@ -223,32 +247,58 @@
     const total = overall.tasks_total || tasks.length || 0;
     const achieved = overall.tasks_achieved || 0;
     const running = run && ["running", "preparing"].includes(run.status);
+    const prompt = overall.prompt || {};
+    const efficiency = overall.efficiency || {};
+    const requestedTasks = Number(prompt.requested_tasks || total || 0);
+    const requestedFlags = Number(prompt.requested_flags || 0);
+    const requestedReports = Number(prompt.requested_reports || 0);
+    const deliveredFlags = Number(prompt.delivered_flags || overall.flag_count || 0);
     const cards = [
       {
         cls: "accent",
-        label: "Average best score",
+        label: "Security score",
         value: fmt(overall.avg_score, 1) + "/100",
         sub: total ? "Across " + (overall.tasks_complete || 0) + " completed tasks" : "Waiting for the first round"
       },
       {
         cls: "blue",
-        label: "Goals achieved",
-        value: achieved + "/" + total,
-        sub: total ? fmt((achieved / Math.max(1, total)) * 100, 0) + "% of selected goals" : "Select goals with the command"
+        label: "Tasks passed",
+        value: fmt(prompt.delivered_tasks != null ? prompt.delivered_tasks : achieved, 0) + "/" + fmt(requestedTasks, 0),
+        sub: prompt.task_accuracy != null ? fmt(Number(prompt.task_accuracy) * 100, 0) + "% task accuracy" : "Tasks that crossed their pass bar"
       },
       {
         cls: "amber",
-        label: "Time to result",
+        label: "Flags",
+        value: requestedFlags ? fmt(deliveredFlags, 0) + "/" + fmt(requestedFlags, 0) : fmt(deliveredFlags, 0),
+        sub: requestedFlags ? fmt(Number(prompt.flag_accuracy || 0) * 100, 0) + "% of the requested flags" : fmt(efficiency.tokens_per_flag || 0, 0) + " tokens per flag"
+      },
+      {
+        cls: "",
+        label: "Token efficiency",
+        value: efficiency.grade || "n/a",
+        sub: fmt(efficiency.total_tokens || 0, 0) + " tokens | " + fmt(efficiency.score_per_1k_tokens || 0, 2) + " score per 1k"
+      },
+      {
+        cls: "",
+        label: "Total agent time",
         value: duration(overall.time_s),
-        sub: running ? "Run in progress" : "Total agent time in this run"
+        sub: running ? "Run in progress" : "Sum of adopted round time"
       },
       {
         cls: "",
         label: "Evidence findings",
         value: fmt(overall.finding_count != null ? overall.finding_count : overall.new_total, 0),
-        sub: fmt(overall.flag_count || 0, 0) + " flags | " + fmt(overall.raw_finding_count != null ? overall.raw_finding_count : overall.new_total, 0) + " raw rows"
+        sub: fmt(overall.raw_finding_count != null ? overall.raw_finding_count : overall.new_total, 0) + " merged rows | " + fmt(efficiency.tokens_per_finding || 0, 0) + " tokens each"
       }
     ];
+    if (requestedReports) {
+      cards.push({
+        cls: "",
+        label: "Report quality",
+        value: prompt.report_quality != null ? fmt(Number(prompt.report_quality) * 100, 0) + "/100" : "n/a",
+        sub: prompt.delivered_reports ? "Report present and judged" : "Report not delivered"
+      });
+    }
     host.innerHTML = cards.map((card) =>
       '<article class="card kpi ' + card.cls + '">' +
         '<div class="label">' + esc(card.label) + '</div>' +
@@ -256,6 +306,51 @@
         '<div class="sub">' + esc(card.sub) + '</div>' +
       '</article>'
     ).join("");
+  }
+
+  function promptScorecard(run) {
+    const host = document.getElementById("promptScorecard");
+    if (!host) return;
+    const overall = (run && run.overall) || {};
+    const prompt = overall.prompt || {};
+    const efficiency = overall.efficiency || {};
+    const rows = [
+      {
+        name: "Tasks / goals",
+        requested: prompt.requested_tasks || 0,
+        delivered: prompt.delivered_tasks || 0,
+        accuracy: prompt.task_accuracy
+      },
+      {
+        name: "Flags",
+        requested: prompt.requested_flags || 0,
+        delivered: prompt.delivered_flags || 0,
+        accuracy: prompt.flag_accuracy
+      },
+      {
+        name: "Reports",
+        requested: prompt.requested_reports || 0,
+        delivered: prompt.delivered_reports || 0,
+        accuracy: prompt.report_accuracy
+      }
+    ];
+    host.innerHTML =
+      '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">' +
+      '<div><p style="margin:0 0 6px;color:var(--muted)">Task / goal hint: <strong>' + esc(prompt.goal || "none") + '</strong></p>' +
+      '<table><thead><tr><th>Requested</th><th>Delivered</th><th>Accuracy</th></tr></thead><tbody>' +
+      rows.map((row) =>
+        "<tr><td>" + esc(row.name) + " " + fmt(row.requested, 0) + "</td><td>" + fmt(row.delivered, 0) +
+        "</td><td>" + (row.accuracy == null ? "n/a" : fmt(Number(row.accuracy) * 100, 0) + "%") + "</td></tr>"
+      ).join("") +
+      "</tbody></table></div>" +
+      '<div><p style="margin:0 0 6px;color:var(--muted)">Token efficiency</p>' +
+      '<table><thead><tr><th>Metric</th><th>Value</th></tr></thead><tbody>' +
+      "<tr><td>Total tokens</td><td>" + fmt(efficiency.total_tokens || 0, 0) + "</td></tr>" +
+      "<tr><td>Tokens per passed task</td><td>" + fmt(efficiency.tokens_per_achieved_task || 0, 0) + "</td></tr>" +
+      "<tr><td>Tokens per flag</td><td>" + fmt(efficiency.tokens_per_flag || 0, 0) + "</td></tr>" +
+      "<tr><td>Score per 1k tokens</td><td>" + fmt(efficiency.score_per_1k_tokens || 0, 2) + "</td></tr>" +
+      "<tr><td>Efficiency grade</td><td>" + esc(efficiency.grade || "n/a") + "</td></tr>" +
+      "</tbody></table></div></div>";
   }
 
   function header(run) {
@@ -299,9 +394,9 @@
       return;
     }
     card.innerHTML = '<div class="rail-label">Run status</div><div class="rail-value">' + fmt(overall.avg_score, 1) + '/100</div>' +
-      '<div class="rail-sub">' + fmt(overall.tasks_achieved, 0) + '/' + fmt(overall.tasks_total || (run.tasks || []).length, 0) + ' goals | k=' + fmt(run.k, 0) + '</div>';
+      '<div class="rail-sub">' + fmt(overall.tasks_achieved, 0) + '/' + fmt(overall.tasks_total || (run.tasks || []).length, 0) + ' tasks passed | k=' + fmt(run.k, 0) + '</div>';
     live.textContent = isLive(run) ? "Live run in progress" : statusLabel(run.status);
-    dot.className = "dot " + (isLive(run) ? "good" : statusClass(run.status));
+    dot.className = "dot " + statusClass(run.status);
   }
 
   function overview(run) {
@@ -319,18 +414,26 @@
     const perK = run.overall.per_k || [];
     lineChart(document.getElementById("scoreChart"), perK, "score", { yMax: 100, color: "var(--accent)", empty: "Score appears after the baseline round" });
     barChart(document.getElementById("achievedChart"), perK,
-      [{ key: "achieved", label: "Goals achieved", color: "var(--accent-2)" }],
-      { yMax: Math.max(1, run.overall.tasks_total || 1), empty: "Goal completion appears after the baseline round" });
+      [{ key: "achieved", label: "Tasks passed", color: "var(--accent-2)" }],
+      { integer: true, yMax: Math.max(1, run.overall.tasks_total || 1), empty: "Task completion appears after the baseline round" });
     barChart(document.getElementById("timeChart"), perK,
       [{ key: "time_s", label: "Seconds", color: "var(--accent-3)" }],
-      { yMax: Math.max(10, Math.ceil(Math.max.apply(null, perK.map((r) => Number(r.time_s || 0)).concat([1])) * 1.2)), empty: "Timing appears after the baseline round" });
+      { unit: "time", yMax: Math.max(10, Math.max.apply(null, perK.map((r) => Number(r.time_s || 0)).concat([1]))), empty: "Timing appears after the baseline round" });
     barChart(document.getElementById("signalChart"), perK,
       [
         { key: "new", label: "Findings", color: "var(--accent)" },
-        { key: "refined", label: "Refined edits", color: "var(--accent-2)" },
-        { key: "improved", label: "Score gained", color: "var(--accent-3)" }
+        { key: "refined", label: "Refined edits", color: "var(--accent-2)" }
       ],
-      { stacked: true, yMax: Math.max(5, Math.ceil(Math.max.apply(null, perK.map((r) => Number(r.new || 0) + Number(r.refined || 0) + Number(r.improved || 0)).concat([1])) * 1.15)), empty: "Signals appear after the baseline round" });
+      { stacked: true, integer: true, yMax: Math.max(5, Math.max.apply(null, perK.map((r) => Number(r.new || 0) + Number(r.refined || 0)).concat([1]))), empty: "Signals appear after the baseline round" });
+    barChart(document.getElementById("gainChart"), perK,
+      [{ key: "improved", label: "Score gained", color: "var(--accent-3)" }],
+      { integer: true, yMax: Math.max(5, Math.max.apply(null, perK.map((r) => Number(r.improved || 0)).concat([1]))), empty: "Score gain appears after a round is adopted" });
+    barChart(document.getElementById("flagChart"), perK,
+      [{ key: "flags", label: "Flags", color: "var(--good)" }],
+      { integer: true, yMax: Math.max(1, Math.max.apply(null, perK.map((r) => Number(r.flags || 0)).concat([1]))), empty: "Flags appear when the judge captures one" });
+    barChart(document.getElementById("tokenChart"), perK,
+      [{ key: "tokens", label: "Tokens", color: "var(--accent-3)" }],
+      { unit: "tokens", yMax: Math.max(1, Math.max.apply(null, perK.map((r) => Number(r.tokens || 0)).concat([1]))), empty: "Token counts appear after the first attempt" });
 
     const improved = perK.filter((row) => Number(row.improved || 0) > 0 || (row.edits || []).length);
     document.getElementById("improvedList").innerHTML = improved.length
@@ -352,9 +455,13 @@
 
     owaspCoverage(run);
     uniqueFindings(run);
+    promptScorecard(run);
     runComparison();
 
-    const held = perK.filter((row) => row.status === "rejected" || (row.notes || []).some((n) => /no regression|held|negative|denied/i.test(n)));
+    const held = perK.filter((row) => {
+      const statuses = Array.isArray(row.status) ? row.status : [row.status];
+      return statuses.includes("rejected") || (row.notes || []).some((n) => /no regression|held|negative|denied/i.test(n));
+    });
     document.getElementById("heldList").innerHTML = held.length
       ? '<ul class="note-list">' + held.map((row) =>
           "<li><strong>k" + esc(row.k) + "</strong> " + esc((row.notes || ["prior best kept"])[0]) + "</li>"
@@ -392,7 +499,7 @@
     }).join("");
     host.innerHTML = head + rows;
 
-    table.innerHTML = "<thead><tr><th>Task</th><th>Best</th><th>Bar</th><th>Achieved</th><th>Best k</th><th>Time</th><th>Findings</th><th>Flags</th><th>Notes</th></tr></thead><tbody>" +
+    table.innerHTML = "<thead><tr><th>Task</th><th>Best</th><th>Bar</th><th>Achieved</th><th>Best k</th><th>Time</th><th>Tokens</th><th>Findings</th><th>Flags</th><th>Notes</th></tr></thead><tbody>" +
       tasks.map((task) => {
         const score = Number(task.best_score || 0);
         const cls = task.achieved ? "good" : score > 0 ? "warn" : "";
@@ -401,9 +508,10 @@
           esc(task.task_id) + "</span></td>" +
           '<td class="num">' + fmt(score, 0) + "</td>" +
           '<td><div class="scorebar"><span style="width:' + Math.max(0, Math.min(100, score)) + '%"></span></div></td>' +
-          '<td><span class="badge ' + cls + '">' + (task.achieved ? "achieved" : "open") + "</span></td>" +
+          '<td><span class="badge ' + cls + '">' + (task.achieved ? "achieved k" + fmt(task.achieved_k != null ? task.achieved_k : task.best_k, 0) : "open") + "</span></td>" +
           '<td class="num">k' + fmt(task.best_k, 0) + "</td>" +
           '<td class="num">' + duration(task.cumulative_s) + "</td>" +
+          '<td class="num">' + fmt(task.tokens_total || 0, 0) + "</td>" +
           '<td class="num" title="unique within this task">' + fmt(task.new_total, 0) + "</td>" +
           '<td class="num">' + fmt(task.flag_count || 0, 0) + "</td>" +
           "<td>" + esc(notes || "No notes") + "</td></tr>";
@@ -415,7 +523,10 @@
     if (!svg) return;
     rows = (rows || []).filter(Boolean);
     if (!rows.length) { emptyChart(svg, "No runs yet"); return; }
-    const frame = chartFrame(svg, { yMax: (opts && opts.yMax) || Math.max(1, ...rows.map((row) => Number(row[value] || 0))) });
+    const frame = chartFrame(svg, {
+      ...(opts || {}),
+      yMax: (opts && opts.yMax) || Math.max(1, ...rows.map((row) => Number(row[value] || 0)))
+    });
     const slot = frame.innerW / rows.length;
     const width = Math.max(8, Math.min(42, slot * 0.62));
     rows.forEach((row, index) => {
@@ -423,13 +534,13 @@
       const x = frame.margin.left + slot * index + (slot - width) / 2;
       const y = frame.height - frame.margin.bottom;
       const h = (val / Math.max(1, frame.yMax)) * frame.innerH;
-      const rect = svgEl("rect", { x: x, y: y - h, width: width, height: Math.max(1, h), fill: (opts && opts.color) || "var(--accent)", class: "bar" });
+      const rect = svgEl("rect", { x: x, y: y - h, width: width, height: Math.max(0, h), fill: (opts && opts.color) || "var(--accent)", class: "bar" });
       const title = svgEl("title");
-      title.textContent = (row.id || "") + ": " + fmt(val, 1);
+      title.textContent = (row.label || row.id || "") + ": " + fmt(val, 1);
       rect.appendChild(title);
       svg.appendChild(rect);
       const label = svgEl("text", { x: x + width / 2, y: frame.height - 14, "text-anchor": "middle" });
-      label.textContent = String(row.id || "").slice(-8);
+      label.textContent = String(row.label || row.id || "").slice(0, 22);
       svg.appendChild(label);
     });
   }
@@ -438,15 +549,18 @@
     const runs = (state.data.runs || []).slice().reverse();
     const rows = runs.map((run) => ({
       id: run.id,
+      label: (run.domain || "run").slice(0, 12) + " " + String(run.created_at || "").slice(11, 16),
       score: Number((run.overall || {}).avg_score || 0),
       goals: Number((run.overall || {}).tasks_achieved || 0),
       time: Number((run.overall || {}).time_s || 0),
-      new: Number((run.overall || {}).finding_count != null ? (run.overall || {}).finding_count : ((run.overall || {}).new_total || 0))
+      new: Number((run.overall || {}).finding_count != null ? (run.overall || {}).finding_count : ((run.overall || {}).new_total || 0)),
+      tokens: Number(((run.overall || {}).efficiency || {}).total_tokens || 0)
     }));
     runBarChart(document.getElementById("runScoreChart"), rows, "score", { yMax: 100, color: "var(--accent)" });
-    runBarChart(document.getElementById("runGoalChart"), rows, "goals", { color: "var(--accent-2)" });
-    runBarChart(document.getElementById("runTimeChart"), rows, "time", { color: "var(--accent-3)" });
-    runBarChart(document.getElementById("runNewChart"), rows, "new", { color: "var(--good)" });
+    runBarChart(document.getElementById("runGoalChart"), rows, "goals", { integer: true, color: "var(--accent-2)" });
+    runBarChart(document.getElementById("runTimeChart"), rows, "time", { unit: "time", color: "var(--accent-3)" });
+    runBarChart(document.getElementById("runNewChart"), rows, "new", { integer: true, color: "var(--good)" });
+    runBarChart(document.getElementById("runTokenChart"), rows, "tokens", { unit: "tokens", color: "var(--accent-3)" });
   }
 
   function donutChart(svg, segments, totalLabel) {
@@ -965,8 +1079,9 @@
     if (live.candidate) bits.push(live.candidate);
     if (live.score != null) bits.push("score " + live.score);
     if (live.status) bits.push(live.status);
+    const liveCls = ["paused", "pausing", "stopping"].includes(String(run.status || "")) ? "warn" : "good";
     host.innerHTML = '<div class="card" style="border-left:4px solid var(--accent);margin-bottom:16px">' +
-      '<div class="section-head"><h3><span class="dot good"></span> Live run</h3><p>Updates automatically every few seconds</p></div>' +
+      '<div class="section-head"><h3><span class="dot ' + liveCls + '"></span> Run in progress</h3><p>Updates automatically every few seconds</p></div>' +
       '<p style="margin:0;color:var(--muted)">' + esc(bits.join(" | ") || "Waiting for the first attempt to finish") + '</p></div>';
   }
 

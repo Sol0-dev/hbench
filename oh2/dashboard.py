@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from . import config, control, standards
-from .store import RunStore, aggregate, atomic_write, intent_goal, now_iso
+from .store import RunStore, aggregate, atomic_write, intent_goal, now_iso, prompt_scorecard
 
 
 def _assets() -> tuple[str, str, str]:
@@ -59,7 +59,9 @@ def build_data(store: RunStore, current: str | None = None) -> dict:
             meta["goal_hint"] = intent_goal(meta.get("intent", ""))
         meta["status"] = doc.get("status", "unknown")
         try:
-            meta["overall"] = aggregate(doc.get("tasks", []))
+            overall = aggregate(doc.get("tasks", []))
+            overall["prompt"] = prompt_scorecard(meta, overall, doc.get("tasks", []))
+            meta["overall"] = overall
         except Exception:
             meta["overall"] = {}
         meta["tasks"] = doc.get("tasks", []) if isinstance(doc.get("tasks"), list) else []

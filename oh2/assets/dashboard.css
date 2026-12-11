@@ -157,7 +157,7 @@ code, pre, .num, .mono { font-family: var(--mono); }
 .content { padding: 22px 26px 56px; width: 100%; }
 
 .grid { display: grid; gap: 14px; }
-.kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 14px; }
+.kpis { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin-bottom: 14px; }
 .charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .signals { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 14px; }
 

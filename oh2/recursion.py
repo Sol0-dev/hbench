@@ -84,6 +84,7 @@ class TaskRun:
     best_score: int = 0
     achieved: bool = False
     best_k: int = 0
+    achieved_k: int | None = None
     time_to_achieve_s: float | None = None
     cumulative_s: float = 0.0
     finding_ids: list[str] = field(default_factory=list)
@@ -108,6 +109,7 @@ class TaskRun:
             "best_score": self.best_score,
             "achieved": self.achieved,
             "best_k": self.best_k,
+            "achieved_k": self.achieved_k,
             "time_to_achieve_s": self.time_to_achieve_s,
             "cumulative_s": round(self.cumulative_s, 3),
             "finding_ids": self.finding_ids,
@@ -305,6 +307,7 @@ def run_task(
     run.new_total = len(seen_ids)
     run.best_score = judged.score
     run.achieved = judged.achieved
+    run.achieved_k = 0 if judged.achieved else None
     run.owasp = dict(judged.owasp)
     run.best_harness = dict(base_harness.components)
     run.best_assets = dict(base_harness.assets)
@@ -492,6 +495,13 @@ def run_task(
             results,
             key=lambda item: (item[0].score, len(item[0].new_ids), -item[3]),
         )
+        achieved_rec = next((item[0] for item in results if item[0].achieved), None)
+        if achieved_rec is not None:
+            run.achieved = True
+            run.achieved_k = k
+            if time_to_achieve is None:
+                time_to_achieve = run.cumulative_s + round_duration
+                run.time_to_achieve_s = time_to_achieve
         previous_score = run.best_score
         previous_edits = len(best_harness.edits)
         adopted = winner_rec.score >= previous_score

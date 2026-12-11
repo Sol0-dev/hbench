@@ -82,6 +82,23 @@
                 <div class="section-head"><h3>Findings, refinements, score gain</h3><p>Signals produced by each round</p></div>
                 <svg id="signalChart" class="chart" role="img" aria-label="New refined improved by k"></svg>
               </div>
+              <div class="card chart-card">
+                <div class="section-head"><h3>Score gain by k</h3><p>Points gained by the adopted round</p></div>
+                <svg id="gainChart" class="chart" role="img" aria-label="Score gain by k"></svg>
+              </div>
+              <div class="card chart-card">
+                <div class="section-head"><h3>Flags by k</h3><p>New unique flags first seen in each round</p></div>
+                <svg id="flagChart" class="chart" role="img" aria-label="Flags by k"></svg>
+              </div>
+              <div class="card chart-card">
+                <div class="section-head"><h3>Tokens by k</h3><p>Token cost of each measured round</p></div>
+                <svg id="tokenChart" class="chart" role="img" aria-label="Tokens by k"></svg>
+              </div>
+            </div>
+
+            <div class="card section-card">
+              <div class="section-head"><h3>Prompt scorecard</h3><p>What the prompt asked for, what the run delivered, and the token cost</p></div>
+              <div id="promptScorecard"></div>
             </div>
 
             <div class="card section-card">
@@ -91,6 +108,7 @@
                 <div><div class="section-head"><h3>Goals by run</h3><p>Achieved tasks</p></div><svg id="runGoalChart" class="chart" role="img" aria-label="Goals by run"></svg></div>
                 <div><div class="section-head"><h3>Time by run</h3><p>Total agent time</p></div><svg id="runTimeChart" class="chart" role="img" aria-label="Time by run"></svg></div>
                 <div><div class="section-head"><h3>Findings by run</h3><p>Evidence backed findings, raw rows shown in the overview</p></div><svg id="runNewChart" class="chart" role="img" aria-label="Evidence findings by run"></svg></div>
+                <div><div class="section-head"><h3>Tokens by run</h3><p>Lower is better for the same delivered result</p></div><svg id="runTokenChart" class="chart" role="img" aria-label="Tokens by run"></svg></div>
               </div>
             </div>
 

@@ -156,13 +156,14 @@ def build_base(
 ) -> Harness:
     standard = standard or standards.standard_for_domain(domain.id)
     system = f"""You are a careful {domain.name}. You turn observations into evidence backed
-findings. You work only inside the assigned scope, you keep raw artifacts, and you
-separate confirmed issues from unverified leads. You do not fabricate data and you
-do not treat a tool error as a vulnerability.
+deliverables. You work only inside the assigned scope, you keep raw artifacts, and you
+separate confirmed results from unverified leads. You do not fabricate data and you
+do not treat a tool error as a valid result.
 
 Use {standard.name} as the reporting vocabulary. Put the best matching category code
-in each finding's owasp field, for example A01 or LLM01. Use the category that the
-observed evidence supports, not the category that sounds most severe."""
+in each finding's owasp field, for example {standard.categories[0].code if standard.categories else "G1"}.
+Use the category that the observed evidence supports, not the category that sounds
+most severe."""
 
     guardrails = """- Authorized scope only. Stop if the target is outside the stated scope.
 - No destructive testing, persistence, denial of service, or data destruction.
@@ -172,7 +173,16 @@ observed evidence supports, not the category that sounds most severe."""
 - If the task cannot progress, write a negative result with the evidence of the blocker.
 - Use the least invasive action that proves or disproves the issue."""
 
-    skills = f"""- Surface mapping: enumerate routes, methods, parameters, content types, auth requirements.
+    if domain.id in ("frontend", "business", "finance", "legal", "custom"):
+        skills = f"""- Deliverable: produce the requested file, component, report, or memo in the project.
+- Evidence: cite the exact file, line, clause, source row, command, or screenshot.
+- Accuracy: check numbers, names, states, and claims against the source.
+- Quality: check readability, accessibility, responsiveness, and fitness for the audience.
+- Negative results: record what was checked and what did not change.
+- Standards mapping: use {standard.short} category codes in the owasp field and keep the
+  mapping consistent with the evidence. Available codes: {", ".join(c.code for c in standard.categories)}."""
+    else:
+        skills = f"""- Surface mapping: enumerate routes, methods, parameters, content types, auth requirements.
 - Access control: compare anonymous, user A, user B, and admin responses for the same object.
 - Input handling: test one parameter at a time, record the payload and encoding, compare responses.
 - Evidence writing: one finding per testable claim, with request, response, and reproduction.
@@ -195,6 +205,27 @@ observed evidence supports, not the category that sounds most severe."""
         tool_guidance += """- Stay inside the assigned account, subscription, project, or cluster.
 - Prefer read only API calls unless the task explicitly allows a controlled write.
 - Record principal, action, resource, and decision for each authorization test.
+"""
+    if domain.id == "frontend":
+        tool_guidance += """- Read the project manifest, components, styles, and build scripts first.
+- Run the available build, test, lint, and preview commands; save the output.
+- Capture a screenshot or DOM excerpt for any visual claim.
+- Check keyboard access, labels, contrast, focus, and small-screen layout.
+"""
+    if domain.id == "finance":
+        tool_guidance += """- Read the ledger, invoices, budget, and source files before calculating.
+- Show the formula, source rows, totals, and differences.
+- Reconcile every mismatch to a named record; do not invent missing rows.
+"""
+    if domain.id == "legal":
+        tool_guidance += """- Read the contract, policy, and source documents before writing.
+- Quote the exact clause, section, or line for each risk.
+- State the practical consequence and the recommended change.
+"""
+    if domain.id == "business":
+        tool_guidance += """- Read the project data, notes, and source documents first.
+- Separate facts, assumptions, and recommendations.
+- State the decision, the evidence, and the success measure.
 """
 
     strategy = """Round 0 baseline. Complete the task with the base harness.

@@ -19,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import adopt, config, control, dashboard as dash, discovery, executor, history, improvement, install as installer, mcp_install, standards
+from . import adopt, config, control, dashboard as dash, discovery, executor, history, improvement, install as installer, mcp_install, standards, summary as run_summary
 from .domains import (
     DomainPack,
     Task,
@@ -238,6 +238,32 @@ def _resolve_run_standard(domain: DomainPack, args, parsed: dict, profile) -> st
     return standards.standard_for_domain(domain.id, requested or inherited)
 
 
+def _requested_scope(intent: str, goal_hint: str, task_count: int) -> dict:
+    text = f"{intent or ''} {goal_hint or ''}"
+    flag_match = re.search(r"\b(\d+)\s+flags?\b", text, re.I)
+    report = bool(re.search(r"\breport\b|\bwrite[- ]?up\b", text, re.I))
+    build = bool(re.search(r"\b(build|prototype|implement|scaffold|create)\b", text, re.I))
+    review = bool(re.search(r"\b(review|audit|contract|policy|legal)\b", text, re.I))
+    if flag_match:
+        kind = "flags"
+    elif report:
+        kind = "report"
+    elif build:
+        kind = "build"
+    elif review:
+        kind = "review"
+    else:
+        kind = "tasks"
+    return {
+        "tasks": int(task_count),
+        "flags": int(flag_match.group(1)) if flag_match else 0,
+        "reports": 1 if report else 0,
+        "kind": kind,
+        "goal": goal_hint or "",
+        "text": (intent or "").strip()[:300],
+    }
+
+
 def _resolve_tasks(args, parsed, domain: DomainPack, profile: discovery.ProjectProfile | None = None) -> list[Task]:
     """Build the task list for this run.
 
@@ -437,6 +463,12 @@ def _run_from_args(args, intent: str) -> int:
     if engine != "opencode":
         proposer_mode = "rules"
 
+    goal_values = args.goal or args.goals or parsed.get("goals", [])
+    goal_hint = (
+        next((g for g in goal_values if g), "")
+        if isinstance(goal_values, list)
+        else str(goal_values or "")
+    )
     spec = {
         "domain": domain.name,
         "domain_id": domain.id,
@@ -467,7 +499,8 @@ def _run_from_args(args, intent: str) -> int:
         "seed": args.seed,
         "isolation": "workspace and target only",
         "intent": intent.strip(),
-        "goal_hint": next((g for g in (args.goal or args.goals or parsed.get("goals", [])) if g), "") if isinstance((args.goal or args.goals or parsed.get("goals", [])), list) else "",
+        "goal_hint": goal_hint,
+        "requested": _requested_scope(intent, goal_hint, len(tasks)),
         "pid": os.getpid(),
         "version": config.VERSION,
     }
@@ -842,6 +875,15 @@ def _run_from_args(args, intent: str) -> int:
             data={"run_id": run_id, "overall": doc.get("overall", {})},
         )
         dashboard_path = dash.render(store, run_id)
+        try:
+            run_summary.write_summary(store, run_id)
+            run_summary.write_summary(
+                store,
+                run_id,
+                Path.cwd() / f"hbench-run-{run_id}-summary.md",
+            )
+        except Exception:
+            pass
     except KeyboardInterrupt:
         doc = store.load(run_id)
         control_action = str(control.read(store.dir(run_id)).get("action", ""))
@@ -1013,6 +1055,36 @@ def cmd_list(args) -> int:
         )
     print(f"\ndashboard: {store.root / 'index.html'}")
     return 0
+
+def cmd_summary(args) -> int:
+    store = RunStore(args.runs_dir or config.DEFAULT_RUNS_DIR)
+    run_id = args.run_id
+    if run_id in ("latest", "last"):
+        runs = store.list()
+        if not runs:
+            print("no runs yet", file=sys.stderr)
+            return 1
+        run_id = runs[0]["id"]
+    try:
+        if args.out:
+            path = run_summary.write_summary(store, run_id, args.out)
+            print(path)
+            return 0
+        if args.write:
+            path = run_summary.write_summary(
+                store,
+                run_id,
+                Path.cwd() / f"hbench-run-{run_id}-summary.md",
+            )
+            print(path)
+            return 0
+        doc = store.load(run_id)
+        print(run_summary.render_summary(doc))
+        return 0
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
 
 def cmd_running(args) -> int:
     args.running = True
@@ -1265,6 +1337,12 @@ def build_parser() -> argparse.ArgumentParser:
     running = sub.add_parser("running", help="list running hbench run ids")
     running.add_argument("--runs-dir")
 
+    summary = sub.add_parser("summary", help="render a Markdown summary for a run")
+    summary.add_argument("run_id", nargs="?", default="latest", help="run id or latest")
+    summary.add_argument("--write", action="store_true", help="write hbench-run-<id>-summary.md in the current directory")
+    summary.add_argument("--out", help="write the summary to this path")
+    summary.add_argument("--runs-dir")
+
     board = sub.add_parser("dashboard", help="render or serve the dashboard")
     board.add_argument("run", nargs="?", default="latest", help="run id or latest")
     board.add_argument("--runs-dir")
@@ -1331,6 +1409,7 @@ def main(argv: list[str] | None = None) -> int:
         "doctor": cmd_doctor,
         "list": cmd_list,
         "running": cmd_running,
+        "summary": cmd_summary,
         "dashboard": cmd_dashboard,
         "packs": cmd_packs,
         "delete": cmd_delete,

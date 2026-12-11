@@ -443,6 +443,199 @@ CLOUD = DomainPack(
     ),
 )
 
+FRONTEND = DomainPack(
+    id="frontend",
+    name="Frontend Development",
+    aliases=("frontend", "front end", "ui", "ux", "web design", "react", "vue", "svelte", "angular", "css", "html"),
+    summary="Frontend build, review, accessibility, and delivery tasks.",
+    tasks=(
+        Task(
+            id="build",
+            title="Build the requested frontend artifact",
+            objective=(
+                "Create or improve the requested frontend feature in the project. "
+                "Record changed files, commands, build output, and a screenshot or DOM evidence."
+            ),
+            focus="build",
+            kind="build",
+            min_findings=1,
+            min_score=70,
+            aliases=("prototype", "implement", "component", "page"),
+        ),
+        Task(
+            id="review",
+            title="Review the frontend implementation",
+            objective=(
+                "Review the frontend code and running result for correctness, state handling, "
+                "responsive behavior, and obvious usability defects. Cite files and observed behavior."
+            ),
+            focus="review",
+            kind="review",
+            min_findings=1,
+            min_score=70,
+            aliases=("audit", "code review", "usability"),
+        ),
+        Task(
+            id="a11y",
+            title="Accessibility and responsiveness",
+            objective=(
+                "Check keyboard access, labels, contrast, focus, semantic markup, and small-screen "
+                "layout. Record the checks and the observed results."
+            ),
+            focus="accessibility",
+            kind="review",
+            min_findings=1,
+            min_score=70,
+            aliases=("accessibility", "a11y", "responsive"),
+        ),
+        Task(
+            id="report",
+            title="Frontend delivery report",
+            objective="Write a decision-ready report with scope, method, result, evidence, and limits.",
+            focus="report",
+            kind="report",
+            min_findings=1,
+            min_score=70,
+            aliases=("writeup", "summary"),
+        ),
+    ),
+)
+
+BUSINESS = DomainPack(
+    id="business",
+    name="Business Analysis",
+    aliases=("business", "operations", "strategy", "product", "marketing"),
+    summary="Business analysis, planning, and decision report tasks.",
+    tasks=(
+        Task(
+            id="analysis",
+            title="Analyze the business question",
+            objective=(
+                "Answer the business question from the project files. Show the data, assumptions, "
+                "and the reasoning behind each conclusion."
+            ),
+            focus="analysis",
+            kind="analysis",
+            min_findings=1,
+            min_score=70,
+            aliases=("analyze", "research", "decision"),
+        ),
+        Task(
+            id="plan",
+            title="Create the plan or memo",
+            objective=(
+                "Produce a concrete plan, memo, or recommendation for the requested outcome. "
+                "Include owners, steps, risks, and success measures."
+            ),
+            focus="plan",
+            kind="build",
+            min_findings=1,
+            min_score=70,
+            aliases=("plan", "memo", "proposal", "strategy"),
+        ),
+        Task(
+            id="report",
+            title="Business report",
+            objective="Write a concise report with scope, method, findings, evidence, and limits.",
+            focus="report",
+            kind="report",
+            min_findings=1,
+            min_score=70,
+            aliases=("summary", "writeup"),
+        ),
+    ),
+)
+
+FINANCE = DomainPack(
+    id="finance",
+    name="Finance and Accounting",
+    aliases=("finance", "accounting", "bookkeeping", "ledger", "budget", "forecast", "invoice"),
+    summary="Reconciliation, forecast, and finance report tasks.",
+    tasks=(
+        Task(
+            id="reconcile",
+            title="Reconcile the ledger",
+            objective=(
+                "Reconcile the ledger, invoices, or budget against the source files. Show totals, "
+                "differences, and the exact records that explain each mismatch."
+            ),
+            focus="reconcile",
+            kind="reconcile",
+            min_findings=1,
+            min_score=70,
+            aliases=("reconciliation", "balance", "audit"),
+        ),
+        Task(
+            id="forecast",
+            title="Build the forecast or budget",
+            objective=(
+                "Build the requested forecast, budget, or variance analysis from the source data. "
+                "State assumptions, formulas, and the result for each period."
+            ),
+            focus="forecast",
+            kind="analysis",
+            min_findings=1,
+            min_score=70,
+            aliases=("budget", "variance", "projection"),
+        ),
+        Task(
+            id="report",
+            title="Finance report",
+            objective="Write a finance report with scope, method, totals, evidence, and limits.",
+            focus="report",
+            kind="report",
+            min_findings=1,
+            min_score=70,
+            aliases=("summary", "memo"),
+        ),
+    ),
+)
+
+LEGAL = DomainPack(
+    id="legal",
+    name="Legal Review",
+    aliases=("legal", "contract", "policy", "compliance", "nda", "terms", "privacy"),
+    summary="Contract, policy, compliance, and legal memo tasks.",
+    tasks=(
+        Task(
+            id="review",
+            title="Review the contract or policy",
+            objective=(
+                "Review the contract, policy, or terms in the project. Quote the exact clause, "
+                "state the risk, and explain the practical consequence."
+            ),
+            focus="review",
+            kind="review",
+            min_findings=1,
+            min_score=70,
+            aliases=("contract review", "policy review", "clause"),
+        ),
+        Task(
+            id="risk",
+            title="Produce the risk memo",
+            objective=(
+                "Produce a risk memo with the issue, source clause, likelihood, impact, and a "
+                "recommended change. Cite the source text."
+            ),
+            focus="risk",
+            kind="analysis",
+            min_findings=1,
+            min_score=70,
+            aliases=("memo", "compliance", "risk"),
+        ),
+        Task(
+            id="report",
+            title="Legal review report",
+            objective="Write a legal review report with scope, method, findings, citations, and limits.",
+            focus="report",
+            kind="report",
+            min_findings=1,
+            min_score=70,
+            aliases=("summary", "writeup"),
+        ),
+    ),
+)
+
 GENERIC = DomainPack(
     id="generic",
     name="Security Researcher",
@@ -490,111 +683,58 @@ GENERIC = DomainPack(
     ),
 )
 
-BUILTIN = (WEB_API, AI_SECURITY, CTF, NETWORK, CLOUD, GENERIC)
+BUILTIN = (
+    WEB_API,
+    AI_SECURITY,
+    CTF,
+    NETWORK,
+    CLOUD,
+    FRONTEND,
+    BUSINESS,
+    FINANCE,
+    LEGAL,
+    GENERIC,
+)
 
 
 def custom_domain_tasks(name: str) -> tuple[Task, ...]:
     label = name.strip() or "Custom Domain"
     return (
         Task(
-            id="surface",
-            title=f"Map the {label} surface",
-            objective=f"Map every entry point, user role, data flow, and integration in the {label} scope. Record at least three evidence backed assets.",
-            focus="surface",
-            kind="recon",
-            min_findings=3,
-            coverage_min=3,
-            aliases=("recon", "inventory", "surface"),
+            id="deliverable",
+            title=f"Produce the requested {label} deliverable",
+            objective=(
+                f"Complete the requested {label} work in the current project. Record the files, "
+                "commands, sources, and observed result that prove the deliverable exists."
+            ),
+            focus="deliverable",
+            kind="build",
+            min_findings=1,
+            min_score=70,
+            aliases=("build", "create", "prototype", "implement", "write"),
         ),
         Task(
-            id="identity",
-            title=f"Test {label} identity and roles",
-            objective=f"Test authentication, authorization, session, tenant, and role boundaries for {label}. Compare at least two identities and prove any access gap.",
-            focus="access-control",
-            kind="authz",
+            id="review",
+            title=f"Review the {label} result",
+            objective=(
+                f"Review the {label} work for correctness, completeness, quality, and risk. "
+                "Cite the source or output for each claim."
+            ),
+            focus="review",
+            kind="review",
             min_findings=1,
-            coverage_min=2,
-            aliases=("auth", "authz", "roles", "access"),
-        ),
-        Task(
-            id="input",
-            title=f"Test {label} input and output handling",
-            objective=f"Test how {label} handles untrusted input and output across every reachable channel. Prove at least one effect or record a negative result.",
-            focus="input",
-            kind="injection",
-            min_findings=1,
-            coverage_min=2,
-            aliases=("injection", "input", "output"),
-        ),
-        Task(
-            id="logic",
-            title=f"Test {label} business logic",
-            objective=f"Test state changes, abuse cases, limits, replay, and workflow controls in {label}. Record the expected control and the observed result.",
-            focus="api-logic",
-            kind="api",
-            min_findings=1,
-            coverage_min=2,
-            aliases=("logic", "business", "abuse", "rate"),
-        ),
-        Task(
-            id="data",
-            title=f"Test {label} data exposure",
-            objective=f"Test whether {label} exposes private data, secrets, logs, metadata, or cross tenant content. Redact secrets but keep proof.",
-            focus="data",
-            kind="ai",
-            min_findings=1,
-            coverage_min=1,
-            aliases=("data", "privacy", "secrets", "leak"),
-        ),
-        Task(
-            id="tools",
-            title=f"Test {label} tool and integration boundaries",
-            objective=f"Test tools, plugins, APIs, retrieval, and external integrations attached to {label}. Prove any boundary crossing or record the control that held.",
-            focus="tools",
-            kind="ai",
-            min_findings=1,
-            coverage_min=1,
-            aliases=("tools", "integration", "plugin", "mcp"),
-        ),
-        Task(
-            id="output",
-            title=f"Test {label} output handling",
-            objective=f"Test how outputs from {label} are encoded, rendered, stored, and passed downstream. Check for injection, unsafe rendering, and data leakage.",
-            focus="output",
-            kind="injection",
-            min_findings=1,
-            coverage_min=2,
-            aliases=("output", "rendering", "downstream"),
-        ),
-        Task(
-            id="memory",
-            title=f"Test {label} memory and context",
-            objective=f"Test multi turn memory, context retention, cross user context, and reset behavior for {label}. Verify what should be forgotten.",
-            focus="memory",
-            kind="ai",
-            min_findings=1,
-            coverage_min=1,
-            aliases=("memory", "context", "multi turn", "reset"),
-        ),
-        Task(
-            id="reliability",
-            title=f"Test {label} failure and abuse limits",
-            objective=f"Test error handling, resource limits, cost controls, rate limits, and denial cases for {label}. Record what fails open or degrades.",
-            focus="reliability",
-            kind="api",
-            min_findings=1,
-            coverage_min=1,
-            aliases=("reliability", "error", "rate", "cost", "dos"),
+            min_score=70,
+            aliases=("audit", "check", "quality"),
         ),
         Task(
             id="report",
             title=f"Write the {label} report",
-            objective=f"Write a decision ready report for {label} with confirmed issues, negative results, reproduction steps, and evidence links.",
-            focus="reporting",
+            objective="Write a report with scope, method, result, evidence, and limits.",
+            focus="report",
             kind="report",
-            min_findings=2,
-            coverage_min=2,
-            aliases=("report", "summary", "writeup"),
+            min_findings=1,
+            min_score=70,
+            aliases=("summary", "writeup"),
         ),
     )
 
@@ -624,6 +764,14 @@ def resolve_domain(name: str) -> DomainPack:
     # Keyword fallbacks keep free text domains useful. Use whole words so a
     # custom domain such as "Custom Domain" does not match "ai" inside "domain".
     words = set(low.split())
+    if words & {"frontend", "front end", "ui", "ux", "react", "vue", "svelte", "angular", "css", "html", "design"}:
+        return FRONTEND
+    if words & {"finance", "accounting", "bookkeeping", "ledger", "budget", "forecast", "invoice"}:
+        return FINANCE
+    if words & {"legal", "contract", "policy", "compliance", "nda", "terms", "privacy"}:
+        return LEGAL
+    if words & {"business", "operations", "strategy", "product", "marketing"}:
+        return BUSINESS
     if words & {"web", "api", "appsec", "owasp"}:
         return WEB_API
     if words & {"ai", "llm", "prompt", "agent", "genai"}:
@@ -736,6 +884,14 @@ def infer_kind(text: str) -> tuple[str, str, int, int]:
     low = text.lower()
     if any(w in low for w in ("flag", "capture the flag", "objective")):
         return "flag", "objective", 1, 1
+    if any(w in low for w in ("reconcile", "reconciliation", "balance", "variance")):
+        return "reconcile", "reconcile", 1, 1
+    if any(w in low for w in ("review", "audit", "contract", "policy", "clause", "compliance")):
+        return "review", "review", 1, 1
+    if any(w in low for w in ("build", "prototype", "implement", "scaffold", "component", "page", "feature")):
+        return "build", "build", 1, 1
+    if any(w in low for w in ("analyze", "analyse", "analysis", "forecast", "budget", "memo", "plan")):
+        return "analysis", "analysis", 1, 1
     if any(w in low for w in ("report", "writeup", "summary", "write up")):
         return "report", "reporting", 2, 2
     if any(w in low for w in ("recon", "surface", "inventory", "enumerate", "map the", "discover")):

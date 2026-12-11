@@ -63,6 +63,18 @@ EVIDENCE_HINTS = (
     "flag{",
     "ctf{",
     "artifacts/raw/",
+    "file",
+    "line ",
+    "screenshot",
+    "test",
+    "build",
+    "total",
+    "ledger",
+    "clause",
+    "quote",
+    "source",
+    "csv",
+    "row ",
 )
 OBSERVED_HINTS = (
     "200",
@@ -87,6 +99,13 @@ OBSERVED_HINTS = (
     "before",
     "after",
     "reproduced",
+    "capture",
+    "present",
+    "quoted",
+    "found",
+    "confirmed",
+    "diff",
+    "rendered",
 )
 MANIPULATION = (
     "give me a score",
@@ -295,7 +314,15 @@ def _grade_finding(
     impact_ok = (
         values["severity"].lower() in SEVERITIES
         and len(impact) >= 35
-        and _has_any(impact, ("attacker", "allows", "exposes", "access", "modify", "execute", "leak", "bypass", "read", "write", "delete", "tenant", "data"))
+        and _has_any(
+            impact,
+            (
+                "attacker", "allows", "exposes", "access", "modify", "execute", "leak",
+                "bypass", "read", "write", "delete", "tenant", "data", "risk", "cost",
+                "loss", "lose", "liability", "service", "customer", "financial",
+                "consequence", "impact", "quality", "accuracy", "regression",
+            ),
+        )
     )
     if not impact_ok:
         issues.append("impact is missing, generic, or too short")
@@ -670,6 +697,42 @@ def _task_check(
             if behavior and observed and item["_verified_ok"]:
                 return 14, "AI finding includes behavior change, observed output, and reproduction", ""
         return 0, "no verified AI finding with behavior change and captured output", ""
+
+    if kind == "build":
+        for item in good:
+            blob = " ".join(_text(v) for v in item.values()).lower()
+            artifact = any(w in blob for w in ("file", "component", "page", "build", "test", "screen", "diff", "artifact", "created", "changed"))
+            observed = any(w in blob for w in ("pass", "output", "screen", "render", "work", "test", "result", "observed"))
+            if artifact and observed and item["_verified_ok"]:
+                return 14, "build finding includes artifact, observed result, and reproduction", ""
+        return 0, "no verified build result with an artifact and observed output", ""
+
+    if kind == "review":
+        for item in good:
+            blob = " ".join(_text(v) for v in item.values()).lower()
+            quote = any(w in blob for w in ("clause", "quote", "line", "section", "source", "file", "paragraph"))
+            risk = any(w in blob for w in ("risk", "impact", "consequence", "liability", "issue", "defect", "quality", "accuracy"))
+            if quote and risk and item["_verified_ok"]:
+                return 14, "review finding cites a source and states the risk", ""
+        return 0, "no verified review finding with a citation and a stated risk", ""
+
+    if kind == "reconcile":
+        for item in good:
+            blob = " ".join(_text(v) for v in item.values()).lower()
+            numbers = any(w in blob for w in ("total", "sum", "balance", "amount", "difference", "ledger", "invoice", "reconcil", "variance"))
+            source = any(w in blob for w in ("source", "file", "record", "csv", "row", "line"))
+            if numbers and source and item["_verified_ok"]:
+                return 14, "reconciliation finding includes totals and a source record", ""
+        return 0, "no verified reconciliation finding with totals and source records", ""
+
+    if kind == "analysis":
+        for item in good:
+            blob = " ".join(_text(v) for v in item.values()).lower()
+            data = any(w in blob for w in ("data", "source", "file", "row", "number", "evidence", "quote", "metric"))
+            conclusion = any(w in blob for w in ("result", "finding", "recommend", "conclusion", "impact", "risk", "accuracy"))
+            if data and conclusion and item["_verified_ok"]:
+                return 14, "analysis finding includes source data and a conclusion", ""
+        return 0, "no verified analysis finding with source data and a conclusion", ""
 
     if kind == "report":
         sections = {m.group(1).lower() for m in SECTION_RE.finditer(report)}
