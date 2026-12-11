@@ -440,7 +440,8 @@
           output: redactText(String(tool.output || "")),
           status: tool.status || ""
         }));
-      return '<details class="trace-block"' + (index === 0 ? " open" : "") + '>' +
+      const traceKey = "trace:" + (task.task_id || task.title || "") + ":" + (attempt.k == null ? "" : attempt.k) + ":" + (attempt.candidate || "");
+      return '<details class="trace-block" data-key="' + esc(traceKey) + '"' + (index === 0 ? " open" : "") + '>' +
         '<summary><strong>' + esc(task.title || task.task_id) + '</strong> | k' + esc(attempt.k) +
         ' | ' + esc(attempt.candidate || "candidate") + ' | score ' + fmt(attempt.score, 0) + '</summary>' +
         '<p class="trace-label">Reasoning JSON</p>' +
@@ -661,18 +662,18 @@
           : '<span class="badge">none</span>';
         const report = task.report_text ? redactText(task.report_text) : "";
         const reportCell = report
-          ? '<details><summary>' + fmt(report.length, 0) + " chars</summary><pre class=\"raw\">" + esc(report) + "</pre></details>"
+          ? '<details data-key="report:' + esc(task.task_id || task.title || "") + '"><summary>' + fmt(report.length, 0) + " chars</summary><pre class=\"raw\">" + esc(report) + "</pre></details>"
           : '<span class="badge">no report</span>';
         const evidence = task.evidence || [];
         const requestCell = evidence.length
-          ? evidence.map((row) => {
+          ? evidence.map((row, rowIndex) => {
               const raw = (row.raw || []).map((artifact) =>
                 (artifact.content
                   ? '<p class="trace-label">' + esc(artifact.path || "response") + "</p><pre class=\"raw\">" +
                     esc(redactText(artifact.content)) + "</pre>"
                   : "")
               ).join("");
-              return '<details><summary>' + esc(row.title || row.endpoint || "Evidence") + "</summary>" +
+              return '<details data-key="evidence:' + esc(task.task_id || task.title || "") + ":" + rowIndex + '"><summary>' + esc(row.title || row.endpoint || "Evidence") + "</summary>" +
                 (row.endpoint ? '<p class="trace-label">Endpoint</p><pre class="raw">' + esc(redactText(row.endpoint)) + "</pre>" : "") +
                 (row.evidence ? '<p class="trace-label">Evidence</p><pre class="raw">' + esc(redactText(row.evidence)) + "</pre>" : "") +
                 (row.reproduction ? '<p class="trace-label">Reproduction</p><pre class="raw">' + esc(redactText(row.reproduction)) + "</pre>" : "") +
@@ -982,7 +983,7 @@
     }
     const list = (items) => "<ul>" + (items || []).map((item) => "<li>" + esc(item) + "</li>").join("") + "</ul>";
     const files = (items, label) => (items || []).map((item) =>
-      '<details class="file"><summary>' + esc(label) + ": " + esc(item.path) + "</summary><pre>" + esc(item.content) + "</pre></details>"
+      '<details class="file" data-key="file:' + esc(label) + ":" + esc(item.path) + '"><summary>' + esc(label) + ": " + esc(item.path) + "</summary><pre>" + esc(item.content) + "</pre></details>"
     ).join("");
     host.innerHTML = '<div class="section-head"><h3>Admin visibility</h3><p>Admin sees everything. This is what the solver can and cannot see.</p></div>' +
       '<div class="vis-grid"><div class="vis-box"><h4>Agent can see</h4>' + list(vis.agent_can_see) + '</div>' +
@@ -1181,6 +1182,8 @@
   function syncRunSelect() {
     const select = document.getElementById("runSelect");
     if (!select) return;
+    // Do not rebuild or reset the selector while the user is using it.
+    if (document.activeElement === select) return;
     const runs = state.data.runs || [];
     const ids = runs.map((run) => run.id).join("|");
     if (select.dataset.ids === ids) {
@@ -1316,7 +1319,24 @@
     }, delay);
   }
 
+  function captureDetailState() {
+    const stateMap = new Map();
+    document.querySelectorAll("details[data-key]").forEach((item) => {
+      stateMap.set(item.getAttribute("data-key"), item.open);
+    });
+    return stateMap;
+  }
+
+  function restoreDetailState(stateMap) {
+    if (!stateMap || !stateMap.size) return;
+    document.querySelectorAll("details[data-key]").forEach((item) => {
+      const key = item.getAttribute("data-key");
+      if (stateMap.has(key)) item.open = stateMap.get(key);
+    });
+  }
+
   function render() {
+    const detailState = captureDetailState();
     const run = current();
     syncRunSelect();
     header(run);
@@ -1325,6 +1345,7 @@
     overview(run);
     tasks(run);
     runsTable();
+    restoreDetailState(detailState);
   }
 
   function selectRun(id) {
