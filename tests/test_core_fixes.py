@@ -102,6 +102,42 @@ class CoreFixTests(unittest.TestCase):
         self.assertFalse((root / "QUICKSTART.md").exists())
         self.assertLess(len((root / "README.md").read_text(encoding="utf-8").splitlines()), 280)
 
+    def test_single_run_lock_blocks_the_same_request(self) -> None:
+        from oh2 import runlock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            key = runlock.fingerprint(
+                intent="find 5 flags",
+                domain="web-api",
+                target="http://127.0.0.1:3000",
+                task_ids=["recon"],
+                k=0,
+                model="opencode-go/deepseek-v4.1-flash",
+            )
+            acquired, lock = runlock.acquire(Path(tmp), key, "run-a", "find 5 flags")
+            self.assertTrue(acquired)
+            self.assertEqual(lock["run_id"], "run-a")
+            second, existing = runlock.acquire(Path(tmp), key, "run-b", "find 5 flags")
+            self.assertFalse(second)
+            self.assertEqual(existing["run_id"], "run-a")
+            runlock.release(Path(tmp), key, "run-a")
+            third, _ = runlock.acquire(Path(tmp), key, "run-c", "find 5 flags")
+            self.assertTrue(third)
+            runlock.release(Path(tmp), key, "run-c")
+
+    def test_run_lock_ignores_dead_pid(self) -> None:
+        from oh2 import runlock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            key = "dead-pid"
+            path = Path(tmp) / ".active" / f"{key}.json"
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps({"pid": 999999, "run_id": "old"}), encoding="utf-8")
+            acquired, lock = runlock.acquire(Path(tmp), key, "new-run", "same request")
+            self.assertTrue(acquired)
+            self.assertEqual(lock["run_id"], "new-run")
+            runlock.release(Path(tmp), key, "new-run")
+
     def test_generated_assets_reach_every_candidate(self) -> None:
         from oh2.harness import build_base, propose
 

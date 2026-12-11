@@ -243,6 +243,9 @@ and rejects calls, so the solver cannot use it to read earlier results.
   ledgers, and adopted harness internals.
 - Strict judge raw evidence is checked for traversal and symlinks.
 - Run ids are validated.
+- One benchmark prompt creates one run. A single-run lock blocks duplicate
+  invocations of the same request and reports the existing run id instead.
+- A task stops after the exact requested count and then moves to the next task.
 - Active and paused runs require force to delete.
 - Default runs have no time budget, rollout timeout, or output token cap.
 

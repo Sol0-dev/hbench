@@ -19,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import adopt, config, control, dashboard as dash, discovery, executor, history, improvement, install as installer, mcp_install, standards, summary as run_summary
+from . import adopt, config, control, dashboard as dash, discovery, executor, history, improvement, install as installer, mcp_install, runlock, standards, summary as run_summary
 from .domains import (
     DomainPack,
     Task,
@@ -495,6 +495,25 @@ def _run_from_args(args, intent: str) -> int:
     flags_scope = getattr(args, "flags", None) or parsed.get("flags") or "all"
     flag_tasks = args.flag_task or parsed.get("flag_tasks", [])
     other_runs_text = history.render_other_runs(store.list(), run_id)
+    lock_key = ""
+    if existing is None and not (args.run_id or args.resume):
+        lock_key = runlock.fingerprint(
+            intent=intent,
+            domain=domain.id,
+            target=target,
+            task_ids=[task.id for task in tasks],
+            k=k,
+            model=model,
+        )
+        acquired, active = runlock.acquire(store.root, lock_key, run_id, intent)
+        if not acquired:
+            active_id = str(active.get("run_id") or "")
+            if active_id:
+                print(f"note: this benchmark request is already running as {active_id}")
+                print(f"dashboard: {dash.render(store, active_id)}")
+            else:
+                print("note: another identical benchmark request is already starting")
+            return 0
     store.dir(run_id).mkdir(parents=True, exist_ok=True)
     (store.dir(run_id) / "other-runs.md").write_text(other_runs_text, encoding="utf-8")
     library = improvement.ImprovementLibrary(store.dir(run_id) / "improvement", domain)
@@ -591,6 +610,8 @@ def _run_from_args(args, intent: str) -> int:
         dash.render(store, run_id)
         ledger.emit("message", "Dry run: dashboard template created, no rollouts started", status="done")
         ledger.close()
+        if lock_key:
+            runlock.release(store.root, lock_key, run_id)
         print("dry run: dashboard template created, no agent rollouts started")
         return 0
 
@@ -952,6 +973,8 @@ def _run_from_args(args, intent: str) -> int:
             ledger.close()
         except Exception:
             pass
+        if lock_key:
+            runlock.release(store.root, lock_key, run_id)
         if target_info.started and not args.keep_up:
             ok, message = stop_compose(
                 target_info.compose_dir, log_path=store.dir(run_id) / "logs" / "target-down.log"
