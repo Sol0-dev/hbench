@@ -48,7 +48,6 @@ class CliTests(unittest.TestCase):
             html = dashboard.read_text(encoding="utf-8")
             self.assertIn("Agent trace", html)
             self.assertIn("Harness updates", html)
-            self.assertIn("Total score", html)
             self.assertIn("Capability score", html)
             self.assertNotIn("\u2014", html)
             self.assertNotIn("\u2013", html)

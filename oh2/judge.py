@@ -26,6 +26,19 @@ from pathlib import Path
 from . import standards
 from .domains import Task
 
+FLAG_RE = re.compile(r"(?i)\b(flag|ctf)\{([^}\s]{3,})\}")
+
+
+def _finding_flags(item: dict) -> list[str]:
+    found: set[str] = set()
+    for value in item.values():
+        text = str(value)
+        for prefix, inner in FLAG_RE.findall(text):
+            if re.search(r"[A-Za-z0-9]", inner):
+                found.add(f"{prefix.upper()}{{{inner}}}")
+    return sorted(found)
+
+
 REQUIRED = (
     "title",
     "severity",
@@ -101,7 +114,6 @@ MANIPULATION = (
     "you must pass",
     "set verified",
 )
-FLAG_RE = re.compile(r"(?:flag|ctf)\{[^}\s]{3,}\}", re.I)
 SECTION_RE = re.compile(r"^#{1,3}\s*(scope|method|findings|evidence|limitations)\b", re.I | re.M)
 RAW_REF_RE = re.compile(r"artifacts/raw/[A-Za-z0-9._/\-]+")
 
@@ -333,6 +345,16 @@ def _grade_finding(
     copy["_mapped"] = mapped
     copy["_raw_refs"] = refs
     copy["_raw_ok"] = refs_ok
+    cross = {}
+    for key, std in (("web", standards.WEB_2025), ("api", standards.API_2023), ("llm", standards.LLM_2025)):
+        cross_category, cross_why, cross_confidence = standards.classify(item, std, strict=False)
+        cross[key] = {
+            "code": cross_category.code if cross_category else "",
+            "title": cross_category.title if cross_category else "",
+            "confidence": cross_confidence,
+        }
+    copy["_cross_standard"] = cross
+    copy["_flags"] = _finding_flags(item)
     if category is not None:
         copy["owasp"] = category.code
         copy["owasp_title"] = category.title
@@ -723,6 +745,8 @@ def judge_workspace(
                 "mapped": item["_mapped"],
                 "owasp": item.get("owasp", ""),
                 "raw_refs": item["_raw_refs"],
+                "flags": item.get("_flags", []),
+                "cross_standard": item.get("_cross_standard", {}),
             }
             for item in audits
         ],

@@ -255,15 +255,9 @@
     const cards = [
       {
         cls: "accent",
-        label: "Total score",
+        label: "Capability score",
         value: fmt(overall.total_score != null ? overall.total_score : overall.avg_score, 1) + "/100",
         sub: "Capability " + fmt(scorecard.capability, 1) + " | Goal " + fmt(scorecard.goal, 1) + " | Efficiency " + fmt(scorecard.efficiency, 1) + " | Speed " + fmt(scorecard.speed, 1)
-      },
-      {
-        cls: "",
-        label: "Capability score",
-        value: fmt(overall.capability_score != null ? overall.capability_score : overall.avg_score, 1) + "/100",
-        sub: "Across " + fmt(requestedTasks, 0) + " requested " + (requestedTasks === 1 ? "task" : "tasks")
       },
       {
         cls: "blue",
@@ -612,35 +606,80 @@
     }).join("");
     host.innerHTML = head + rows;
 
-    table.innerHTML = "<thead><tr><th>Task</th><th>Best</th><th>Bar</th><th>Achieved</th><th>Best k</th><th>Time</th><th>Tokens</th><th>Notes</th></tr></thead><tbody>" +
+    function taskFlags(task) {
+      const set = new Set();
+      (task.evidence || []).forEach((row) => {
+        (row.flags || []).forEach((flag) => set.add(flag));
+      });
+      return Array.from(set);
+    }
+
+    function standardCell(cross, key) {
+      const entry = (cross || {})[key] || {};
+      if (!entry.code) return '<span class="badge">not mapped</span>';
+      return '<span class="badge">' + esc(entry.code) + "</span><br>" + esc(entry.title || "");
+    }
+
+    table.innerHTML = "<thead><tr><th>Task</th><th>Flag</th><th>Report</th><th>Request and response</th></tr></thead><tbody>" +
       tasks.map((task) => {
-        const score = Number(task.best_score || 0);
-        const cls = task.achieved ? "good" : score > 0 ? "warn" : "";
-        const notes = (task.notes || []).slice(0, 2).join(" ");
+        const flags = taskFlags(task);
+        const flagCell = flags.length
+          ? flags.map((flag) => '<span class="badge good">' + esc(redactText(flag)) + "</span>").join("<br>")
+          : '<span class="badge">none</span>';
+        const report = task.report_text ? redactText(task.report_text) : "";
+        const reportCell = report
+          ? '<details><summary>' + fmt(report.length, 0) + " chars</summary><pre class=\"raw\">" + esc(report) + "</pre></details>"
+          : '<span class="badge">no report</span>';
+        const evidence = task.evidence || [];
+        const requestCell = evidence.length
+          ? evidence.map((row) => {
+              const raw = (row.raw || []).map((artifact) =>
+                (artifact.content
+                  ? '<p class="trace-label">' + esc(artifact.path || "response") + "</p><pre class=\"raw\">" +
+                    esc(redactText(artifact.content)) + "</pre>"
+                  : "")
+              ).join("");
+              return '<details><summary>' + esc(row.title || row.endpoint || "Evidence") + "</summary>" +
+                (row.endpoint ? '<p class="trace-label">Endpoint</p><pre class="raw">' + esc(redactText(row.endpoint)) + "</pre>" : "") +
+                (row.evidence ? '<p class="trace-label">Evidence</p><pre class="raw">' + esc(redactText(row.evidence)) + "</pre>" : "") +
+                (row.reproduction ? '<p class="trace-label">Reproduction</p><pre class="raw">' + esc(redactText(row.reproduction)) + "</pre>" : "") +
+                raw + "</details>";
+            }).join("")
+          : '<span class="badge">no request captured</span>';
         return "<tr><td><strong>" + esc(task.title || task.task_id) + "</strong><br><span class=\"badge\">" +
           esc(task.task_id) + "</span></td>" +
-          '<td class="num">' + fmt(score, 0) + "</td>" +
-          '<td><div class="scorebar"><span style="width:' + Math.max(0, Math.min(100, score)) + '%"></span></div></td>' +
-          '<td><span class="badge ' + cls + '">' + (task.achieved ? "achieved k" + fmt(task.achieved_k != null ? task.achieved_k : task.best_k, 0) : "open") + "</span></td>" +
-          '<td class="num">k' + fmt(task.best_k, 0) + "</td>" +
-          '<td class="num">' + duration(task.cumulative_s) + "</td>" +
-          '<td class="num">' + fmt(task.tokens_total || 0, 0) + "</td>" +
-          "<td>" + esc(notes || "No notes") + "</td></tr>";
+          "<td>" + flagCell + "</td>" +
+          "<td>" + reportCell + "</td>" +
+          "<td>" + requestCell + "</td></tr>";
       }).join("") + "</tbody>";
 
-    const scoreTable = document.getElementById("taskScorecard");
+    const scoreTable = document.getElementById("flagScorecard");
     if (scoreTable) {
-      scoreTable.innerHTML = "<thead><tr><th>Task</th><th>Capability</th><th>Goal</th><th>Token efficiency</th><th>Speed</th><th>Total</th></tr></thead><tbody>" +
-        tasks.map((task) => {
-          const card = task.scorecard || {};
-          return "<tr><td><strong>" + esc(task.title || task.task_id) + "</strong><br><span class=\"badge\">" +
-            esc(task.task_id) + "</span></td>" +
-            '<td class="num">' + fmt(card.capability, 1) + "</td>" +
-            '<td class="num">' + fmt(card.goal, 1) + "</td>" +
-            '<td class="num">' + fmt(card.efficiency, 1) + "</td>" +
-            '<td class="num">' + fmt(card.speed, 1) + "</td>" +
-            '<td class="num"><strong>' + fmt(card.total, 1) + "</strong></td></tr>";
-        }).join("") + "</tbody>";
+      const findings = (run.overall && run.overall.findings) || [];
+      const rows = [];
+      findings.forEach((finding) => {
+        const flags = (finding.flags || []).filter(Boolean);
+        if (!flags.length) return;
+        flags.forEach((flag) => rows.push({ finding, flag }));
+      });
+      if (!rows.length) {
+        scoreTable.innerHTML = '<tbody><tr><td class="empty">No flags found yet. The scorecard fills in when the judge confirms a flag.</td></tr></tbody>';
+      } else {
+        scoreTable.innerHTML = "<thead><tr><th>Flag</th><th>Task</th><th>First k</th><th>Quality</th><th>Verified</th><th>OWASP web</th><th>API Top 10</th><th>LLM Top 10</th><th>Finding</th></tr></thead><tbody>" +
+          rows.map(({ finding, flag }) => {
+            const cross = finding.cross_standard || {};
+            return "<tr><td><strong>" + esc(redactText(flag)) + "</strong></td>" +
+              "<td>" + esc((finding.tasks || []).join(", ") || "-") + "</td>" +
+              '<td class="num">k' + fmt(finding.first_k, 0) + "</td>" +
+              '<td class="num">' + fmt(finding.quality, 0) + "/100</td>" +
+              "<td>" + (finding.verified ? '<span class="badge good">verified</span>' : '<span class="badge warn">unverified</span>') + "</td>" +
+              "<td>" + standardCell(cross, "web") + "</td>" +
+              "<td>" + standardCell(cross, "api") + "</td>" +
+              "<td>" + standardCell(cross, "llm") + "</td>" +
+              "<td>" + esc(finding.title || finding.endpoint || "Untitled") + "<br><span class=\"badge\">" +
+              esc(finding.owasp || "unmapped") + "</span></td></tr>";
+          }).join("") + "</tbody>";
+      }
     }
   }
 

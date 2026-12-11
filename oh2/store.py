@@ -264,6 +264,9 @@ def unique_findings(tasks: list[dict]) -> tuple[list[dict], list[dict], list[str
             "first_k": min(member["k"] for member in members),
             "duplicates": len(members),
             "evidence_backed": evidence_ok,
+            "quality": max(int(member["finding"].get("_quality", 0) or 0) for member in members),
+            "verified": any(bool(member["finding"].get("_verified_ok")) for member in members),
+            "cross_standard": source.get("_cross_standard", {}) or {},
         }
         all_findings.append(row)
         if evidence_ok:

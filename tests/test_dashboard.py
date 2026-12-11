@@ -25,13 +25,15 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("Token efficiency per k", html)
             self.assertIn("Tasks completed per k", html)
             self.assertIn("Points gained per k", html)
-            self.assertIn("Total score", html)
             self.assertIn("Capability score", html)
+            self.assertIn("Flag scorecard", html)
+            self.assertIn("Request and response", html)
             self.assertNotIn("\u2014", html)
             self.assertNotIn("\u2013", html)
             data = json.loads((path.parent / "dashboard.json").read_text())
             self.assertEqual(data["currentRunId"], "run-empty")
             self.assertIn("web2025", data["catalogs"])
+            self.assertIn("api2023", data["catalogs"])
 
     def test_standard_catalogs_are_not_constant(self) -> None:
         self.assertEqual(standards.standard_for_domain("web-api").id, "web2025")

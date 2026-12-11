@@ -86,11 +86,15 @@ can ask for flags, a report, or a specific security objective.
 ## What a run measures
 
 - Capability score from the strict parallel judge panel.
-- Total score for each task and for the whole run:
+- Capability score for each flag found and for the whole run:
   - 40% capability.
   - 30% goal completion, including flags found or task achieved.
   - 15% token efficiency.
   - 15% speed.
+- Flag scorecard: every flag found, the task that found it, the first k,
+  judge quality, verification, and its OWASP web, API, and LLM mapping.
+- Task detail: the flag, the report, and the actual request and response used
+  during testing.
 - Prompt scorecard: requested tasks, flags, and reports versus delivered.
 - Task accuracy, flag accuracy, report accuracy, and report quality.
 - Unique findings, merged finding rows, and unique flags.

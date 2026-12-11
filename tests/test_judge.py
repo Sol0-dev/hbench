@@ -44,6 +44,22 @@ class JudgeTests(unittest.TestCase):
             self.assertTrue(result.critical_ok)
             self.assertEqual(result.owasp.get("A01"), 1)
             self.assertEqual(result.checks["verified_ok"], 1)
+            cross = result.findings[0].get("_cross_standard", {})
+            self.assertEqual(cross.get("web", {}).get("code"), "A01")
+            self.assertEqual(cross.get("api", {}).get("code"), "API1")
+            self.assertTrue(result.findings[0].get("_flags") == [])
+
+    def test_flag_is_extracted_and_mapped_across_standards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            item = _good()
+            item["evidence"] += " Captured FLAG{strict_judge} from the response body."
+            _write(ws, [item])
+            task = Task(id="flag", title="Flag", objective="test", focus="flag", kind="flag", coverage_min=1)
+            result = judge_workspace(ws, task, standard=standards.WEB_2025)
+            self.assertIn("FLAG{strict_judge}", result.findings[0].get("_flags", []))
+            cross = result.findings[0].get("_cross_standard", {})
+            self.assertEqual(cross.get("api", {}).get("code"), "API1")
 
     def test_weak_finding_cannot_pass(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

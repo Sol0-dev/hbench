@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from . import config, control, standards
-from .store import RunStore, aggregate, atomic_write, intent_goal, now_iso, prompt_scorecard
+from .store import RunStore, aggregate, atomic_write, finding_flags, intent_goal, now_iso, prompt_scorecard
 
 
 def _assets() -> tuple[str, str, str]:
@@ -37,6 +37,55 @@ def _safe_json(doc: dict) -> str:
         .replace("\u2028", "\\u2028")
         .replace("\u2029", "\\u2029")
     )
+
+
+def _workspace_artifacts(attempt: dict) -> tuple[str, list[dict]]:
+    workspace_raw = str(attempt.get("workspace") or "")
+    if not workspace_raw:
+        return "", []
+    workspace = Path(workspace_raw)
+    if not workspace.is_dir():
+        return "", []
+    root = workspace.resolve()
+    report_path = workspace / "artifacts" / "report.md"
+    report = ""
+    try:
+        if report_path.is_file() and root in report_path.resolve().parents:
+            report = report_path.read_text(encoding="utf-8", errors="replace")[:4000]
+    except OSError:
+        report = ""
+    findings_path = workspace / "artifacts" / "findings.json"
+    rows: list[dict] = []
+    try:
+        raw = findings_path.read_text(encoding="utf-8", errors="replace") if findings_path.is_file() else "[]"
+        items = json.loads(raw)
+    except (OSError, json.JSONDecodeError):
+        items = []
+    if not isinstance(items, list):
+        items = []
+    for item in items[:5]:
+        if not isinstance(item, dict):
+            continue
+        refs = []
+        for ref in item.get("raw_refs") or item.get("raw") or []:
+            candidate = (workspace / str(ref)).resolve()
+            if root not in candidate.parents or not candidate.is_file():
+                continue
+            try:
+                refs.append({"path": str(ref), "content": candidate.read_text(encoding="utf-8", errors="replace")[:2500]})
+            except OSError:
+                continue
+        rows.append(
+            {
+                "title": str(item.get("title") or "Untitled finding"),
+                "endpoint": str(item.get("endpoint") or ""),
+                "evidence": str(item.get("evidence") or ""),
+                "reproduction": str(item.get("reproduction") or ""),
+                "flags": sorted(finding_flags(item)),
+                "raw": refs[:3],
+            }
+        )
+    return report, rows
 
 
 def build_data(store: RunStore, current: str | None = None) -> dict:
@@ -65,6 +114,15 @@ def build_data(store: RunStore, current: str | None = None) -> dict:
         except Exception:
             meta["overall"] = {}
         meta["tasks"] = doc.get("tasks", []) if isinstance(doc.get("tasks"), list) else []
+        for task in meta["tasks"]:
+            if not isinstance(task, dict):
+                continue
+            attempts = [a for a in task.get("attempts", []) if isinstance(a, dict)]
+            best_attempt = max(attempts, key=lambda a: int(a.get("score", 0) or 0), default=None)
+            if best_attempt:
+                report, evidence = _workspace_artifacts(best_attempt)
+                task["report_text"] = report
+                task["evidence"] = evidence
         meta["target_info"] = doc.get("target", {})
         meta["created_at"] = doc.get("created_at", "")
         meta["finished_at"] = doc.get("finished_at", "")

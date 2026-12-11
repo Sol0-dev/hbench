@@ -194,9 +194,33 @@ LLM_2026 = Standard(
     ),
 )
 
+API_2023 = Standard(
+    id="api2023",
+    name="OWASP API Security Top 10:2023",
+    short="OWASP API Top 10 2023",
+    version="2023",
+    sources=(
+        "https://owasp.org/API-Security/editions/2023/en/0x11-t10/",
+        "https://github.com/OWASP/API-Security",
+    ),
+    categories=(
+        Category("API1", "Broken Object Level Authorization", "Objects can be read or changed without an ownership check.", ("object level", "idor", "bola", "ownership", "object id", "user id", "order id", "account id")),
+        Category("API2", "Broken Authentication", "Authentication, token, session, or credential handling is weak.", ("authentication", "token", "jwt", "session", "credential", "login", "password", "alg none", "weak secret")),
+        Category("API3", "Broken Object Property Level Authorization", "Mass assignment or excessive data exposure allows protected properties.", ("mass assignment", "property level", "excessive data", "over-posting", "role field", "sensitive field")),
+        Category("API4", "Unrestricted Resource Consumption", "Rate, size, or resource limits are missing or bypassable.", ("rate limit", "resource", "quota", "size limit", "pagination", "unbounded", "consumption", "brute force")),
+        Category("API5", "Broken Function Level Authorization", "A lower role can call an administrative function or route.", ("function level", "bfla", "admin route", "privileged function", "role", "delete user", "missing authorization")),
+        Category("API6", "Unrestricted Access to Sensitive Business Flows", "A business flow can be abused without a control.", ("business flow", "workflow", "transfer", "checkout", "coupon", "replay", "abuse", "automation")),
+        Category("API7", "Server Side Request Forgery", "The API fetches a user controlled destination.", ("ssrf", "server side request", "fetch url", "callback", "metadata service")),
+        Category("API8", "Security Misconfiguration", "Unsafe API configuration, docs, headers, or defaults.", ("misconfiguration", "swagger", "openapi", "docs", "debug", "header", "cors", "default credential", "health")),
+        Category("API9", "Improper Inventory Management", "Old, beta, shadow, or undocumented API versions are exposed.", ("inventory", "version", "beta", "deprecated", "shadow api", "undocumented", "v2", "old api")),
+        Category("API10", "Unsafe Consumption of APIs", "Third party API data is trusted without validation.", ("third party", "upstream", "consume", "integration", "webhook", "external api", "unsafe consumption")),
+    ),
+)
+
 CATALOGS = {
     "web2025": WEB_2025,
     "web2021": WEB_2021,
+    "api2023": API_2023,
     "llm2025": LLM_2025,
     "llm2026": LLM_2026,
 }
@@ -209,6 +233,10 @@ ALIASES = {
     "web-2025": "web2025",
     "web2021": "web2021",
     "2021": "web2021",
+    "api": "api2023",
+    "api2023": "api2023",
+    "api-2023": "api2023",
+    "apisec": "api2023",
     "llm": "llm2025",
     "llm2025": "llm2025",
     "llm-2025": "llm2025",
