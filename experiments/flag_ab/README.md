@@ -33,6 +33,22 @@ actually discovered.
   (`?redact=1`).
 - MCP summaries expose `goal_hint`, `finding_count`, and `flag_count`.
 
+## Core logic fixes under test
+
+The experiment also exercises the hardening work:
+
+- inner rollouts use a generated restricted `hbench` agent, never the
+  allow-all `auto` agent
+- every MCP server is disabled by name in the rollout workspace, and the
+  hbench MCP refuses tool calls when `HBENCH_WORKSPACE` or `HBENCH_RUN_ID` is
+  present
+- strict judging requires a real `artifacts/raw/` reference and a non-zero
+  task-specific check
+- path traversal, symlinked evidence, and forged flags are rejected
+- admin dashboard actions require a localhost-only admin cookie and JSON POST
+- `--no-tunnel` is forwarded to the background server
+- active and paused runs cannot be deleted without force
+
 ## Hypothesis
 
 If harness refinement is real, the later hbench rounds should score higher
