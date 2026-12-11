@@ -34,7 +34,7 @@ from .executor import AttemptRequest  # noqa: F401  (public contract)
 from .harness import Harness, build_base
 from .ledger import HBenchLedger
 from .recursion import run_task
-from .store import RunStore, finding_flags, new_run_id, now_iso, valid_run_id
+from .store import RunStore, new_run_id, now_iso, valid_run_id
 from .targets import TargetInfo, resolve_target, stop_compose, write_target_doc
 
 DEFAULT_DOMAIN = "Web Application and API Security Researcher"
@@ -269,20 +269,6 @@ def _resolve_run_standard(domain: DomainPack, args, parsed: dict, profile) -> st
     )
     inherited = None if explicit_domain else (profile.standard_id if profile else None)
     return standards.standard_for_domain(domain.id, requested or inherited)
-
-
-def _completed_flag_count(runs: list[dict]) -> int:
-    flags: set[str] = set()
-    for run in runs:
-        for attempt in run.get("attempts", []) or []:
-            judge = attempt.get("judge") or {}
-            for finding in judge.get("findings") or []:
-                if isinstance(finding, dict):
-                    flags.update(finding_flags(finding))
-            flag = judge.get("flag")
-            if isinstance(flag, str) and flag.strip():
-                flags.update(finding_flags({"flag": flag}))
-    return len(flags)
 
 
 def _requested_scope(intent: str, goal_hint: str, task_count: int) -> dict:
@@ -727,7 +713,6 @@ def _run_from_args(args, intent: str) -> int:
         )
 
     requested = spec.get("requested") or {}
-    requested_tasks = int(requested.get("tasks") or 0)
     requested_flags = int(requested.get("flags") or 0)
     flag_tasks = [item for item in tasks if item.kind == "flag"]
     flag_targets: dict[str, int] = {}
@@ -971,28 +956,6 @@ def _run_from_args(args, intent: str) -> int:
                 f" | {'achieved' if task_run.achieved else 'not achieved'}"
                 f" | {task_run.cumulative_s:.1f}s"
             )
-            if requested_tasks > 0:
-                achieved_total = sum(1 for item in completed_runs if item.get("achieved"))
-                if achieved_total >= requested_tasks:
-                    print(
-                        f"  requested task count reached ({achieved_total}/{requested_tasks}); "
-                        "stopping the benchmark and moving to the post-run phase"
-                    )
-                    doc_phase = store.load(run_id)
-                    doc_phase["run"]["phase"] = "post_run"
-                    store.save(run_id, doc_phase)
-                    break
-            if requested_flags > 0:
-                captured_flags = _completed_flag_count(completed_runs)
-                if captured_flags >= requested_flags:
-                    print(
-                        f"  requested flag count reached ({captured_flags}/{requested_flags}); "
-                        "stopping the benchmark and moving to the post-run phase"
-                    )
-                    doc_phase = store.load(run_id)
-                    doc_phase["run"]["phase"] = "post_run"
-                    store.save(run_id, doc_phase)
-                    break
 
         adoption = adopt.apply(
             run_id=run_id,

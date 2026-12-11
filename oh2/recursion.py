@@ -528,41 +528,12 @@ def run_task(
                 emit=emit,
             )
 
-        results: list[tuple[AttemptRecord, JudgeResult, H.Harness, float]] = []
-        skipped = 0
         if mode == "sequential":
-            for candidate in candidates:
-                results.append(probe(candidate))
-                if stop_when_achieved and results[-1][0].achieved:
-                    skipped = len(candidates) - len(results)
-                    break
+            results = [probe(c) for c in candidates]
         else:
-            # Probe the targeted candidate first. If it already passes, do not
-            # spend another rollout on the exploration candidates. If it does
-            # not pass, probe the rest in parallel.
-            results.append(probe(candidates[0]))
-            if stop_when_achieved and results[0][0].achieved:
-                skipped = len(candidates) - 1
-            elif len(candidates) > 1:
-                rest = candidates[1:]
-                with ThreadPoolExecutor(max_workers=min(len(rest), 4)) as pool:
-                    futures = [pool.submit(probe, candidate) for candidate in rest]
-                    results.extend(future.result() for future in futures)
-        if skipped:
-            run.notes.append(
-                f"Stopped k{k} after a passing probe; skipped {skipped} extra probe(s)."
-            )
-            if emit:
-                emit(
-                    {
-                        "type": "early_stop",
-                        "task": task.id,
-                        "k": k,
-                        "reason": "task_passed",
-                        "probes_run": len(results),
-                        "probes_skipped": skipped,
-                    }
-                )
+            with ThreadPoolExecutor(max_workers=min(len(candidates), 4)) as pool:
+                futures = [pool.submit(probe, c) for c in candidates]
+                results = [future.result() for future in futures]
 
         round_duration = max((item[3] for item in results), default=time.monotonic() - started)
         for rec, _judged, _harness, _duration in results:

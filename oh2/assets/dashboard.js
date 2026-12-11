@@ -274,8 +274,13 @@
       {
         cls: "blue",
         label: "New findings",
-        value: fmt(overall.finding_count != null ? overall.finding_count : overall.new_total, 0),
-        sub: fmt(overall.raw_finding_count || 0, 0) + " raw rows | " + fmt(overall.flag_count || 0, 0) + " flags"
+        value: fmt(
+          overall.raw_task_total != null
+            ? overall.raw_task_total
+            : (overall.raw_finding_count != null ? overall.raw_finding_count : overall.finding_count),
+          0
+        ),
+        sub: fmt(overall.finding_count || 0, 0) + " unique | " + fmt(overall.flag_count || 0, 0) + " flags"
       }
     ];
     host.innerHTML = cards.map((card) =>
