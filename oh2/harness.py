@@ -434,7 +434,11 @@ def propose(
 
     # If a previous round already used the same focus, make the second candidate
     # a composition of both weak spot and novelty instead of a duplicate.
-    seen = {h.get("focus") for h in history if h.get("focus")}
+    seen = {
+        str(h.get("focus") or h.get("label") or "")
+        for h in history
+        if h.get("focus") or h.get("label")
+    }
     if focus in seen:
         composite = EXPLORE.get(ROTATION[k % len(ROTATION)], EXPLORE["default"])
         candidates[1] = best.with_edits(
@@ -446,7 +450,8 @@ def propose(
             ),
         )
     if domain is not None and k >= 1:
-        candidates[1] = candidates[1].with_assets(default_assets(domain, task))
+        assets = default_assets(domain, task)
+        candidates = [candidate.with_assets(assets) for candidate in candidates]
     return candidates
 
 
@@ -487,9 +492,13 @@ def compose(parent: Harness, winner: Harness, loser: Harness | None, k: int) -> 
         memory = winner.components["memory"]
     components = dict(winner.components)
     components["memory"] = memory
+    assets = dict(parent.assets)
+    if loser is not None:
+        assets.update(loser.assets)
+    assets.update(winner.assets)
     return Harness(
         components=components,
         label=f"k{k}-composed",
         edits=tuple(edits),
-        assets=dict(winner.assets),
+        assets=assets,
     )

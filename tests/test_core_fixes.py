@@ -40,6 +40,15 @@ class CoreFixTests(unittest.TestCase):
         standard = _resolve_run_standard(domain, args, {"domain": "AI Security Researcher"}, profile)
         self.assertEqual(standard.id, "llm2025")
 
+    def test_generated_assets_reach_every_candidate(self) -> None:
+        from oh2.harness import build_base, propose
+
+        domain = resolve_domain("Web Application and API Security Researcher")
+        task = domain.tasks[0]
+        candidates = propose(build_base(domain, task), task, "evidence", 1, [], False, domain=domain)
+        self.assertTrue(candidates)
+        self.assertTrue(all(candidate.assets for candidate in candidates))
+
     def test_solver_agent_is_restricted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = _write_solver_agent(Path(tmp))
