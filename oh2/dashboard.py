@@ -17,7 +17,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import config, control, standards
-from .store import RunStore, now_iso
+from .store import RunStore, aggregate, intent_goal, now_iso
 
 
 def _assets() -> tuple[str, str, str]:
@@ -41,8 +41,10 @@ def build_data(store: RunStore, current: str | None = None) -> dict:
             continue
         meta = doc.get("run", {})
         meta = dict(meta)
+        if not meta.get("goal_hint"):
+            meta["goal_hint"] = intent_goal(meta.get("intent", ""))
         meta["status"] = doc.get("status", "unknown")
-        meta["overall"] = doc.get("overall", {})
+        meta["overall"] = aggregate(doc.get("tasks", []))
         meta["tasks"] = doc.get("tasks", [])
         meta["target_info"] = doc.get("target", {})
         meta["created_at"] = doc.get("created_at", "")

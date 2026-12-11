@@ -3,6 +3,16 @@
 
   const state = { data: null, currentId: "", tab: "overview", timer: null, livePaused: false };
   const NS = "http://www.w3.org/2000/svg";
+  const REDACT_FLAGS = (() => {
+    try { return new URLSearchParams(window.location.search).get("redact") === "1"; } catch (err) { return false; }
+  })();
+
+  function flagText(flag) {
+    const text = String(flag == null ? "" : flag);
+    if (!REDACT_FLAGS) return text;
+    const match = text.match(/^([A-Za-z]+)\{/);
+    return (match ? match[1] : "FLAG") + "{redacted}";
+  }
 
   function esc(value) {
     return String(value == null ? "" : value)
@@ -198,8 +208,8 @@
       (run.intent ? '<p style="margin:0 0 6px;color:var(--muted)">User request: <code>' + esc(run.intent) + '</code></p>' : '') +
       (run.goal_hint ? '<p style="margin:0 0 8px;color:var(--muted)">Goal hint: <strong>' + esc(run.goal_hint) + '</strong></p>' : '') +
       '<div style="display:flex;gap:6px;flex-wrap:wrap">' + chips.join("") + '</div></div>' +
-      '<div><p style="margin:0 0 4px;color:var(--muted);font-size:12px">' + (selected.length ? "Goals selected for this run" : "Scan suggestions for this run") + '</p>' +
-      '<p style="margin:0 0 6px;color:var(--muted);font-size:12px">Selection: <strong>' + esc(run.selection || "auto") + '</strong> | count: <strong>' + esc(run.goal_count || goalSource.length) + '</strong></p>' +
+      '<div><p style="margin:0 0 4px;color:var(--muted);font-size:12px">' + (selected.length ? "Tasks selected for this run" : "Scan suggestions for this run") + '</p>' +
+      '<p style="margin:0 0 6px;color:var(--muted);font-size:12px">Selection: <strong>' + esc(run.selection || "auto") + '</strong> | task count: <strong>' + esc(run.goal_count || goalSource.length) + '</strong></p>' +
       '<ul class="note-list">' + (goals || "<li>No specific goals found, using the domain starter set.</li>") + '</ul>' +
       '<p style="margin:8px 0 4px;color:var(--muted);font-size:12px">Signals</p><ul class="note-list">' + (reasons || "<li>No strong signal, defaulting to a safe web baseline.</li>") + '</ul>' + adoptedHtml + '</div>' +
       '</div>';
@@ -234,9 +244,9 @@
       },
       {
         cls: "",
-        label: "Findings",
-        value: fmt(overall.new_total, 0),
-        sub: fmt(overall.refined_total, 0) + " harness edits adopted"
+        label: "Unique findings",
+        value: fmt(overall.finding_count != null ? overall.finding_count : overall.new_total, 0),
+        sub: fmt(overall.flag_count || 0, 0) + " flags | " + fmt(overall.refined_total, 0) + " harness edits adopted"
       }
     ];
     host.innerHTML = cards.map((card) =>
@@ -335,12 +345,13 @@
     const news = perK.filter((row) => Number(row.new || 0) > 0);
     document.getElementById("newList").innerHTML = news.length
       ? '<ul class="note-list">' + news.map((row) =>
-          "<li><strong>k" + esc(row.k) + "</strong> produced " + fmt(row.new) + " new finding(s)" +
+          "<li><strong>k" + esc(row.k) + "</strong> first saw " + fmt(row.new) + " unique finding(s)" +
           ((row.notes || []).length ? " | " + esc(row.notes[0]) : "") + "</li>"
         ).join("") + "</ul>"
-      : '<p class="section-head"><p>No new findings yet. New evidence is counted by stable finding id across rounds.</p></p>';
+      : '<p class="section-head"><p>No new findings yet. Findings are merged across tasks before they are counted.</p></p>';
 
     owaspCoverage(run);
+    uniqueFindings(run);
     runComparison();
 
     const held = perK.filter((row) => row.status === "rejected" || (row.notes || []).some((n) => /no regression|held|negative|denied/i.test(n)));
@@ -381,7 +392,7 @@
     }).join("");
     host.innerHTML = head + rows;
 
-    table.innerHTML = "<thead><tr><th>Task</th><th>Best</th><th>Bar</th><th>Achieved</th><th>Best k</th><th>Time</th><th>Findings</th><th>Notes</th></tr></thead><tbody>" +
+    table.innerHTML = "<thead><tr><th>Task</th><th>Best</th><th>Bar</th><th>Achieved</th><th>Best k</th><th>Time</th><th>Findings</th><th>Flags</th><th>Notes</th></tr></thead><tbody>" +
       tasks.map((task) => {
         const score = Number(task.best_score || 0);
         const cls = task.achieved ? "good" : score > 0 ? "warn" : "";
@@ -393,7 +404,8 @@
           '<td><span class="badge ' + cls + '">' + (task.achieved ? "achieved" : "open") + "</span></td>" +
           '<td class="num">k' + fmt(task.best_k, 0) + "</td>" +
           '<td class="num">' + duration(task.cumulative_s) + "</td>" +
-          '<td class="num">' + fmt(task.new_total, 0) + "</td>" +
+          '<td class="num" title="unique within this task">' + fmt(task.new_total, 0) + "</td>" +
+          '<td class="num">' + fmt(task.flag_count || 0, 0) + "</td>" +
           "<td>" + esc(notes || "No notes") + "</td></tr>";
       }).join("") + "</tbody>";
     auditTable(run);
@@ -429,7 +441,7 @@
       score: Number((run.overall || {}).avg_score || 0),
       goals: Number((run.overall || {}).tasks_achieved || 0),
       time: Number((run.overall || {}).time_s || 0),
-      new: Number((run.overall || {}).new_total || 0)
+      new: Number((run.overall || {}).finding_count != null ? (run.overall || {}).finding_count : ((run.overall || {}).new_total || 0))
     }));
     runBarChart(document.getElementById("runScoreChart"), rows, "score", { yMax: 100, color: "var(--accent)" });
     runBarChart(document.getElementById("runGoalChart"), rows, "goals", { color: "var(--accent-2)" });
@@ -497,6 +509,40 @@
     }).join("") + "</div>";
   }
 
+  function uniqueFindings(run) {
+    const table = document.getElementById("uniqueFindings");
+    const summary = document.getElementById("flagSummary");
+    if (!table) return;
+    const overall = (run && run.overall) || {};
+    const findings = overall.findings || [];
+    const flags = overall.flags || [];
+    if (summary) {
+      summary.innerHTML =
+        '<span class="badge good">' + fmt(overall.finding_count != null ? overall.finding_count : findings.length, 0) + ' unique findings</span>' +
+        '<span class="badge">' + fmt(overall.flag_count != null ? overall.flag_count : flags.length, 0) + ' flags</span>' +
+        (flags.length ? flags.map((flag) => "<code>" + esc(flagText(flag)) + "</code>").join(" ") : "");
+    }
+    if (!findings.length) {
+      table.innerHTML = '<tbody><tr><td><div class="empty">No deduplicated findings yet. Findings merge by endpoint, OWASP category, and captured flag.</div></td></tr></tbody>';
+      return;
+    }
+    table.innerHTML = "<thead><tr><th>Finding</th><th>OWASP</th><th>Endpoint</th><th>Flags</th><th>Found by</th><th>First k</th></tr></thead><tbody>" +
+      findings.map((finding) => {
+        const flagCells = (finding.flags || []).length
+          ? (finding.flags || []).map((flag) => "<code>" + esc(flagText(flag)) + "</code>").join(" ")
+          : "-";
+        return "<tr><td><strong>" + esc(finding.title) + "</strong>" +
+          (Number(finding.duplicates || 0) > 1
+            ? '<br><span class="badge">merged from ' + fmt(finding.duplicates, 0) + " duplicate rows</span>"
+            : "") + "</td>" +
+          "<td>" + esc(finding.owasp || "-") + "</td>" +
+          "<td><code>" + esc(finding.endpoint || "-") + "</code></td>" +
+          "<td>" + flagCells + "</td>" +
+          "<td>" + esc((finding.tasks || []).join(", ") || "-") + "</td>" +
+          '<td class="num">k' + fmt(finding.first_k, 0) + "</td></tr>";
+      }).join("") + "</tbody>";
+  }
+
   function auditTable(run) {
     const table = document.getElementById("auditTable");
     if (!table) return;
@@ -522,13 +568,22 @@
       table.innerHTML = '<tbody><tr><td><div class="empty">No evidence audit yet.</div></td></tr></tbody>';
       return;
     }
-    const seen = new Set();
-    const unique = rows.filter((row) => {
-      const key = row.task + "|" + row.id + "|" + row.k;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    }).slice(0, 120);
+    const grouped = new Map();
+    rows.forEach((row) => {
+      const key = String(row.title || row.id || "").trim().toLowerCase() + "|" +
+        String(row.owasp || "").toLowerCase() + "|k" + row.k;
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.tasks.add(row.task);
+        existing.issues = Array.from(new Set([...(existing.issues || []), ...(row.issues || [])]));
+      } else {
+        grouped.set(key, { ...row, tasks: new Set([row.task]) });
+      }
+    });
+    const unique = Array.from(grouped.values()).map((row) => ({
+      ...row,
+      task: Array.from(row.tasks).join(", ")
+    })).slice(0, 120);
     table.innerHTML = "<thead><tr><th>Task</th><th>k</th><th>Finding</th><th>Quality</th><th>OWASP</th><th>Checks</th><th>Issues</th></tr></thead><tbody>" +
       unique.map((row) => {
         const q = Number(row.quality || 0);
@@ -856,7 +911,9 @@
 
   function raw(run) {
     const pre = document.getElementById("rawData");
-    pre.textContent = JSON.stringify(run || { message: "No run data" }, null, 2);
+    let text = JSON.stringify(run || { message: "No run data" }, null, 2);
+    if (REDACT_FLAGS) text = text.replace(/\b(flag|ctf)\{[^}\s]{3,}\}/gi, "$1{redacted}");
+    pre.textContent = text;
   }
 
   function isLive(run) {

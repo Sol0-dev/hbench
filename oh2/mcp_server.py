@@ -14,7 +14,7 @@ from typing import Any
 
 from . import config
 from .dashboard import server_status
-from .store import RunStore
+from .store import RunStore, intent_goal
 
 PROTOCOL = "2025-06-18"
 
@@ -143,6 +143,10 @@ def _summary(doc: dict) -> dict:
         "engine": run.get("engine"),
         "k": run.get("k"),
         "selection": run.get("selection"),
+        "goal_hint": run.get("goal_hint") or intent_goal(run.get("intent", "")),
+        "goal_count": run.get("goal_count"),
+        "finding_count": doc.get("overall", {}).get("finding_count"),
+        "flag_count": doc.get("overall", {}).get("flag_count"),
         "standard": run.get("standard_name"),
         "overall": doc.get("overall", {}),
         "live": doc.get("live", {}),
@@ -168,6 +172,9 @@ def call_tool(name: str, arguments: dict) -> dict:
                     "best_score": task.get("best_score"),
                     "achieved": task.get("achieved"),
                     "best_k": task.get("best_k"),
+                    "new_total": task.get("new_total"),
+                    "flag_count": task.get("flag_count", 0),
+                    "flags": task.get("flags", []),
                     "owasp": task.get("owasp", {}),
                     "time_to_achieve_s": task.get("time_to_achieve_s"),
                     "cumulative_s": task.get("cumulative_s"),
@@ -233,7 +240,11 @@ def call_tool(name: str, arguments: dict) -> dict:
                         "checks": judge.get("checks", {}),
                     }
                 )
-        return {"run_id": doc.get("run", {}).get("id"), "attempts": rows}
+        return {
+            "run_id": doc.get("run", {}).get("id"),
+            "overall": doc.get("overall", {}),
+            "attempts": rows,
+        }
     if name == "hbench_harness":
         doc = _doc(store, _run_id(store, arguments.get("run_id")))
         return {

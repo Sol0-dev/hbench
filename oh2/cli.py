@@ -126,7 +126,8 @@ def parse_intent(text: str) -> dict:
             out["k"] = max(0, min(12, int(match.group(1))))
             break
 
-    goals = _section(raw, "goals?")
+    quoted_goals = re.findall(r"\bgoals?\s*(?::|=)?\s*[\"']([^\"']+)[\"']", raw, re.I)
+    goals = ", ".join(quoted_goals) if quoted_goals else _section(raw, "goals?")
     task_section = _section(raw, "tasks?")
     if not goals and task_section and not task_section.strip().isdigit():
         goals = task_section
@@ -842,7 +843,9 @@ def _run_from_args(args, intent: str) -> int:
     print(
         f"score {overall.get('avg_score', 0)} | achieved {overall.get('tasks_achieved', 0)}"
         f"/{overall.get('tasks_total', 0)} | time {overall.get('time_s', 0)}s"
-        f" | new {overall.get('new_total', 0)} | refined {overall.get('refined_total', 0)}"
+        f" | unique {overall.get('finding_count', overall.get('new_total', 0))}"
+        f" | flags {overall.get('flag_count', 0)}"
+        f" | refined {overall.get('refined_total', 0)}"
     )
     print(f"dashboard: {dashboard_path}")
     if doc.get("adoption", {}).get("paths"):
@@ -1158,7 +1161,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--target", help="GitHub repository, URL, lab id, or local path")
     run.add_argument("-k", "--k", type=int, help="task level recursion budget")
     run.add_argument("--goals", nargs="+", help="goal or task names to run")
-    run.add_argument("--goal", action="append", help="freeform goal, creates a task for this run")
+    run.add_argument("--goal", action="append", help="freeform goal hint added to each selected task")
     run.add_argument("--all", dest="selection", action="store_const", const="all", help="run every task in the selected suite")
     run.add_argument("--one", dest="selection", action="store_const", const="one", help="run only one task")
     run.add_argument("--specific", dest="selection", action="store_const", const="one", help="run one specific task or goal")

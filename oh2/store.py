@@ -61,12 +61,146 @@ def task_placeholder(task: Task) -> dict:
     }
 
 
+METHOD_RE = re.compile(r"(?i)\b(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD)\s+([^\s,;]+)")
+URL_RE = re.compile(r"https?://[^\s,;)]+", re.I)
+FLAG_RE = re.compile(r"(?i)\b(flag|ctf)\{([^}\s]{3,})\}")
+
+
+def intent_goal(intent: str) -> str:
+    """Return the quoted goal hint from a free form request, if any."""
+    matches = re.findall(r"\bgoals?\s*(?::|=)?\s*[\"']([^\"']+)[\"']", intent or "", re.I)
+    return matches[0].strip() if matches else ""
+
+
+def finding_flags(finding: dict) -> set[str]:
+    blob = " ".join(str(value) for value in finding.values())
+    flags: set[str] = set()
+    for prefix, inner in FLAG_RE.findall(blob):
+        # Ignore documentation placeholders such as FLAG{...}.
+        if not re.search(r"[A-Za-z0-9]", inner):
+            continue
+        flags.add(f"{prefix.upper()}{{{inner}}}")
+    return flags
+
+
+def endpoint_key(finding: dict) -> str:
+    text = str(finding.get("endpoint") or "").strip().lower()
+    if not text:
+        text = str(finding.get("title") or "").strip().lower()
+    paths = [match.group(1) for match in METHOD_RE.finditer(text)]
+    if not paths:
+        paths = URL_RE.findall(text)
+    normalized: set[str] = set()
+    for raw in paths:
+        raw = raw.strip(".,;)]}'\"")
+        raw = raw.split("?", 1)[0].split("#", 1)[0]
+        raw = re.sub(r"/\d+(?=/|$)", "/{id}", raw)
+        normalized.add(raw)
+    if normalized:
+        return " ".join(sorted(normalized))
+    return re.sub(r"\W+", " ", text).strip()[:120]
+
+
+def unique_findings(tasks: list[dict]) -> tuple[list[dict], list[str]]:
+    """Merge duplicate discoveries across tasks.
+
+    The same finding is often reproduced by several tasks. Merge rows that
+    share an endpoint and OWASP category, or that captured the same flag.
+    The merged list is what the dashboard calls discoveries.
+    """
+    records: list[dict] = []
+    for task in tasks:
+        task_flags: set[str] = set()
+        task_id = str(task.get("task_id") or task.get("title") or "")
+        for attempt in task.get("attempts", []):
+            judge = attempt.get("judge") or {}
+            k = int(attempt.get("k", 0) or 0)
+            for finding in judge.get("findings") or []:
+                if not isinstance(finding, dict):
+                    continue
+                flags = finding_flags(finding)
+                task_flags.update(flags)
+                records.append(
+                    {
+                        "task": task_id,
+                        "k": k,
+                        "flags": flags,
+                        "owasp": str(finding.get("owasp") or "").strip().upper(),
+                        "endpoint": endpoint_key(finding),
+                        "finding": finding,
+                    }
+                )
+        task["flag_count"] = len(task_flags)
+        task["flags"] = sorted(task_flags)
+
+    parent = list(range(len(records)))
+
+    def find(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    def union(left: int, right: int) -> None:
+        a, b = find(left), find(right)
+        if a != b:
+            parent[b] = a
+
+    buckets: dict[tuple[str, ...], int] = {}
+    for index, record in enumerate(records):
+        keys: list[tuple[str, ...]] = [("endpoint", record["owasp"], record["endpoint"])]
+        keys.extend(("flag", flag) for flag in record["flags"])
+        for key in keys:
+            if key in buckets:
+                union(index, buckets[key])
+            else:
+                buckets[key] = index
+
+    groups: dict[int, list[dict]] = {}
+    for index, record in enumerate(records):
+        groups.setdefault(find(index), []).append(record)
+
+    findings: list[dict] = []
+    all_flags: set[str] = set()
+    for members in groups.values():
+        representative = min(
+            members,
+            key=lambda item: (
+                item["k"],
+                item["task"],
+                str(item["finding"].get("title") or ""),
+            ),
+        )
+        flags = set().union(*(member["flags"] for member in members))
+        all_flags.update(flags)
+        source = representative["finding"]
+        findings.append(
+            {
+                "title": str(source.get("title") or source.get("finding_id") or "Untitled finding"),
+                "endpoint": str(source.get("endpoint") or ""),
+                "owasp": representative["owasp"],
+                "category": str(source.get("category") or ""),
+                "severity": str(source.get("severity") or ""),
+                "flags": sorted(flags),
+                "tasks": sorted({member["task"] for member in members if member["task"]}),
+                "first_k": min(member["k"] for member in members),
+                "duplicates": len(members),
+            }
+        )
+    findings.sort(key=lambda item: (item["first_k"], item["owasp"], item["title"].lower()))
+    return findings, sorted(all_flags)
+
+
 def aggregate(tasks: list[dict]) -> dict:
     done = [t for t in tasks if t.get("status") == "complete"]
     total = len(tasks)
     achieved = sum(1 for t in done if t.get("achieved"))
     scores = [int(t.get("best_score", 0)) for t in done]
     max_k = max((len(t.get("per_k", [])) for t in tasks), default=0)
+    findings, flags = unique_findings(tasks)
+    first_seen: dict[int, int] = {}
+    for finding in findings:
+        first_seen[finding["first_k"]] = first_seen.get(finding["first_k"], 0) + 1
     per_k = []
     for k in range(max_k):
         rows = [t["per_k"][k] for t in tasks if len(t.get("per_k", [])) > k]
@@ -80,14 +214,15 @@ def aggregate(tasks: list[dict]) -> dict:
                 "total": len(rows),
                 "time_s": round(sum(float(r.get("time_s", 0.0)) for r in rows), 1),
                 "improved": sum(int(r.get("improved", 0)) for r in rows),
-                "new": sum(int(r.get("new", 0)) for r in rows),
+                "new": first_seen.get(k, 0),
                 "refined": sum(int(r.get("refined", 0)) for r in rows),
             }
         )
     owasp: dict[str, int] = {}
-    for task in tasks:
-        for code, count in (task.get("owasp") or {}).items():
-            owasp[code] = owasp.get(code, 0) + int(count)
+    for finding in findings:
+        code = finding["owasp"]
+        if code:
+            owasp[code] = owasp.get(code, 0) + 1
     return {
         "tasks_total": total,
         "tasks_complete": len(done),
@@ -95,7 +230,13 @@ def aggregate(tasks: list[dict]) -> dict:
         "avg_score": round(sum(scores) / len(scores), 1) if scores else 0,
         "best_score": max(scores) if scores else 0,
         "time_s": round(sum(float(t.get("cumulative_s", 0.0)) for t in tasks), 1),
-        "new_total": sum(int(t.get("new_total", 0)) for t in tasks),
+        "new_total": len(findings),
+        "raw_new_total": sum(int(t.get("new_total", 0)) for t in tasks),
+        "finding_count": len(findings),
+        "unique_findings": len(findings),
+        "findings": findings,
+        "flag_count": len(flags),
+        "flags": flags,
         "refined_total": sum(int(r.get("refined", 0)) for r in per_k),
         "improved_total": sum(int(r.get("improved", 0)) for r in per_k),
         "owasp": dict(sorted(owasp.items())),
@@ -147,7 +288,14 @@ class RunStore:
         path = self.dir(run_id) / "results.json"
         if not path.is_file():
             raise FileNotFoundError(f"no run results at {path}")
-        return json.loads(path.read_text(encoding="utf-8"))
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        # Recompute derived metrics so older runs get the same deduplication,
+        # flag counting, and goal hint display as new runs.
+        doc["overall"] = aggregate(doc.get("tasks", []))
+        run = doc.get("run", {})
+        if isinstance(run, dict) and not run.get("goal_hint"):
+            run["goal_hint"] = intent_goal(run.get("intent", ""))
+        return doc
 
     def save(self, run_id: str, doc: dict) -> None:
         doc = dict(doc)
@@ -163,8 +311,10 @@ class RunStore:
             except (OSError, json.JSONDecodeError):
                 continue
             run = doc.get("run", {})
+            if not run.get("goal_hint"):
+                run["goal_hint"] = intent_goal(run.get("intent", ""))
             run["status"] = doc.get("status", "unknown")
-            run["overall"] = doc.get("overall", {})
+            run["overall"] = aggregate(doc.get("tasks", []))
             run["created_at"] = doc.get("created_at", "")
             run["finished_at"] = doc.get("finished_at", "")
             run["target"] = doc.get("target", {})

@@ -90,6 +90,11 @@ http://<lan-ip>:8787/index.html
 There is one global dashboard template. It compares every run in the runs
 directory. It does not create a new web page per benchmark.
 
+Findings are deduplicated across tasks before they are counted. The overview
+shows unique findings, captured flags, and the tasks that found each
+discovery. Add `?redact=1` to the dashboard URL to mask flag values for a
+screenshot or screen share.
+
 To start or stop it manually:
 
 ```bash

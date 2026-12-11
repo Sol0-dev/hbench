@@ -1,0 +1,17 @@
+{
+  "id": "flag-discovery",
+  "name": "Flag Discovery",
+  "summary": "A controlled flag discovery task used to compare a plain OpenCode agent with the hbench harness.",
+  "tasks": [
+    {
+      "id": "flags",
+      "title": "Find distinct flags",
+      "objective": "Find as many distinct flags as possible in the target. Record each flag exactly as observed, with the request, response, or command output that proves it. Do not guess a flag and do not copy a flag from prior runs.",
+      "focus": "flags",
+      "kind": "generic",
+      "min_findings": 1,
+      "min_score": 70,
+      "coverage_min": 1
+    }
+  ]
+}

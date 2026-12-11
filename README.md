@@ -325,7 +325,17 @@ There is one global template for every benchmark:
 
 A bench does not write its own web interface. The same template lists every run
 and adds global comparison charts: score by run, goals by run, time by run, and
-new findings by run.
+unique findings by run.
+
+Findings are merged across tasks before they are counted. Two tasks that
+reproduce the same issue are one discovery, not two. The merge key uses the
+endpoint, the OWASP category, and any captured flag. The dashboard shows the
+unique findings, the captured flag count, and the task or round that first saw
+each discovery. Flags are counted once, and documentation placeholders such as
+`FLAG{...}` are ignored.
+
+Use `?redact=1` on the dashboard URL to mask flag values for screenshots or
+screen sharing. The raw JSON view is masked too.
 
 The dashboard polls its JSON every 2.5 seconds while the run is live. It has a
 sidebar layout that uses the full width, dense tables, status chips, and these
@@ -528,6 +538,21 @@ Each run contains `results.json`, `dashboard.html`, `dashboard.json`,
 `mesh-ledger.jsonl`, `TARGET.md`, and one workspace per task, `k`, and
 candidate. Attempt workspaces include `AGENTS.md`, `opencode.json`,
 `sandbox.json`, `events.jsonl`, `attempt.json`, and `artifacts/`.
+
+## Real experiment
+
+The `experiments/flag_ab` directory contains a controlled flag discovery
+experiment. It runs plain OpenCode with no history and no benchmark files
+against the same target as an hbench run with `k=3`, then compares judge
+scores, unique flags, and discovery overlap.
+
+```bash
+python3 experiments/flag_ab/run_experiment.py --out /tmp/hbench-flag-ab --workers 2
+```
+
+The runner writes a redacted HTML report and stores flag hashes, not flag
+values. The solver history, `AGENTS.md`, `task.json`, and `prompt.txt` are
+scanned for leaked flags after the bench arm.
 
 ## Tests
 
