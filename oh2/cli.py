@@ -127,7 +127,7 @@ def parse_intent(text: str) -> dict:
             break
 
     goal_block = re.search(
-        r"\bgoals?\s*(?::|=)?\s*(.+?)(?=\s+(?:-k|--|target|domain|tasks?|max[- ]?tasks?|probes?|timeout|adopt|flags?)\b|$)",
+        r"\bgoals?\s*(?::|=)?\s*(.+?)(?=\s+(?:-k|--|(?:target|domain|task|max[- ]?tasks?|probes?|timeout|adopt)\s*[:=])|$)",
         raw,
         re.I | re.S,
     )
