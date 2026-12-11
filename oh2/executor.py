@@ -96,6 +96,7 @@ class AttemptRequest:
     history_text: str = ""
     scores_text: str = ""
     other_runs_text: str = ""
+    stop_text: str = ""
     extra_env: dict[str, str] = field(default_factory=dict)
 
 
@@ -201,6 +202,8 @@ def run_attempt(req: AttemptRequest) -> AttemptOutput:
         req.target_kind,
         req.scope_note,
     )
+    if req.stop_text:
+        agents += "\n## REQUESTED COUNT\n" + req.stop_text.strip() + "\n"
     agents += """
 ## PRIOR METHOD AND SANDBOX
 Read history/previous-steps.md for exact prior tool commands.

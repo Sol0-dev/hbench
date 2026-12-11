@@ -46,8 +46,9 @@ class CliTests(unittest.TestCase):
             dashboard = Path(tmp) / "index.html"
             self.assertTrue(dashboard.is_file())
             html = dashboard.read_text(encoding="utf-8")
-            self.assertIn("Project profile", html)
-            self.assertIn("OWASP coverage", html)
+            self.assertIn("Agent trace", html)
+            self.assertIn("Harness updates", html)
+            self.assertIn("Capability score", html)
             self.assertNotIn("\u2014", html)
             self.assertNotIn("\u2013", html)
 

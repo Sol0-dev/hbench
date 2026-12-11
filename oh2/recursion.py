@@ -21,6 +21,7 @@ from . import improvement, standards
 from .domains import DomainPack, Task
 from .executor import AttemptOutput, AttemptRequest, run_attempt
 from .judge import JudgeResult, judge_workspace, weakest_dimension
+from .store import finding_flags
 
 
 @dataclass
@@ -146,6 +147,7 @@ def _execute(
     history_text: str = "",
     scores_text: str = "",
     other_runs_text: str = "",
+    stop_text: str = "",
     deadline: float | None = None,
     emit: Callable[[dict], None] | None = None,
 ) -> tuple[AttemptRecord, JudgeResult, H.Harness, float]:
@@ -178,6 +180,7 @@ def _execute(
         history_text=history_text,
         scores_text=scores_text,
         other_runs_text=other_runs_text,
+        stop_text=stop_text,
     )
     if emit:
         emit({"type": "attempt_start", "task": task.id, "k": k, "candidate": candidate, "harness": harness.id})
@@ -227,6 +230,18 @@ def _execute(
     return record, judged, harness, duration
 
 
+def _task_flag_count(attempts: list[AttemptRecord]) -> int:
+    flags: set[str] = set()
+    for attempt in attempts:
+        judge = attempt.judge or {}
+        for finding in judge.get("findings") or []:
+            if isinstance(finding, dict):
+                flags.update(finding_flags(finding))
+        if isinstance(judge.get("flag"), str) and judge["flag"].strip():
+            flags.update(finding_flags({"flag": judge["flag"]}))
+    return len(flags)
+
+
 def run_task(
     *,
     run_id: str,
@@ -249,6 +264,8 @@ def run_task(
     standard: standards.Standard,
     persist: Callable[[AttemptRecord, H.Harness], None],
     other_runs_text: str = "",
+    flag_target: int = 0,
+    stop_when_achieved: bool = True,
     on_round: Callable[[TaskRun], None] | None = None,
     emit: Callable[[dict], None] | None = None,
     library: improvement.ImprovementLibrary | None = None,
@@ -263,6 +280,12 @@ def run_task(
         objective=task.objective,
         focus=task.focus,
         kind=task.kind,
+    )
+    stop_text = (
+        f"Requested count: exactly {flag_target} unique flag(s). "
+        f"Stop as soon as you have {flag_target}. Do not collect extra flags."
+        if flag_target > 0
+        else "Stop as soon as this task is achieved. Do not do extra work after success."
     )
     best_harness = base_harness
     best_record: AttemptRecord | None = None
@@ -294,6 +317,7 @@ def run_task(
         history_text=history_mod.render([], library.entries() if library else []),
         scores_text=history_mod.render_scores([], library.entries() if library else []),
         other_runs_text=other_runs_text,
+        stop_text=stop_text,
         deadline=deadline,
         emit=emit,
     )
@@ -347,6 +371,21 @@ def run_task(
             "score": judged.score,
         }
     )
+    baseline_flags = _task_flag_count(run.attempts)
+    if flag_target > 0 and baseline_flags >= flag_target:
+        run.achieved = True
+        run.achieved_k = 0
+        if time_to_achieve is None:
+            time_to_achieve = run.cumulative_s
+            run.time_to_achieve_s = time_to_achieve
+        run.notes.append(
+            f"Stopped after baseline: requested {flag_target} flag(s) captured."
+        )
+        k_budget = 0
+    elif stop_when_achieved and judged.achieved and flag_target <= 0:
+        run.notes.append("Stopped after baseline: task achieved.")
+        k_budget = 0
+
     run.status = "running"
     if on_round:
         on_round(run)
@@ -469,6 +508,7 @@ def run_task(
                 history_text=history_text_now,
                 scores_text=scores_text_now,
                 other_runs_text=other_runs_text,
+                stop_text=stop_text,
                 deadline=deadline,
                 emit=emit,
             )
@@ -585,6 +625,22 @@ def run_task(
             )
         if on_round:
             on_round(run)
+        if flag_target > 0:
+            captured = _task_flag_count(run.attempts)
+            if captured >= flag_target:
+                run.achieved = True
+                if run.achieved_k is None:
+                    run.achieved_k = k
+                if time_to_achieve is None:
+                    time_to_achieve = run.cumulative_s
+                    run.time_to_achieve_s = time_to_achieve
+                run.notes.append(
+                    f"Stopped at k{k}: requested {flag_target} flag(s) captured."
+                )
+                break
+        elif stop_when_achieved and run.achieved:
+            run.notes.append(f"Stopped at k{k}: task achieved.")
+            break
 
     if run.status not in ("stopped", "budget_exhausted", "cancelled", "failed"):
         run.status = "complete"

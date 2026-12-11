@@ -312,6 +312,9 @@ def prompt_scorecard(spec: dict, overall: dict, tasks: list[dict]) -> dict:
         requested_reports = 1
     tasks_achieved = int(overall.get("tasks_achieved") or 0)
     flags = int(overall.get("flag_count") or 0)
+    delivered_tasks = min(tasks_achieved, requested_tasks) if requested_tasks else tasks_achieved
+    delivered_flags = min(flags, requested_flags) if requested_flags else flags
+    over_flags = max(0, flags - requested_flags) if requested_flags else 0
     report_tasks = [
         task
         for task in tasks
@@ -328,11 +331,15 @@ def prompt_scorecard(spec: dict, overall: dict, tasks: list[dict]) -> dict:
             return None
         return round(min(1.0, delivered / requested_count), 3)
 
-    task_accuracy = accuracy(tasks_achieved, requested_tasks)
-    flag_accuracy = accuracy(flags, requested_flags)
+    task_accuracy = accuracy(delivered_tasks, requested_tasks)
+    flag_accuracy = accuracy(delivered_flags, requested_flags)
     report_accuracy = 1.0 if report_present else (0.0 if requested_reports else None)
     kind = str(requested.get("kind") or "tasks")
     if requested_flags:
+        # A flag goal is a task goal. If the requested flags were captured,
+        # the task or goal is achieved. The two counts are the same.
+        delivered_tasks = delivered_flags
+        task_accuracy = flag_accuracy
         goal_accuracy = flag_accuracy
     elif requested_reports:
         goal_accuracy = report_accuracy
@@ -342,10 +349,12 @@ def prompt_scorecard(spec: dict, overall: dict, tasks: list[dict]) -> dict:
         "kind": kind,
         "goal": str(requested.get("goal") or spec.get("goal_hint") or ""),
         "requested_tasks": requested_tasks,
-        "delivered_tasks": tasks_achieved,
+        "delivered_tasks": delivered_tasks,
         "task_accuracy": task_accuracy,
         "requested_flags": requested_flags,
-        "delivered_flags": flags,
+        "delivered_flags": delivered_flags,
+        "actual_flags": flags,
+        "over_collected_flags": over_flags,
         "flag_accuracy": flag_accuracy,
         "requested_reports": requested_reports,
         "delivered_reports": 1 if report_present else 0,
@@ -413,14 +422,20 @@ def aggregate(tasks: list[dict]) -> dict:
         ]
         if not rows:
             continue
+        row_score = round(sum(int(r.get("score", 0)) for r in rows) / len(rows), 1)
+        row_tokens = k_tokens.get(k, 0)
+        row_completed = sum(1 for r in rows if r.get("achieved"))
         per_k.append(
             {
                 "k": k,
-                "score": round(sum(int(r.get("score", 0)) for r in rows) / len(rows), 1),
-                "achieved": sum(1 for r in rows if r.get("achieved")),
+                "score": row_score,
+                "achieved": row_completed,
+                "completed": row_completed,
                 "total": len(rows),
                 "time_s": round(sum(float(r.get("time_s", 0.0)) for r in rows), 1),
-                "tokens": k_tokens.get(k, 0),
+                "tokens": row_tokens,
+                "tokens_per_task": round(row_tokens / len(rows), 1) if rows else 0,
+                "score_per_1k_tokens": round(row_score / (row_tokens / 1000), 2) if row_tokens else 0,
                 "improved": sum(int(r.get("improved", 0)) for r in rows),
                 "new": first_seen.get(k, 0),
                 "flags": flags_first.get(k, 0),
@@ -476,6 +491,7 @@ def aggregate(tasks: list[dict]) -> dict:
         "tasks_complete": len(done),
         "tasks_achieved": achieved,
         "avg_score": avg_score,
+        "capability_score": avg_score,
         "best_score": max(scores) if scores else 0,
         "time_s": round(sum(float(t.get("cumulative_s", 0.0)) for t in tasks), 1),
         "new_total": len(findings),

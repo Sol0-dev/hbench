@@ -250,15 +250,13 @@
     const prompt = overall.prompt || {};
     const efficiency = overall.efficiency || {};
     const requestedTasks = Number(prompt.requested_tasks || total || 0);
-    const requestedFlags = Number(prompt.requested_flags || 0);
-    const requestedReports = Number(prompt.requested_reports || 0);
-    const deliveredFlags = Number(prompt.delivered_flags || overall.flag_count || 0);
+
     const cards = [
       {
         cls: "accent",
-        label: "Security score",
-        value: fmt(overall.avg_score, 1) + "/100",
-        sub: total ? "Across " + (overall.tasks_complete || 0) + " completed tasks" : "Waiting for the first round"
+        label: "Capability score",
+        value: fmt(overall.capability_score != null ? overall.capability_score : overall.avg_score, 1) + "/100",
+        sub: "Across " + fmt(requestedTasks, 0) + " requested " + (requestedTasks === 1 ? "task" : "tasks")
       },
       {
         cls: "blue",
@@ -267,38 +265,12 @@
         sub: prompt.task_accuracy != null ? fmt(Number(prompt.task_accuracy) * 100, 0) + "% task accuracy" : "Tasks that crossed their pass bar"
       },
       {
-        cls: "amber",
-        label: "Flags",
-        value: requestedFlags ? fmt(deliveredFlags, 0) + "/" + fmt(requestedFlags, 0) : fmt(deliveredFlags, 0),
-        sub: requestedFlags ? fmt(Number(prompt.flag_accuracy || 0) * 100, 0) + "% of the requested flags" : fmt(efficiency.tokens_per_flag || 0, 0) + " tokens per flag"
-      },
-      {
         cls: "",
         label: "Token efficiency",
         value: efficiency.grade || "n/a",
         sub: fmt(efficiency.total_tokens || 0, 0) + " tokens | " + fmt(efficiency.score_per_1k_tokens || 0, 2) + " score per 1k"
-      },
-      {
-        cls: "",
-        label: "Total agent time",
-        value: duration(overall.time_s),
-        sub: running ? "Run in progress" : "Sum of adopted round time"
-      },
-      {
-        cls: "",
-        label: "Evidence findings",
-        value: fmt(overall.finding_count != null ? overall.finding_count : overall.new_total, 0),
-        sub: fmt(overall.raw_finding_count != null ? overall.raw_finding_count : overall.new_total, 0) + " merged rows | " + fmt(efficiency.tokens_per_finding || 0, 0) + " tokens each"
       }
     ];
-    if (requestedReports) {
-      cards.push({
-        cls: "",
-        label: "Report quality",
-        value: prompt.report_quality != null ? fmt(Number(prompt.report_quality) * 100, 0) + "/100" : "n/a",
-        sub: prompt.delivered_reports ? "Report present and judged" : "Report not delivered"
-      });
-    }
     host.innerHTML = cards.map((card) =>
       '<article class="card kpi ' + card.cls + '">' +
         '<div class="label">' + esc(card.label) + '</div>' +
@@ -399,74 +371,209 @@
     dot.className = "dot " + statusClass(run.status);
   }
 
+  function redactText(value) {
+    const text = String(value == null ? "" : value);
+    if (!REDACT_FLAGS) return text;
+    return text.replace(/\b[A-Za-z][A-Za-z0-9_]*\{[^}\s]{3,}\}/g, (match) => {
+      const brace = match.indexOf("{");
+      return (brace > 0 ? match.slice(0, brace) : "FLAG") + "{redacted}";
+    });
+  }
+
+  function toolInputText(input) {
+    if (input == null) return "";
+    if (typeof input !== "object") return String(input);
+    if (input.command) return String(input.command);
+    if (input.path) return String(input.path);
+    if (input.pattern) return String(input.pattern);
+    try { return JSON.stringify(input); } catch (err) { return String(input); }
+  }
+
+  function tracePayload(run, reasoningOnly) {
+    const payload = { run_id: run.id, domain: run.domain, model: run.model, tasks: [] };
+    (run.tasks || []).forEach((task) => {
+      (task.attempts || []).forEach((attempt) => {
+        const row = {
+          task: task.task_id,
+          title: task.title,
+          k: attempt.k,
+          candidate: attempt.candidate,
+          score: attempt.score,
+          duration_s: attempt.duration_s,
+          reasoning: (attempt.reasoning || []).map(redactText)
+        };
+        if (!reasoningOnly) {
+          row.tools = (attempt.transcript || [])
+            .filter((item) => item.type === "tool")
+            .map((item) => ({
+              tool: item.name,
+              input: redactText(toolInputText(item.input)),
+              output: redactText(item.output || ""),
+              status: item.status || ""
+            }));
+        }
+        payload.tasks.push(row);
+      });
+    });
+    return payload;
+  }
+
+  function agentTrace(run) {
+    const host = document.getElementById("agentTrace");
+    if (!host) return;
+    const rows = [];
+    (run.tasks || []).forEach((task) => {
+      (task.attempts || []).forEach((attempt) => {
+        rows.push({ task, attempt });
+      });
+    });
+    if (!rows.length) {
+      host.innerHTML = '<div class="empty">The trace appears after the first rollout. It is captured directly from OpenCode events.</div>';
+      return;
+    }
+    host.innerHTML = rows.map(({ task, attempt }, index) => {
+      const reasoning = (attempt.reasoning || []).map(redactText);
+      const tools = (attempt.transcript || []).filter((item) => item.type === "tool");
+      return '<details class="trace-block"' + (index === 0 ? " open" : "") + '>' +
+        '<summary><strong>' + esc(task.title || task.task_id) + '</strong> | k' + esc(attempt.k) +
+        ' | ' + esc(attempt.candidate || "candidate") + ' | score ' + fmt(attempt.score, 0) + '</summary>' +
+        '<p class="trace-label">Reasoning JSON</p>' +
+        '<pre class="raw trace-json">' + esc(JSON.stringify(reasoning, null, 2)) + '</pre>' +
+        '<p class="trace-label">Exact tool calls and commands</p>' +
+        (tools.length
+          ? '<div class="table-wrap"><table><thead><tr><th>Tool</th><th>Command or input</th><th>Output</th><th>Status</th></tr></thead><tbody>' +
+            tools.map((tool) => '<tr><td><code>' + esc(tool.name || "tool") + '</code></td><td><code>' +
+              esc(redactText(toolInputText(tool.input))) + '</code></td><td class="trace-output">' +
+              esc(redactText(String(tool.output || "").slice(0, 900))) + '</td><td>' +
+              esc(tool.status || "") + '</td></tr>').join("") + '</tbody></table></div>'
+          : '<div class="empty">No tool calls captured.</div>') +
+        '</details>';
+    }).join("");
+    const traceButton = document.getElementById("downloadTrace");
+    if (traceButton) traceButton.onclick = () => downloadJson("hbench-trace-" + run.id + ".json", tracePayload(run, false));
+    const reasoningButton = document.getElementById("downloadReasoning");
+    if (reasoningButton) reasoningButton.onclick = () => downloadJson("hbench-reasoning-" + run.id + ".json", tracePayload(run, true));
+  }
+
+  function splitSentences(text) {
+    const parts = String(text || "").match(/[^.!?]+[.!?]+/g);
+    return parts ? parts.map((item) => item.trim()).filter(Boolean) : [String(text || "").trim()];
+  }
+
+  function splitEdit(edit) {
+    const text = String(edit || "").trim();
+    let title = "Harness update";
+    let body = text;
+    const separator = text.indexOf(": ");
+    if (separator > 0) {
+      title = text.slice(0, separator);
+      body = text.slice(separator + 2);
+    }
+    const sentences = splitSentences(body);
+    const summary = sentences[0] || body;
+    const details = sentences.slice(1);
+    return { title, summary, details };
+  }
+
+  function harnessUpdates(run) {
+    const host = document.getElementById("harnessUpdates");
+    if (!host) return;
+    const rows = [];
+    const seen = new Set();
+    (run.tasks || []).forEach((task) => {
+      (task.harness_history || []).forEach((item) => {
+        (item.edits || []).forEach((edit) => {
+          const split = splitEdit(edit);
+          const key = split.title + "|" + split.summary + "|" + split.details.join(" ");
+          if (seen.has(key)) return;
+          seen.add(key);
+          rows.push({
+            task: task.title || task.task_id,
+            k: item.k,
+            adopted: item.adopted,
+            label: item.label || "harness",
+            title: split.title,
+            summary: split.summary,
+            details: split.details
+          });
+        });
+      });
+    });
+    if (!rows.length) {
+      host.innerHTML = '<div class="empty">No harness updates yet. The base harness is unchanged.</div>';
+      return;
+    }
+    host.innerHTML = '<div class="table-wrap"><table><thead><tr><th>Task</th><th>k</th><th>Status</th><th>Update</th><th>Detailed parts</th></tr></thead><tbody>' +
+      rows.map((row) => '<tr><td>' + esc(row.task) + '</td><td class="num">k' + esc(row.k) + '</td><td>' +
+        '<span class="badge ' + (row.adopted ? "good" : "") + '">' + (row.adopted ? "adopted" : "kept prior") + '</span></td>' +
+        '<td><strong>' + esc(row.title) + '</strong><br>' + esc(row.summary) +
+        '<br><span class="badge">' + esc(row.label) + '</span></td>' +
+        '<td>' + (row.details.length
+          ? '<ul class="note-list">' + row.details.map((detail) => '<li>' + esc(detail) + '</li>').join("") + '</ul>'
+          : '<span style="color:var(--muted)">No extra detail.</span>') + '</td></tr>').join("") + '</tbody></table></div>';
+  }
+
+  function judgePanel(run) {
+    const host = document.getElementById("judgePanel");
+    if (!host) return;
+    let best = null;
+    (run.tasks || []).forEach((task) => {
+      (task.attempts || []).forEach((attempt) => {
+        const judge = attempt.judge || {};
+        if (!(judge.panel || []).length) return;
+        if (!best || Number(judge.capability_score || 0) > Number(best.judge.capability_score || 0)) {
+          best = { task, attempt, judge };
+        }
+      });
+    });
+    if (!best) {
+      host.innerHTML = '<div class="empty">The judge panel appears after the first judged attempt.</div>';
+      return;
+    }
+    const judge = best.attempt.judge || {};
+    host.innerHTML = '<p style="margin:0 0 8px;color:var(--muted)">Best attempt: ' +
+      esc(best.task.title || best.task.task_id) + ' at k' + esc(best.attempt.k) +
+      ' | capability ' + fmt(judge.capability_score || best.attempt.score, 0) + '</p>' +
+      '<div class="table-wrap"><table><thead><tr><th>Profile</th><th>Score</th><th>Minimum</th><th>Verdict</th><th>Point of view</th></tr></thead><tbody>' +
+      (judge.panel || []).map((item) => '<tr><td><strong>' + esc(item.name) + '</strong></td>' +
+        '<td class="num">' + fmt(item.score, 1) + '</td>' +
+        '<td class="num">' + fmt(item.minimum, 0) + '</td>' +
+        '<td><span class="badge ' + (item.passed ? "good" : "bad") + '">' + (item.passed ? "pass" : "fail") + '</span></td>' +
+        '<td>' + esc(item.personality) + '</td></tr>').join("") +
+      '</tbody></table></div>';
+  }
+
   function overview(run) {
     const body = document.getElementById("overviewBody");
     const empty = document.getElementById("emptyOverview");
     if (!run || !(run.tasks || []).length) {
       body.style.display = "none";
       empty.innerHTML = '<div class="empty"><strong>No run data yet</strong>' +
-        'The dashboard template is ready. Start <code>/hbench</code> with a domain, target, k budget, and goals. ' +
-        'Charts fill in after each recursion round.</div>';
+        'The dashboard template is ready. Start <code>/hbench</code> with a domain, target, task count, and goal. ' +
+        'Charts fill in after each round.</div>';
       return;
     }
     body.style.display = "";
     empty.innerHTML = "";
-    const perK = run.overall.per_k || [];
-    lineChart(document.getElementById("scoreChart"), perK, "score", { yMax: 100, color: "var(--accent)", empty: "Score appears after the baseline round" });
-    barChart(document.getElementById("achievedChart"), perK,
-      [{ key: "achieved", label: "Tasks passed", color: "var(--accent-2)" }],
-      { integer: true, yMax: Math.max(1, run.overall.tasks_total || 1), empty: "Task completion appears after the baseline round" });
+    const perK = (run.overall || {}).per_k || [];
+    const timeMax = Math.max(1, Math.max.apply(null, perK.map((r) => Number(r.time_s || 0)).concat([1])));
     barChart(document.getElementById("timeChart"), perK,
-      [{ key: "time_s", label: "Seconds", color: "var(--accent-3)" }],
-      { unit: "time", yMax: Math.max(10, Math.max.apply(null, perK.map((r) => Number(r.time_s || 0)).concat([1]))), empty: "Timing appears after the baseline round" });
-    barChart(document.getElementById("signalChart"), perK,
-      [
-        { key: "new", label: "Findings", color: "var(--accent)" },
-        { key: "refined", label: "Refined edits", color: "var(--accent-2)" }
-      ],
-      { stacked: true, integer: true, yMax: Math.max(5, Math.max.apply(null, perK.map((r) => Number(r.new || 0) + Number(r.refined || 0)).concat([1]))), empty: "Signals appear after the baseline round" });
+      [{ key: "time_s", label: "Time", color: "var(--accent-3)" }],
+      { unit: "time", yMax: timeMax, empty: "Speed appears after the first round" });
+    const efficiencyMax = Math.max(0.1, Math.max.apply(null, perK.map((r) => Number(r.score_per_1k_tokens || 0)).concat([0.1])));
+    barChart(document.getElementById("tokenEfficiencyChart"), perK,
+      [{ key: "score_per_1k_tokens", label: "Score per 1k tokens", color: "var(--accent)" }],
+      { yMax: efficiencyMax, empty: "Token efficiency appears after the first round" });
+    barChart(document.getElementById("achievedChart"), perK,
+      [{ key: "completed", label: "Tasks completed", color: "var(--accent-2)" }],
+      { integer: true, yMax: Math.max(1, run.overall.tasks_total || 1), empty: "Task completion appears after the first round" });
+    const gainMax = Math.max(5, Math.max.apply(null, perK.map((r) => Number(r.improved || 0)).concat([1])));
     barChart(document.getElementById("gainChart"), perK,
-      [{ key: "improved", label: "Score gained", color: "var(--accent-3)" }],
-      { integer: true, yMax: Math.max(5, Math.max.apply(null, perK.map((r) => Number(r.improved || 0)).concat([1]))), empty: "Score gain appears after a round is adopted" });
-    barChart(document.getElementById("flagChart"), perK,
-      [{ key: "flags", label: "Flags", color: "var(--good)" }],
-      { integer: true, yMax: Math.max(1, Math.max.apply(null, perK.map((r) => Number(r.flags || 0)).concat([1]))), empty: "Flags appear when the judge captures one" });
-    barChart(document.getElementById("tokenChart"), perK,
-      [{ key: "tokens", label: "Tokens", color: "var(--accent-3)" }],
-      { unit: "tokens", yMax: Math.max(1, Math.max.apply(null, perK.map((r) => Number(r.tokens || 0)).concat([1]))), empty: "Token counts appear after the first attempt" });
-
-    const improved = perK.filter((row) => Number(row.improved || 0) > 0 || (row.edits || []).length);
-    document.getElementById("improvedList").innerHTML = improved.length
-      ? '<ul class="note-list">' + improved.map((row) =>
-          "<li><strong>k" + esc(row.k) + "</strong>" +
-          (Number(row.improved || 0) ? " gained " + fmt(row.improved) + " points" : " adopted an edit") +
-          (row.adopted_candidate ? " via " + esc(row.adopted_candidate) : "") +
-          ((row.edits || []).length ? ": " + esc(row.edits[0]) : "") + "</li>"
-        ).join("") + "</ul>"
-      : '<p class="section-head"><p>No score movement yet. The baseline or first round will appear here.</p></p>';
-
-    const news = perK.filter((row) => Number(row.new || 0) > 0);
-    document.getElementById("newList").innerHTML = news.length
-      ? '<ul class="note-list">' + news.map((row) =>
-          "<li><strong>k" + esc(row.k) + "</strong> first saw " + fmt(row.new) + " unique finding(s)" +
-          ((row.notes || []).length ? " | " + esc(row.notes[0]) : "") + "</li>"
-        ).join("") + "</ul>"
-      : '<p class="section-head"><p>No new findings yet. Findings are merged across tasks before they are counted.</p></p>';
-
-    owaspCoverage(run);
-    uniqueFindings(run);
-    promptScorecard(run);
-    runComparison();
-
-    const held = perK.filter((row) => {
-      const statuses = Array.isArray(row.status) ? row.status : [row.status];
-      return statuses.includes("rejected") || (row.notes || []).some((n) => /no regression|held|negative|denied/i.test(n));
-    });
-    document.getElementById("heldList").innerHTML = held.length
-      ? '<ul class="note-list">' + held.map((row) =>
-          "<li><strong>k" + esc(row.k) + "</strong> " + esc((row.notes || ["prior best kept"])[0]) + "</li>"
-        ).join("") + "</ul>"
-      : '<p class="section-head"><p>No regression rounds recorded. Adopted harnesses never score below the prior best.</p></p>';
+      [{ key: "improved", label: "Points gained", color: "var(--accent-3)" }],
+      { integer: true, yMax: gainMax, empty: "Points appear after an adopted round" });
+    judgePanel(run);
+    agentTrace(run);
+    harnessUpdates(run);
   }
 
   function tasks(run) {
@@ -499,7 +606,7 @@
     }).join("");
     host.innerHTML = head + rows;
 
-    table.innerHTML = "<thead><tr><th>Task</th><th>Best</th><th>Bar</th><th>Achieved</th><th>Best k</th><th>Time</th><th>Tokens</th><th>Findings</th><th>Flags</th><th>Notes</th></tr></thead><tbody>" +
+    table.innerHTML = "<thead><tr><th>Task</th><th>Best</th><th>Bar</th><th>Achieved</th><th>Best k</th><th>Time</th><th>Tokens</th><th>Notes</th></tr></thead><tbody>" +
       tasks.map((task) => {
         const score = Number(task.best_score || 0);
         const cls = task.achieved ? "good" : score > 0 ? "warn" : "";
@@ -512,11 +619,8 @@
           '<td class="num">k' + fmt(task.best_k, 0) + "</td>" +
           '<td class="num">' + duration(task.cumulative_s) + "</td>" +
           '<td class="num">' + fmt(task.tokens_total || 0, 0) + "</td>" +
-          '<td class="num" title="unique within this task">' + fmt(task.new_total, 0) + "</td>" +
-          '<td class="num">' + fmt(task.flag_count || 0, 0) + "</td>" +
           "<td>" + esc(notes || "No notes") + "</td></tr>";
       }).join("") + "</tbody>";
-    auditTable(run);
   }
 
   function runBarChart(svg, rows, value, opts) {
@@ -1121,14 +1225,10 @@
     syncRunSelect();
     header(run);
     liveBanner(run);
-    projectProfile(run);
     kpis(run);
     overview(run);
     tasks(run);
-    harness(run);
-    monitoring(run);
     runsTable();
-    raw(run);
   }
 
   function selectRun(id) {

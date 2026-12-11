@@ -110,7 +110,7 @@ class JudgeTests(unittest.TestCase):
             result = judge_workspace(ws, task, standard=standards.LLM_2025)
             self.assertTrue(result.achieved, result.to_dict())
             self.assertEqual(result.owasp.get("LLM01"), 1)
-            self.assertIn("LLM01", result.notes[-1] if result.notes else "")
+            self.assertTrue(any("LLM01" in note for note in result.notes))
 
 
 if __name__ == "__main__":

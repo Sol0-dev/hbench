@@ -85,7 +85,7 @@ can ask for flags, a report, or a specific security objective.
 
 ## What a run measures
 
-- Security quality score from the strict judge.
+- Capability score from the strict parallel judge panel.
 - Prompt scorecard: requested tasks, flags, and reports versus delivered.
 - Task accuracy, flag accuracy, report accuracy, and report quality.
 - Unique findings, merged finding rows, and unique flags.
@@ -94,9 +94,21 @@ can ask for flags, a report, or a specific security objective.
 - Time per round and total agent time.
 - OWASP distribution for the selected security standard.
 
-The security score and the token efficiency are separate metrics. A fast run
-that delivers weak evidence does not get a better security score. A high score
-with a huge token bill does not get a better efficiency grade.
+The capability score is the weighted result of five strict judge profiles:
+
+- Evidence auditor: no raw file, no proof.
+- Reproducibility auditor: if it cannot be repeated, it did not happen.
+- Standards auditor: the finding must map to the selected standard.
+- Impact auditor: a harmless observation is not a finding.
+- Skeptic: assume the claim is false until the weakest check passes.
+
+A task stops as soon as the requested count is reached. The run does not keep
+collecting extra flags or extra tasks after the exact amount. The next task
+starts after that.
+
+The capability score and the token efficiency are separate metrics. A fast run
+that delivers weak evidence does not get a better capability score. A high
+score with a huge token bill does not get a better efficiency grade.
 
 ## Harness2 loop
 
@@ -153,13 +165,24 @@ Every run starts the dashboard and a Cloudflare quick tunnel with a random
 `trycloudflare.com` URL unless `--no-tunnel` is set. The dashboard polls live
 and updates without a manual reload.
 
-Tabs: Overview, Tasks, Harness, Monitoring, All runs, Raw data.
+Tabs: Overview, Tasks, All runs.
 
-The overview shows the score, prompt scorecard, flags, token efficiency, time,
-per-round charts, token charts, global run comparison, OWASP or delivery
-distribution, and the merged findings table. The All runs page has pause,
-continue, stop, complete, delete, delete selected, delete completed, and stop
-all controls.
+The overview shows the capability score, requested tasks, flags, token
+efficiency, and four charts:
+
+- Speed per k.
+- Token efficiency per k.
+- Tasks completed per k.
+- Points gained by the adopted round per k.
+
+It also shows the agent trace and the self-changes:
+
+- Agent trace: chain of thought JSON captured from OpenCode plus the exact
+  commands and tool calls used during each task.
+- Harness updates: the specific changes the agent made to its own harness, with a title, a short summary, and the detailed parts of the change.
+
+The All runs page has pause, continue, stop, complete, delete, delete selected,
+delete completed, and stop all controls.
 
 Admin actions require a localhost admin cookie and a JSON POST. Tunnel viewers
 are read only. The server exposes only `/index.html` and `/dashboard.json`.

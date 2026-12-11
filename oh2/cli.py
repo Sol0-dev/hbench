@@ -682,6 +682,15 @@ def _run_from_args(args, intent: str) -> int:
             data=event,
         )
 
+    requested = spec.get("requested") or {}
+    requested_flags = int(requested.get("flags") or 0)
+    flag_tasks = [item for item in tasks if item.kind == "flag"]
+    flag_targets: dict[str, int] = {}
+    if requested_flags and flag_tasks:
+        base_target, remainder = divmod(requested_flags, len(flag_tasks))
+        for flag_index, flag_task in enumerate(flag_tasks):
+            flag_targets[flag_task.id] = base_target + (1 if flag_index < remainder else 0)
+
     try:
         for index, task in enumerate(tasks, 1):
             def _task_paused():
@@ -816,6 +825,7 @@ def _run_from_args(args, intent: str) -> int:
                     standard=standard,
                     persist=persist,
                     other_runs_text=other_runs_text,
+                    flag_target=flag_targets.get(task.id, 0),
                     on_round=on_round,
                     emit=emit_event,
                     library=library,

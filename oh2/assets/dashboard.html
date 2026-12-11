@@ -21,10 +21,7 @@
       <nav class="nav" role="tablist" aria-label="Dashboard sections">
         <button class="tab nav-item" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" data-tab="overview"><span class="nav-ico">01</span> Overview</button>
         <button class="tab nav-item" role="tab" id="tab-tasks" aria-controls="panel-tasks" aria-selected="false" data-tab="tasks"><span class="nav-ico">02</span> Tasks</button>
-        <button class="tab nav-item" role="tab" id="tab-harness" aria-controls="panel-harness" aria-selected="false" data-tab="harness"><span class="nav-ico">03</span> Harness</button>
-        <button class="tab nav-item" role="tab" id="tab-monitoring" aria-controls="panel-monitoring" aria-selected="false" data-tab="monitoring"><span class="nav-ico">04</span> Monitoring</button>
-        <button class="tab nav-item" role="tab" id="tab-runs" aria-controls="panel-runs" aria-selected="false" data-tab="runs"><span class="nav-ico">05</span> All runs</button>
-        <button class="tab nav-item" role="tab" id="tab-data" aria-controls="panel-data" aria-selected="false" data-tab="data"><span class="nav-ico">06</span> Raw data</button>
+        <button class="tab nav-item" role="tab" id="tab-runs" aria-controls="panel-runs" aria-selected="false" data-tab="runs"><span class="nav-ico">03</span> All runs</button>
       </nav>
 
       <div class="rail-card" id="railStats">
@@ -43,14 +40,12 @@
       <header class="topbar">
         <div class="topbar-title">
           <h1 id="runTitle">Benchmark dashboard</h1>
-          <p id="runSub">Runs, goals, and harness refinements in one place.</p>
+          <p id="runSub">Capability, speed, tokens, and the agent trace in one place.</p>
         </div>
         <div class="topbar-actions">
           <label class="sr-only" for="runSelect">Select run</label>
           <select id="runSelect" class="select" aria-label="Select run"></select>
           <button class="btn" id="liveToggle" type="button" aria-pressed="false">Live</button>
-          <button class="btn" id="downloadMonitoringTop" type="button">Monitoring JSON</button>
-          <button class="btn" id="downloadReasoningTop" type="button">Reasoning JSON</button>
           <button class="btn icon" id="themeBtn" type="button" aria-label="Toggle color theme">Theme</button>
           <button class="btn icon" id="reloadBtn" type="button" aria-label="Reload dashboard">Reload</button>
         </div>
@@ -59,7 +54,6 @@
 
       <main class="content">
         <div id="liveBanner"></div>
-        <section class="card" id="profileCard"></section>
         <section class="grid kpis" id="kpis" aria-label="Key metrics"></section>
 
         <section class="panel" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview">
@@ -67,78 +61,40 @@
           <div id="overviewBody">
             <div class="grid charts">
               <div class="card chart-card">
-                <div class="section-head"><h3>Score by k</h3><p>Best adopted score after each recursion round</p></div>
-                <svg id="scoreChart" class="chart" role="img" aria-label="Score by k"></svg>
+                <div class="section-head"><h3>Speed per k</h3><p>Wall time for each measured round</p></div>
+                <svg id="timeChart" class="chart" role="img" aria-label="Speed per k"></svg>
               </div>
               <div class="card chart-card">
-                <div class="section-head"><h3>Goals achieved by k</h3><p>Tasks that crossed their pass bar</p></div>
-                <svg id="achievedChart" class="chart" role="img" aria-label="Goals achieved by k"></svg>
+                <div class="section-head"><h3>Token efficiency per k</h3><p>Score per 1k tokens. Higher is better.</p></div>
+                <svg id="tokenEfficiencyChart" class="chart" role="img" aria-label="Token efficiency per k"></svg>
               </div>
               <div class="card chart-card">
-                <div class="section-head"><h3>Time per k</h3><p>Wall clock for the adopted probe</p></div>
-                <svg id="timeChart" class="chart" role="img" aria-label="Time per k"></svg>
+                <div class="section-head"><h3>Tasks completed per k</h3><p>Tasks that passed their bar</p></div>
+                <svg id="achievedChart" class="chart" role="img" aria-label="Tasks completed per k"></svg>
               </div>
               <div class="card chart-card">
-                <div class="section-head"><h3>Findings, refinements, score gain</h3><p>Signals produced by each round</p></div>
-                <svg id="signalChart" class="chart" role="img" aria-label="New refined improved by k"></svg>
-              </div>
-              <div class="card chart-card">
-                <div class="section-head"><h3>Score gain by k</h3><p>Points gained by the adopted round</p></div>
-                <svg id="gainChart" class="chart" role="img" aria-label="Score gain by k"></svg>
-              </div>
-              <div class="card chart-card">
-                <div class="section-head"><h3>Flags by k</h3><p>New unique flags first seen in each round</p></div>
-                <svg id="flagChart" class="chart" role="img" aria-label="Flags by k"></svg>
-              </div>
-              <div class="card chart-card">
-                <div class="section-head"><h3>Tokens by k</h3><p>Token cost of each measured round</p></div>
-                <svg id="tokenChart" class="chart" role="img" aria-label="Tokens by k"></svg>
+                <div class="section-head"><h3>Points gained per k</h3><p>Points gained by the adopted round</p></div>
+                <svg id="gainChart" class="chart" role="img" aria-label="Points gained per k"></svg>
               </div>
             </div>
 
             <div class="card section-card">
-              <div class="section-head"><h3>Prompt scorecard</h3><p>What the prompt asked for, what the run delivered, and the token cost</p></div>
-              <div id="promptScorecard"></div>
+              <div class="section-head"><h3>Judge panel</h3><p>Five strict profiles define the capability score</p></div>
+              <div id="judgePanel"></div>
             </div>
 
             <div class="card section-card">
-              <div class="section-head"><h3>Global run comparison</h3><p>Every benchmark in this runs directory, not one page per bench</p></div>
-              <div class="grid charts">
-                <div><div class="section-head"><h3>Score by run</h3><p>Average best score</p></div><svg id="runScoreChart" class="chart" role="img" aria-label="Score by run"></svg></div>
-                <div><div class="section-head"><h3>Goals by run</h3><p>Achieved tasks</p></div><svg id="runGoalChart" class="chart" role="img" aria-label="Goals by run"></svg></div>
-                <div><div class="section-head"><h3>Time by run</h3><p>Total agent time</p></div><svg id="runTimeChart" class="chart" role="img" aria-label="Time by run"></svg></div>
-                <div><div class="section-head"><h3>Findings by run</h3><p>Evidence backed findings, raw rows shown in the overview</p></div><svg id="runNewChart" class="chart" role="img" aria-label="Evidence findings by run"></svg></div>
-                <div><div class="section-head"><h3>Tokens by run</h3><p>Lower is better for the same delivered result</p></div><svg id="runTokenChart" class="chart" role="img" aria-label="Tokens by run"></svg></div>
+              <div class="section-head"><h3>Agent trace</h3><p>Chain of thought JSON and exact tool calls captured from OpenCode during the task</p></div>
+              <div class="toolbar">
+                <button class="btn" type="button" id="downloadTrace">Download trace JSON</button>
+                <button class="btn" type="button" id="downloadReasoning">Download reasoning JSON</button>
               </div>
+              <div id="agentTrace"></div>
             </div>
 
             <div class="card section-card">
-              <div class="section-head"><h3>OWASP coverage</h3><p>Evidence backed findings mapped to the standard selected for this run</p></div>
-              <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap">
-                <svg id="owaspDonut" width="150" height="150" role="img" aria-label="OWASP category distribution"></svg>
-                <div id="owaspCoverage" style="flex:1"></div>
-              </div>
-            </div>
-
-            <div class="card section-card">
-              <div class="section-head"><h3>Evidence findings</h3><p>Merged across tasks by endpoint, OWASP category, title signature, and captured flag</p></div>
-              <div id="flagSummary" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"></div>
-              <div class="table-wrap"><table id="uniqueFindings"></table></div>
-            </div>
-
-            <div class="grid signals">
-              <div class="card">
-                <div class="section-head"><h3>What improved</h3><p>Score movement and adopted edits</p></div>
-                <div id="improvedList"></div>
-              </div>
-              <div class="card">
-                <div class="section-head"><h3>Findings</h3><p>New unique findings first seen in each round</p></div>
-                <div id="newList"></div>
-              </div>
-              <div class="card">
-                <div class="section-head"><h3>What held</h3><p>Negative results and no-regression rounds</p></div>
-                <div id="heldList"></div>
-              </div>
+              <div class="section-head"><h3>Harness updates</h3><p>Specific changes the agent made to its own harness, with detail and how to apply them</p></div>
+              <div id="harnessUpdates"></div>
             </div>
           </div>
         </section>
@@ -149,55 +105,16 @@
             <div class="table-wrap"><div id="heatmap"></div></div>
           </div>
           <div class="card section-card">
-            <div class="section-head"><h3>Task detail</h3><p>Per goal achievement, speed, and evidence notes</p></div>
+            <div class="section-head"><h3>Task detail</h3><p>Capability, speed, tokens, and the exact count for each task</p></div>
             <div class="table-wrap"><table id="taskTable"></table></div>
-          </div>
-          <div class="card section-card">
-            <div class="section-head"><h3>Evidence audit</h3><p>Strict per task checks. A low quality finding does not count as proof. The overview shows the deduplicated count.</p></div>
-            <div class="table-wrap"><table id="auditTable"></table></div>
-          </div>
-        </section>
-
-        <section class="panel" id="panel-harness" role="tabpanel" aria-labelledby="tab-harness" hidden>
-          <div class="card">
-            <div class="section-head"><h3>Harness timeline</h3><p>Propose, probe, and compose decisions by k</p></div>
-            <div id="harnessTimeline" class="timeline"></div>
-          </div>
-          <div class="card section-card">
-            <div class="section-head"><h3>Adopted lessons</h3><p>What the harness learned during this run</p></div>
-            <div id="lessonList"></div>
-          </div>
-        </section>
-
-        <section class="panel" id="panel-monitoring" role="tabpanel" aria-labelledby="tab-monitoring" hidden>
-          <div class="card">
-            <div class="section-head"><h3>Run monitoring</h3><p>Live step ledger, model reasoning, and downloadable JSON</p></div>
-            <div class="toolbar">
-              <button class="btn" type="button" id="downloadMonitoring">Download monitoring JSON</button>
-              <button class="btn" type="button" id="downloadReasoning">Download reasoning JSON</button>
-            </div>
-            <div id="mcpStatus"></div>
-            <div class="timeline" id="reasoningTimeline"></div>
-          </div>
-          <div class="card section-card" id="visibilityCard"></div>
-          <div class="card section-card">
-            <div class="section-head"><h3>Step ledger</h3><p>Every benchmark command and decision recorded for this run</p></div>
-            <div class="table-wrap"><table id="ledgerTable"></table></div>
           </div>
         </section>
 
         <section class="panel" id="panel-runs" role="tabpanel" aria-labelledby="tab-runs" hidden>
           <div class="card">
-            <div class="section-head"><h3>Every run</h3><p>Compare models, domains, targets, and k budgets across runs. Delete is localhost only.</p></div>
+            <div class="section-head"><h3>Every run</h3><p>Compare models, domains, targets, and k budgets. Delete is localhost only.</p></div>
             <div class="toolbar"><button class="btn danger" type="button" id="stopAllRuns">Stop all runs</button> <button class="btn danger" type="button" id="deleteSelected">Delete selected runs</button> <button class="btn danger" type="button" id="deleteCompleted">Delete completed runs</button></div>
             <div class="table-wrap"><table id="runsTable"></table></div>
-          </div>
-        </section>
-
-        <section class="panel" id="panel-data" role="tabpanel" aria-labelledby="tab-data" hidden>
-          <div class="card">
-            <div class="section-head"><h3>Raw data</h3><p>Everything shown above, as JSON.</p></div>
-            <pre class="raw" id="rawData"></pre>
           </div>
         </section>
 

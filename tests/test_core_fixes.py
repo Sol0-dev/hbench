@@ -86,7 +86,7 @@ class CoreFixTests(unittest.TestCase):
         self.assertEqual(scorecard["delivered_flags"], 1)
         self.assertEqual(scorecard["requested_flags"], 5)
         self.assertEqual(scorecard["flag_accuracy"], 0.2)
-        self.assertEqual(scorecard["task_accuracy"], 1.0)
+        self.assertEqual(scorecard["task_accuracy"], 0.2)
 
     def test_docs_are_minimal_and_use_plain_hyphens(self) -> None:
         root = Path(__file__).resolve().parents[1]
@@ -100,7 +100,7 @@ class CoreFixTests(unittest.TestCase):
             self.assertNotIn("\u2014", text, str(path))
             self.assertNotIn("\u2013", text, str(path))
         self.assertFalse((root / "QUICKSTART.md").exists())
-        self.assertLess(len((root / "README.md").read_text(encoding="utf-8").splitlines()), 260)
+        self.assertLess(len((root / "README.md").read_text(encoding="utf-8").splitlines()), 280)
 
     def test_generated_assets_reach_every_candidate(self) -> None:
         from oh2.harness import build_base, propose

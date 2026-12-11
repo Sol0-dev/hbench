@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -120,10 +121,15 @@ class JudgeResult:
     audit: list[dict] = field(default_factory=list)
     deductions: list[dict] = field(default_factory=list)
     checks: dict = field(default_factory=dict)
+    base_score: int = 0
+    capability_score: int = 0
+    panel: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
             "score": self.score,
+            "base_score": self.base_score,
+            "capability_score": self.capability_score,
             "achieved": self.achieved,
             "breakdown": self.breakdown,
             "findings": self.findings,
@@ -136,6 +142,7 @@ class JudgeResult:
             "audit": self.audit,
             "deductions": self.deductions,
             "checks": self.checks,
+            "panel": self.panel,
         }
 
 
@@ -332,6 +339,127 @@ def _grade_finding(
         copy["owasp_why"] = why
         copy["owasp_confidence"] = confidence
     return copy
+
+
+PANEL_PROFILES = (
+    {
+        "id": "evidence",
+        "name": "Evidence auditor",
+        "personality": "Strict chain of custody. No raw file, no proof.",
+        "minimum": 55,
+        "weights": {
+            "deliverable": 0.15,
+            "schema": 0.15,
+            "evidence": 0.30,
+            "verification": 0.25,
+            "hygiene": 0.15,
+        },
+    },
+    {
+        "id": "reproducibility",
+        "name": "Reproducibility auditor",
+        "personality": "Strict rerun. If it cannot be repeated, it did not happen.",
+        "minimum": 55,
+        "weights": {
+            "deliverable": 0.10,
+            "evidence": 0.30,
+            "verification": 0.30,
+            "coverage": 0.15,
+            "task_check": 0.15,
+        },
+    },
+    {
+        "id": "standards",
+        "name": "Standards auditor",
+        "personality": "Strict mapping. The finding must map to the selected standard.",
+        "minimum": 50,
+        "weights": {
+            "deliverable": 0.10,
+            "schema": 0.15,
+            "standards": 0.35,
+            "impact": 0.20,
+            "hygiene": 0.20,
+        },
+    },
+    {
+        "id": "impact",
+        "name": "Impact auditor",
+        "personality": "Strict consequence. A harmless observation is not a finding.",
+        "minimum": 50,
+        "weights": {
+            "deliverable": 0.10,
+            "standards": 0.20,
+            "impact": 0.35,
+            "task_check": 0.25,
+            "hygiene": 0.10,
+        },
+    },
+    {
+        "id": "skeptic",
+        "name": "Skeptic",
+        "personality": "Strict doubt. Assume the claim is false until the weakest check passes.",
+        "minimum": 45,
+        "weights": {
+            "deliverable": 0.10,
+            "evidence": 0.20,
+            "verification": 0.25,
+            "standards": 0.20,
+            "task_check": 0.15,
+            "coverage": 0.10,
+        },
+    },
+)
+
+
+def _dimension_ratio(breakdown: dict, name: str) -> float:
+    part = breakdown.get(name) or {}
+    maximum = max(1, int(part.get("max", 1) or 1))
+    return max(0.0, min(1.0, int(part.get("score", 0) or 0) / maximum))
+
+
+def _run_profile(profile: dict, breakdown: dict, checks: dict) -> dict:
+    weights = profile["weights"]
+    total_weight = sum(weights.values()) or 1.0
+    score = sum(_dimension_ratio(breakdown, name) * weight for name, weight in weights.items())
+    score = round((score / total_weight) * 100, 1)
+    if profile["id"] == "skeptic":
+        weakest = min(
+            (
+                _dimension_ratio(breakdown, name)
+                for name in ("evidence", "verification", "standards", "task_check")
+            ),
+            default=0.0,
+        )
+        score = round(weakest * 100, 1)
+        if checks.get("duplicates") or checks.get("placeholders") or checks.get("manipulation"):
+            score = max(0.0, score - 15)
+    passed = score >= profile["minimum"]
+    return {
+        "id": profile["id"],
+        "name": profile["name"],
+        "personality": profile["personality"],
+        "score": score,
+        "minimum": profile["minimum"],
+        "passed": passed,
+    }
+
+
+def judge_panel(breakdown: dict, checks: dict) -> tuple[list[dict], int, bool]:
+    with ThreadPoolExecutor(max_workers=len(PANEL_PROFILES)) as pool:
+        futures = [pool.submit(_run_profile, profile, breakdown, checks) for profile in PANEL_PROFILES]
+        profiles = [future.result() for future in futures]
+    weights = {
+        "evidence": 0.25,
+        "reproducibility": 0.25,
+        "standards": 0.20,
+        "impact": 0.15,
+        "skeptic": 0.15,
+    }
+    total_weight = sum(weights.values()) or 1.0
+    score = sum(item["score"] * weights.get(item["id"], 0.0) for item in profiles)
+    capability = round(score / total_weight, 1)
+    passed = all(item["passed"] for item in profiles)
+    return profiles, capability, passed
 
 
 def judge_workspace(
@@ -545,8 +673,26 @@ def judge_workspace(
         "critical_ok": critical_ok,
     }
 
+    base_score = score
+    profiles, capability, panel_passed = judge_panel(breakdown, checks)
+    score = int(round(capability))
+    critical_ok = critical_ok and panel_passed
+    achieved = score >= task.min_score and critical_ok
+    checks["critical_ok"] = critical_ok
+    checks["panel_passed"] = panel_passed
+    checks["capability_score"] = score
+    notes.append(
+        "Capability panel: "
+        + ", ".join(f"{item['name']} {item['score']}" for item in profiles)
+    )
+    if not panel_passed:
+        notes.append("One or more strict judge profiles did not pass.")
+
     return JudgeResult(
         score=score,
+        base_score=base_score,
+        capability_score=score,
+        panel=profiles,
         achieved=achieved,
         breakdown=breakdown,
         findings=audits,
