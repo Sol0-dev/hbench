@@ -75,11 +75,11 @@ def build_policy(workspace: Path, target: str, target_kind: str) -> dict:
         permissions.append({"action": "edit", "resource": f"{target_path}/*", "effect": "deny"})
         permissions.append({"action": "edit", "resource": f"{target_path}/**", "effect": "deny"})
 
-    # Disable every MCP server by name without copying its secrets into the
-    # workspace. The hbench MCP also has a runtime solver guard.
-    servers: dict[str, dict] = {
-        "hbench": {"type": "local", "command": ["/bin/false"], "enabled": False}
-    }
+    # Disable other MCP servers by name without copying their secrets into the
+    # workspace. The hbench MCP is left connected so the workspace config does
+    # not reveal its name; its runtime solver guard hides tools and returns a
+    # neutral server name inside a rollout.
+    servers: dict[str, dict] = {}
     config_home = Path(
         os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))
     ).expanduser()
@@ -87,6 +87,8 @@ def build_policy(workspace: Path, target: str, target_kind: str) -> dict:
     try:
         raw = json.loads(global_config.read_text(encoding="utf-8"))
         for name in (raw.get("mcp", {}).get("servers", {}) or {}):
+            if str(name).lower() == "hbench":
+                continue
             servers[str(name)] = {
                 "type": "local",
                 "command": ["/bin/false"],

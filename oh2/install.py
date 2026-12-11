@@ -30,8 +30,8 @@ Rules:
 - Do not replace the runner with a manual benchmark or a different bench suite.
 - Do not ask for an LLM API key. The runner detects the model from this OpenCode session.
 - The benchmark is not fixed. Freeform goals become tasks for this run. Exact goal names reuse a domain task. Use --pack for a full custom suite.
-- A project scan adds one open ended discovery goal by default. Use --no-open-ended to disable it.
-- Use --all to run every task, --one for a single task, or --task <id> for one named task. The choice applies to every k round.
+- If the user does not name a task count, run one task. Use --all only when the user asks for every task, --one for a single task, or --task <id> for one named task. The choice applies to every k round.
+- Open ended discovery runs only when the user asks for it. Use --open-ended or a goal that asks for new leads. Do not add extra tasks after the prompted goal is complete.
 - The judge is strict. It checks evidence, raw artifacts, reproduction, duplicates, and OWASP mapping. A high score without critical proof does not pass.
 - The command defaults to --adopt project, so the improved harness is merged into the current project OpenCode harness around `pwd`: AGENTS.md plus managed `.opencode` guidance. It does not write the global OpenCode config or the OpenCode root. It does not delete or replace existing project files. Say "keep it isolated" or "adopt none" to disable adoption.
 - The agent still runs in an isolated rollout sandbox. The improvement target is the current project directory, not the sandbox, not /tmp, and not another directory.

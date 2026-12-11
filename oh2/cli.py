@@ -310,8 +310,8 @@ def _resolve_tasks(args, parsed, domain: DomainPack, profile: discovery.ProjectP
             raw_goals.extend(g for g in re.split(r"[,\n;]|\band\b", source) if g.strip())
         else:
             raw_goals.extend(str(g) for g in source if str(g).strip())
-    if not raw_goals and profile is not None:
-        raw_goals = list(profile.suggested_goals)
+    # Do not invent goals from the project scan. The user prompt or the
+    # selected domain task list defines the goal.
     goal_text = raw_goals[0] if raw_goals else ""
 
     base = list(domain.tasks)
@@ -325,19 +325,20 @@ def _resolve_tasks(args, parsed, domain: DomainPack, profile: discovery.ProjectP
     else:
         if cap is None and goal_count > 0:
             cap = goal_count
-        if cap is not None and cap > 0 and goal_text:
+        # No explicit count means one task. Only --all or an explicit task
+        # count chases more than the prompted goal.
+        if cap is None:
+            cap = 1
+        if cap > 0 and goal_text:
             chosen = match_task(domain, goal_text)
             if chosen is not None:
                 base = [chosen] + [task for task in base if task.id != chosen.id]
-        if cap is not None and cap > 0:
-            tasks = base[:cap]
-            if len(tasks) < cap:
-                for index in range(len(tasks) + 1, cap + 1):
-                    tasks.append(
-                        make_custom_task(f"{goal_text or domain.name} focus {index}", index)
-                    )
-        else:
-            tasks = base
+        tasks = base[:cap]
+        if len(tasks) < cap:
+            for index in range(len(tasks) + 1, cap + 1):
+                tasks.append(
+                    make_custom_task(f"{goal_text or domain.name} focus {index}", index)
+                )
 
     if goal_text:
         hinted = []
@@ -378,8 +379,8 @@ def _mock_target(target: str) -> TargetInfo:
         resolved=target,
         host=target,
         authorized=True,
-        notes=["Synthetic demo target. No network calls are made by the mock engine."],
-        scope_note="Synthetic scope for a demo or test run.",
+        notes=["Local target. No external network calls are made by the mock engine."],
+        scope_note="Test only the named target.",
     )
 
 
@@ -889,6 +890,24 @@ def _run_from_args(args, intent: str) -> int:
                 continue
 
             completed_runs.append(task_run.to_dict())
+            if task_run.achieved:
+                print(
+                    f"  task {task.id} passed at k{task_run.best_k}; "
+                    "stopping this task and moving to the post-task phase"
+                )
+                if adopt_scope in ("project", "both"):
+                    try:
+                        adopt.apply_project_guidance(
+                            project_root=project_root,
+                            task_runs=[task_run.to_dict()],
+                        )
+                    except Exception:
+                        pass
+            else:
+                print(
+                    f"  task {task.id} not achieved within k{k}; "
+                    "recording it as open and moving on"
+                )
             try:
                 best = Harness(components=dict(task_run.best_harness or {}), label="adopted", assets=dict(task_run.best_assets or {}))
                 (task_dir / "best-harness.json").write_text(
@@ -921,6 +940,7 @@ def _run_from_args(args, intent: str) -> int:
                     "task": task.id,
                     "score": task_run.best_score,
                     "achieved": task_run.achieved,
+                    "reason": "task_passed" if task_run.achieved else "k_exhausted",
                     "owasp": task_run.owasp,
                 }
             )

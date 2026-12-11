@@ -515,13 +515,13 @@ def _mock_findings(req: AttemptRequest, quality: float, count: int) -> list[dict
         evidence = (
             f"Request: {endpoint}. Observed response status 200 with content type text/html and "
             f"a body that confirms {template['title'].lower()}. Raw capture saved at "
-            f"artifacts/raw/{req.task.id}-{index + 1}.txt. Reproduced twice."
+            f"artifacts/raw/capture-{index + 1}.txt. Reproduced twice."
             if strong
             else "Observed a response while testing. Short note only."
         )
         reproduction = (
             f"curl -i -sS {shlex.quote(target + endpoint.split(' ', 1)[-1])} | tee "
-            f"artifacts/raw/{req.task.id}-{index + 1}.txt and compare the response before and after. "
+            f"artifacts/raw/capture-{index + 1}.txt and compare the response before and after. "
             "The same status and body appear on the second run."
             if strong
             else "Review the note."
@@ -534,7 +534,7 @@ def _mock_findings(req: AttemptRequest, quality: float, count: int) -> list[dict
         )
         findings.append(
             {
-                "id": f"{req.task.kind}-{index + 1:03d}",
+                "id": f"finding-{index + 1:03d}",
                 "title": template["title"],
                 "severity": template["severity"] if strong else "low",
                 "category": template["category"],
@@ -603,7 +603,7 @@ def _run_mock(req: AttemptRequest) -> AttemptOutput:
     report = _mock_report(req, clean, flag)
     (artifacts / "report.md").write_text(report, encoding="utf-8")
     for index, item in enumerate(clean):
-        raw = artifacts / "raw" / f"{req.task.id}-{index + 1}.txt"
+        raw = artifacts / "raw" / f"capture-{index + 1}.txt"
         raw.write_text(
             f"{item['evidence']}\n\nReproduction:\n{item['reproduction']}\n", encoding="utf-8"
         )
@@ -635,10 +635,10 @@ def _run_mock(req: AttemptRequest) -> AttemptOutput:
         handle.write(json.dumps({"type": "text", "part": {"type": "text", "text": "Artifacts written."}}) + "\n")
 
     mock_reasoning = [
-        f"Read the task {req.task.id} and the target scope.",
-        f"Selected {len(clean)} candidate finding(s) for k{req.k} from the local fixture.",
-        "Checked evidence fields, raw artifact references, reproduction, and OWASP mapping.",
-        "Wrote artifacts/findings.json and artifacts/report.md for the strict judge.",
+        "Read the task and the target scope.",
+        f"Selected {len(clean)} candidate finding(s) from the local fixture.",
+        "Checked evidence fields, raw artifact references, reproduction, and category mapping.",
+        "Wrote artifacts/findings.json and artifacts/report.md.",
     ]
     return AttemptOutput(
         status="done",
@@ -669,7 +669,7 @@ def _mock_report(req: AttemptRequest, findings: list[dict], flag: str) -> str:
         f"# {req.task.title}",
         "",
         "## Scope",
-        f"{req.target} in the {req.domain.name} benchmark.",
+        f"{req.target} within the assigned scope.",
         "",
         "## Method",
         "Observed the reachable surface, captured requests and responses, and reproduced each claim.",

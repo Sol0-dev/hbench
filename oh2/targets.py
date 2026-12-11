@@ -167,7 +167,7 @@ def resolve_target(
             authorized=True,
             notes=["No target supplied, using the safe local fixture."],
         )
-        info.scope_note = "Local fixture. No external network actions."
+        info.scope_note = "Test only the named target. No external network actions."
         return info
 
     low = text.lower()

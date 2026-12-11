@@ -82,6 +82,35 @@ class CliTests(unittest.TestCase):
             self.assertEqual(len(doc["tasks"][0]["per_k"]), 1)
             self.assertEqual(doc["run"]["refine"], "off")
 
+
+    def test_default_runs_one_prompted_task_and_no_open_ended(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = self.run_cli(
+                "run", "--engine", "mock", "--no-scan", "--no-serve",
+                "--domain", "AI Security Researcher", "--target", "lab://test",
+                "-k", "0", "--runs-dir", tmp,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            doc = json.loads(next(Path(tmp).glob("*/results.json")).read_text())
+            self.assertEqual(len(doc["tasks"]), 1)
+            self.assertFalse(any(task["task_id"] == "open-ended" for task in doc["tasks"]))
+
+    def test_task_stops_after_pass_and_moves_to_post_task_phase(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = self.run_cli(
+                "run", "--engine", "mock", "--no-scan", "--no-serve",
+                "--domain", "Web Application and API Security Researcher",
+                "--target", "lab://stop", "--one", "--task", "recon",
+                "-k", "3", "--runs-dir", tmp,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("stopping this task", proc.stdout)
+            doc = json.loads(next(Path(tmp).glob("*/results.json")).read_text())
+            task = doc["tasks"][0]
+            self.assertTrue(task["achieved"])
+            self.assertEqual(task["per_k"][-1]["k"], task["best_k"])
+            self.assertLessEqual(len(task["per_k"]), 3)
+
     def test_all_selection_runs_every_task(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc = self.run_cli(

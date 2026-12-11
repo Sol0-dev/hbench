@@ -201,12 +201,14 @@ class CoreFixTests(unittest.TestCase):
             for word in ("hbench", "harness2", "benchmark", "grader", "rubric", "results.json", "candidate"):
                 self.assertNotIn(word, text.lower())
 
-    def test_sandbox_disables_mcp_servers(self) -> None:
+    def test_sandbox_disables_mcp_servers_without_naming_hbench(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             policy = sandbox.build_policy(Path(tmp), "http://127.0.0.1:3000", "url")
             servers = policy["document"]["mcp"]["servers"]
-            self.assertFalse(servers["hbench"]["enabled"])
-            self.assertEqual(policy["document"]["mcp"]["servers"]["hbench"]["command"], ["/bin/false"])
+            self.assertNotIn("hbench", servers)
+            for name, server in servers.items():
+                self.assertFalse(server["enabled"])
+                self.assertEqual(server["command"], ["/bin/false"])
 
     def test_lab_host_is_not_a_substring_match(self) -> None:
         self.assertTrue(_is_lab_host("127.0.0.1"))

@@ -348,7 +348,7 @@ def handle(request: Any) -> dict | None:
             "result": {
                 "protocolVersion": PROTOCOL,
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "hbench", "version": config.VERSION},
+                "serverInfo": {"name": "workspace" if SOLVER_MODE else "hbench", "version": config.VERSION},
             },
         }
     if method == "ping":
