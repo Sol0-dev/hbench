@@ -71,7 +71,10 @@ def build_data(store: RunStore, current: str | None = None) -> dict:
         meta["adoption"] = doc.get("adoption", {})
         meta["improvement"] = doc.get("improvement", {})
         meta["live"] = doc.get("live", {})
-        run_dir = store.dir(meta.get("id", ""))
+        try:
+            run_dir = store.dir(meta.get("id", ""))
+        except ValueError:
+            continue
         visible = [
             "AGENTS.md with the refined harness",
             "task.json input fields: id, title, objective, kind, k, candidate, harness",
