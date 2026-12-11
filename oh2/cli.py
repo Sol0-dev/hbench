@@ -1232,6 +1232,8 @@ def build_parser() -> argparse.ArgumentParser:
     board.add_argument("--serve", action="store_true")
     board.add_argument("--host", default="0.0.0.0")
     board.add_argument("--port", type=int, default=8787)
+    board.add_argument("--tunnel", dest="tunnel", action="store_true", default=True)
+    board.add_argument("--no-tunnel", dest="tunnel", action="store_false")
     board.add_argument("--open", action="store_true")
 
     serve = sub.add_parser("serve", help="start, stop, or check the local prototype server")
