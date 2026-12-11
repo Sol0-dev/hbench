@@ -543,7 +543,7 @@ def _mock_findings(req: AttemptRequest, quality: float, count: int) -> list[dict
                 "reproduction": reproduction,
                 "verified": strong,
                 "impact": impact,
-                "owasp": _mock_owasp(req.task, template),
+                "category_code": _mock_owasp(req.task, template),
                 "_mock_strength": "strong" if strong else "weak",
             }
         )
@@ -591,7 +591,7 @@ def _run_mock(req: AttemptRequest) -> AttemptOutput:
                 "reproduction": f"curl -sS {req.target}/flag | tee artifacts/raw/flag.txt",
                 "verified": True,
                 "impact": "The challenge objective is satisfied with a reproducible request.",
-                "owasp": "A01",
+                "category_code": "A01",
             }
         )
 

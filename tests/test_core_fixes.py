@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from oh2 import sandbox, standards
-from oh2.cli import _resolve_run_standard, parse_intent
+from oh2.cli import _requested_scope, _resolve_run_standard, parse_intent
 from oh2.domains import Task, resolve_domain, select_tasks
 from oh2.executor import _write_solver_agent
 from oh2.judge import judge_workspace
@@ -28,6 +28,15 @@ class CoreFixTests(unittest.TestCase):
 
         parsed = parse_intent('domain "AI Security Researcher" task: 3 goal: "find 5 goals"')
         self.assertEqual(parsed["max_tasks"], 3)
+
+
+    def test_requested_task_count_is_the_flag_cap(self) -> None:
+        scope = _requested_scope("task: 2", "", 2)
+        self.assertEqual(scope["tasks"], 2)
+        self.assertEqual(scope["flags"], 2)
+        scope = _requested_scope("goal: find 3 flags", "find 3 flags", 3)
+        self.assertEqual(scope["tasks"], 3)
+        self.assertEqual(scope["flags"], 3)
 
     def test_unknown_task_id_returns_no_tasks(self) -> None:
         domain = resolve_domain("Web Application and API Security Researcher")

@@ -642,8 +642,28 @@
     }
 
     function requestedFlagLimit(target) {
-      const value = Number(((target && target.requested) || {}).flags || 0);
+      const requested = (target && target.requested) || {};
+      let value = Number(requested.flags || 0);
+      if (!value) value = Number(requested.tasks || (target && target.goal_count) || 0);
       return Number.isFinite(value) && value > 0 ? value : 0;
+    }
+
+    function allowedFlagKeys(target) {
+      const allowedTasks = new Set(requestedTaskIds(target));
+      const limit = requestedFlagLimit(target);
+      const findings = ((target && target.overall) || {}).findings || [];
+      const flags = [];
+      findings.forEach((finding) => {
+        const findingTasks = (finding.tasks || []).filter(Boolean);
+        if (allowedTasks.size && !findingTasks.some((task) => allowedTasks.has(task))) return;
+        (finding.flags || []).filter(Boolean).forEach((flag) => {
+          const key = String(flag);
+          if (flags.includes(key)) return;
+          if (limit > 0 && flags.length >= limit) return;
+          flags.push(key);
+        });
+      });
+      return new Set(flags);
     }
 
     function standardsForRun(target) {
@@ -679,9 +699,10 @@
       llm: "OWASP LLM Top 10"
     };
 
+    const allowedFlags = allowedFlagKeys(run);
     table.innerHTML = "<thead><tr><th>Task</th><th>Flag</th><th>Report</th><th>Request and response</th></tr></thead><tbody>" +
       tasks.map((task) => {
-        const flags = taskFlags(task);
+        const flags = taskFlags(task).filter((flag) => allowedFlags.has(String(flag)));
         const flagCell = flags.length
           ? flags.map((flag) => '<span class="badge good">' + esc(redactText(flag)) + "</span>").join("<br>")
           : '<span class="badge">none</span>';
@@ -716,7 +737,7 @@
     if (scoreTable) {
       const findings = (run.overall && run.overall.findings) || [];
       const allowedTasks = new Set(requestedTaskIds(run));
-      const flagLimit = requestedFlagLimit(run);
+      const allowedFlags = allowedFlagKeys(run);
       const seenFlags = new Set();
       const rows = [];
       findings.forEach((finding) => {
@@ -724,13 +745,13 @@
         if (allowedTasks.size && !findingTasks.some((task) => allowedTasks.has(task))) return;
         (finding.flags || []).filter(Boolean).forEach((flag) => {
           const key = String(flag);
+          if (!allowedFlags.has(key)) return;
           if (seenFlags.has(key)) return;
           seenFlags.add(key);
           rows.push({ finding, flag });
         });
       });
-      const limitedRows = flagLimit > 0 ? rows.slice(0, flagLimit) : rows;
-      if (!limitedRows.length) {
+      if (!rows.length) {
         const scope = allowedTasks.size ? " for the prompted task" : "";
         scoreTable.innerHTML = '<tbody><tr><td class="empty">No flags found yet' + scope + '. The scorecard fills in when the judge confirms a flag.</td></tr></tbody>';
       } else {
@@ -739,7 +760,7 @@
           standardKeys.map((key) => "<th>" + esc(standardLabels[key] || key) + "</th>").join("") +
           "<th>Finding</th>";
         scoreTable.innerHTML = "<thead><tr>" + head + "</tr></thead><tbody>" +
-          limitedRows.map(({ finding, flag }) => {
+          rows.map(({ finding, flag }) => {
             const cross = finding.cross_standard || {};
             const standardCells = standardKeys.map((key) => "<td>" + standardCell(cross, key) + "</td>").join("");
             return "<tr><td><strong>" + esc(redactText(flag)) + "</strong></td>" +

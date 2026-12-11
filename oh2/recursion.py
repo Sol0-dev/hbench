@@ -595,12 +595,12 @@ def run_task(
             best_record = winner_rec
             best_judged = winner_judged
             run.best_score = winner_rec.score
+            run.best_k = k
             run.owasp = dict(winner_judged.owasp)
             run.best_harness = dict(best_harness.components)
             run.best_assets = dict(best_harness.assets)
             run.achieved = run.achieved or winner_rec.achieved
             if winner_rec.achieved:
-                run.best_k = k
                 if time_to_achieve is None:
                     time_to_achieve = run.cumulative_s + round_duration
                     run.time_to_achieve_s = time_to_achieve

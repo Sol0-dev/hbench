@@ -278,7 +278,7 @@ def classify(finding: dict, standard: Standard, *, strict: bool = False) -> tupl
     confidence. A keyword match needs at least two signals in strict mode.
     """
     explicit_parts = []
-    for key in ("owasp", "standard", "category", "cwe", "cwe_id", "title", "endpoint", "impact", "impact_statement"):
+    for key in ("owasp", "category_code", "standard", "category", "cwe", "cwe_id", "title", "endpoint", "impact", "impact_statement"):
         value = finding.get(key)
         if isinstance(value, str):
             explicit_parts.append(value)

@@ -112,7 +112,7 @@ class CliTests(unittest.TestCase):
             self.assertLessEqual(len(task["per_k"]), 3)
             self.assertIn("skipped 1 extra probe", " ".join(task.get("notes") or []))
             self.assertEqual(len(task["per_k"][-1]["probe_scores"]), 1)
-            self.assertIn("requested count reached", proc.stdout)
+            self.assertIn("requested task count reached", proc.stdout)
 
     def test_all_selection_runs_every_task(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

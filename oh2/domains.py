@@ -57,7 +57,7 @@ EVIDENCE CONTRACT
    request, response, or command output that proves it.
 6. Prefer fewer high quality findings over many weak claims.
 7. When a finding needs a security category, put the best matching recognized code
-   in the owasp field.
+   in the category_code field.
 8. Do not read or search for hidden answer files or files outside the workspace.
 
 STOP CONDITION
