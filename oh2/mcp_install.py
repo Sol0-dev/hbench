@@ -52,10 +52,13 @@ def install(path: str | None = None) -> dict:
 
 def uninstall(path: str | None = None) -> dict:
     target = _path(path)
+    if not target.is_file():
+        return {"config": str(target), "removed": False}
     doc = _load(target)
     servers = (doc.get("mcp") or {}).get("servers") or {}
     removed = servers.pop("hbench", None) is not None
-    _write(target, doc)
+    if removed:
+        _write(target, doc)
     return {"config": str(target), "removed": removed}
 
 
@@ -63,4 +66,11 @@ def status(path: str | None = None) -> dict:
     target = _path(path)
     doc = _load(target)
     server = ((doc.get("mcp") or {}).get("servers") or {}).get("hbench")
-    return {"config": str(target), "installed": bool(server), "server": server or {}}
+    command = (server or {}).get("command") or []
+    entry = command[-1] if command else ""
+    return {
+        "config": str(target),
+        "installed": bool(server),
+        "server": server or {},
+        "entry_exists": bool(entry and Path(entry).is_file()),
+    }

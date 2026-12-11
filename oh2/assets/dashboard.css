@@ -203,6 +203,9 @@ tr:last-child td { border-bottom: 0; }
 tbody tr:hover { background: color-mix(in srgb, var(--bg-soft) 72%, transparent); }
 .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .table-wrap { overflow-x: auto; }
+.row-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+.icon-btn { border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 5px; padding: 4px 8px; font-size: 12px; font-weight: 650; cursor: pointer; white-space: nowrap; }
+.icon-btn:hover { background: var(--bg-soft); }
 
 .badge { display: inline-flex; align-items: center; gap: 5px; border-radius: 4px; padding: 2px 7px; font-size: 13px; font-weight: 650; border: 1px solid var(--line); background: var(--bg-soft); color: var(--muted); white-space: nowrap; }
 .badge.good { color: var(--good); border-color: color-mix(in srgb, var(--good) 35%, var(--line)); background: color-mix(in srgb, var(--good) 10%, transparent); }

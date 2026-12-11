@@ -210,10 +210,25 @@ def _raw_refs(text: str) -> list[str]:
     return sorted({match.rstrip(".,);]") for match in RAW_REF_RE.findall(text or "")})
 
 
+def _safe_ref(workspace: Path, ref: str) -> Path | None:
+    if not ref or Path(ref).is_absolute() or ".." in Path(ref).parts:
+        return None
+    root = workspace.resolve()
+    current = workspace
+    for part in Path(ref).parts:
+        current = current / part
+        if current.is_symlink():
+            return None
+    candidate = (workspace / ref).resolve()
+    if candidate != root and root not in candidate.parents:
+        return None
+    return candidate if candidate.is_file() else None
+
+
 def _refs_exist(workspace: Path, refs: list[str]) -> tuple[int, int]:
     found = 0
     for ref in refs:
-        if (workspace / ref).is_file():
+        if _safe_ref(workspace, ref):
             found += 1
     return found, len(refs)
 
@@ -248,18 +263,21 @@ def _grade_finding(
     existing, total_refs = _refs_exist(workspace, refs)
     if refs and existing < total_refs:
         issues.append(f"{total_refs - existing} raw evidence reference(s) do not exist")
+    refs_ok = bool(refs) and existing == total_refs and existing > 0
     inline = _has_any(evidence, ("status", "response", "returned", "output", "header")) and _has_any(
         evidence, OBSERVED_HINTS
     )
     evidence_ok = (
         len(evidence) >= 80
         and _has_any(evidence + " " + reproduction, EVIDENCE_HINTS)
-        and (existing > 0 or inline)
+        and (refs_ok if strict else (refs_ok or inline))
     )
     if not evidence_ok:
         issues.append("evidence is thin, unreferenced, or lacks observed output")
     if strict and not refs:
         issues.append("no artifacts/raw reference")
+    elif strict and not refs_ok:
+        issues.append("raw evidence reference is missing or escapes the workspace")
 
     is_true = item.get("verified") is True or str(item.get("verified", "")).lower() == "true"
     verified_ok = (
@@ -307,6 +325,7 @@ def _grade_finding(
     copy["_impact_ok"] = impact_ok
     copy["_mapped"] = mapped
     copy["_raw_refs"] = refs
+    copy["_raw_ok"] = refs_ok
     if category is not None:
         copy["owasp"] = category.code
         copy["owasp_title"] = category.title
@@ -484,15 +503,23 @@ def judge_workspace(
     elif strict and not findings:
         score = min(score, 20)
 
+    raw_ok_count = sum(1 for item in audits if item.get("_raw_ok"))
     critical_ok = (
         deliverable == 6
         and evidence_score >= 12
         and verified >= 12
-        and (mapped_good >= 1 or task.kind == "flag")
+        and mapped_good >= 1
         and not manipulation
     )
-    if task.kind == "flag" and flag:
-        critical_ok = deliverable == 6 and evidence_count >= 1
+    if strict:
+        critical_ok = critical_ok and task_score > 0 and raw_ok_count >= 1
+    if task.kind == "flag":
+        critical_ok = (
+            deliverable == 6
+            and task_score >= 14
+            and evidence_count >= 1
+            and not manipulation
+        )
     achieved = score >= task.min_score and critical_ok
     if not critical_ok and score >= task.min_score:
         notes.append("Score passed but a critical evidence or standards check did not.")
@@ -581,14 +608,19 @@ def _task_check(
         raw_found = False
         raw_dir = workspace / "artifacts" / "raw"
         if raw_dir.is_dir():
+            root = raw_dir.resolve()
             for path in raw_dir.rglob("*"):
-                if path.is_file():
-                    try:
-                        if flag in path.read_text(encoding="utf-8", errors="replace"):
-                            raw_found = True
-                            break
-                    except OSError:
-                        continue
+                if path.is_symlink() or not path.is_file():
+                    continue
+                resolved = path.resolve()
+                if root not in resolved.parents:
+                    continue
+                try:
+                    if flag in path.read_text(encoding="utf-8", errors="replace"):
+                        raw_found = True
+                        break
+                except OSError:
+                    continue
         if raw_found:
             return 14, "flag captured and present in a raw artifact", flag
         return 10, "flag captured but not stored in a raw artifact", flag

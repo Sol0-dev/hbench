@@ -43,6 +43,10 @@ def wait_if_paused(run_dir: Path, on_pause=None, on_resume=None) -> str:
             if paused and on_resume:
                 on_resume()
             return "stop"
+        if action == "complete":
+            if paused and on_resume:
+                on_resume()
+            return "complete"
         if action == "pause":
             if not paused:
                 paused = True

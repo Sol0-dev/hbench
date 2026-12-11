@@ -24,7 +24,7 @@ def _good(owasp: str = "A01") -> dict:
         "severity": "high",
         "category": "authz",
         "endpoint": "GET /api/orders/1002",
-        "evidence": "Request: GET /api/orders/1002 as user A. Response status 200 returned another user's order. Raw capture at artifacts/raw/proof.txt.",
+        "evidence": "Request: GET /api/orders/1002 as user A. Response status 200 returned another user's order. This is an IDOR. Raw capture at artifacts/raw/proof.txt.",
         "reproduction": "curl -i -H 'Authorization: Bearer user-a' http://127.0.0.1:8000/api/orders/1002 and compare with user B. Reproduced twice.",
         "verified": True,
         "impact": "An attacker can read other tenants' order data and bypass the object ownership control.",

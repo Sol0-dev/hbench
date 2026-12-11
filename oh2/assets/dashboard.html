@@ -90,12 +90,12 @@
                 <div><div class="section-head"><h3>Score by run</h3><p>Average best score</p></div><svg id="runScoreChart" class="chart" role="img" aria-label="Score by run"></svg></div>
                 <div><div class="section-head"><h3>Goals by run</h3><p>Achieved tasks</p></div><svg id="runGoalChart" class="chart" role="img" aria-label="Goals by run"></svg></div>
                 <div><div class="section-head"><h3>Time by run</h3><p>Total agent time</p></div><svg id="runTimeChart" class="chart" role="img" aria-label="Time by run"></svg></div>
-                <div><div class="section-head"><h3>Findings by run</h3><p>Unique evidence backed findings</p></div><svg id="runNewChart" class="chart" role="img" aria-label="Unique findings by run"></svg></div>
+                <div><div class="section-head"><h3>Findings by run</h3><p>Evidence backed findings, raw rows shown in the overview</p></div><svg id="runNewChart" class="chart" role="img" aria-label="Evidence findings by run"></svg></div>
               </div>
             </div>
 
             <div class="card section-card">
-              <div class="section-head"><h3>OWASP coverage</h3><p>Unique findings mapped to the standard selected for this run</p></div>
+              <div class="section-head"><h3>OWASP coverage</h3><p>Evidence backed findings mapped to the standard selected for this run</p></div>
               <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap">
                 <svg id="owaspDonut" width="150" height="150" role="img" aria-label="OWASP category distribution"></svg>
                 <div id="owaspCoverage" style="flex:1"></div>
@@ -103,7 +103,7 @@
             </div>
 
             <div class="card section-card">
-              <div class="section-head"><h3>Unique findings</h3><p>Merged across tasks by endpoint, OWASP category, and captured flag</p></div>
+              <div class="section-head"><h3>Evidence findings</h3><p>Merged across tasks by endpoint, OWASP category, title signature, and captured flag</p></div>
               <div id="flagSummary" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"></div>
               <div class="table-wrap"><table id="uniqueFindings"></table></div>
             </div>

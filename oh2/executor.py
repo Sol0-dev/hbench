@@ -99,12 +99,76 @@ class AttemptRequest:
     extra_env: dict[str, str] = field(default_factory=dict)
 
 
+def _write_solver_agent(workspace: Path) -> Path:
+    path = workspace / ".opencode" / "agents" / "hbench.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        """---
+description: Restricted hbench solver
+mode: primary
+steps: 100000
+permissions:
+  - action: "*"
+    resource: "*"
+    effect: allow
+  - action: "external_directory"
+    resource: "*"
+    effect: deny
+  - action: "webfetch"
+    resource: "*"
+    effect: deny
+  - action: "websearch"
+    resource: "*"
+    effect: deny
+  - action: "read"
+    resource: "**/attempt.json"
+    effect: deny
+  - action: "read"
+    resource: "**/results.json"
+    effect: deny
+  - action: "read"
+    resource: "**/hbench-ledger.jsonl"
+    effect: deny
+  - action: "read"
+    resource: "**/.opencode/harness2/**"
+    effect: deny
+  - action: "read"
+    resource: "**/opencode.json"
+    effect: deny
+  - action: "read"
+    resource: "**/sandbox.json"
+    effect: deny
+  - action: "read"
+    resource: "**/history/previous-*"
+    effect: allow
+  - action: "read"
+    resource: "../**"
+    effect: deny
+  - action: "glob"
+    resource: "../**"
+    effect: deny
+  - action: "grep"
+    resource: "../**"
+    effect: deny
+  - action: "list"
+    resource: "../**"
+    effect: deny
+---
+""",
+        encoding="utf-8",
+    )
+    return path
+
+
 def run_attempt(req: AttemptRequest) -> AttemptOutput:
     # Each rollout starts clean. A previous k, task, or interrupted attempt must
     # never leave artifacts, scores, or notes that the next solver can read.
     shutil.rmtree(req.workspace, ignore_errors=True)
     req.workspace.mkdir(parents=True, exist_ok=True)
     (req.workspace / "artifacts" / "raw").mkdir(parents=True, exist_ok=True)
+    _write_solver_agent(req.workspace)
+    if req.engine == "opencode":
+        req.agent = "hbench"
     policy = sandbox.write_policy(req.workspace, req.target, req.target_kind)
     components = dict(req.harness.components)
     components["guardrails"] = (

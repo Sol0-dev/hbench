@@ -244,9 +244,9 @@
       },
       {
         cls: "",
-        label: "Unique findings",
+        label: "Evidence findings",
         value: fmt(overall.finding_count != null ? overall.finding_count : overall.new_total, 0),
-        sub: fmt(overall.flag_count || 0, 0) + " flags | " + fmt(overall.refined_total, 0) + " harness edits adopted"
+        sub: fmt(overall.flag_count || 0, 0) + " flags | " + fmt(overall.raw_finding_count != null ? overall.raw_finding_count : overall.new_total, 0) + " raw rows"
       }
     ];
     host.innerHTML = cards.map((card) =>
@@ -518,7 +518,8 @@
     const flags = overall.flags || [];
     if (summary) {
       summary.innerHTML =
-        '<span class="badge good">' + fmt(overall.finding_count != null ? overall.finding_count : findings.length, 0) + ' unique findings</span>' +
+        '<span class="badge good">' + fmt(overall.finding_count != null ? overall.finding_count : findings.length, 0) + ' evidence findings</span>' +
+        '<span class="badge">' + fmt(overall.raw_finding_count != null ? overall.raw_finding_count : findings.length, 0) + ' raw rows</span>' +
         '<span class="badge">' + fmt(overall.flag_count != null ? overall.flag_count : flags.length, 0) + ' flags</span>' +
         (flags.length ? flags.map((flag) => "<code>" + esc(flagText(flag)) + "</code>").join(" ") : "");
     }
@@ -818,7 +819,7 @@
   }
 
   async function stopAllRuns() {
-    if (!window.confirm("Stop every running hbench run and the dashboard server?")) return;
+    if (!window.confirm("Stop every running hbench run?")) return;
     try {
       const response = await fetch("/api/stop-all", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       const data = await response.json();
@@ -863,18 +864,48 @@
     }
   }
 
+  function syncRunSelect() {
+    const select = document.getElementById("runSelect");
+    if (!select) return;
+    const runs = state.data.runs || [];
+    const ids = runs.map((run) => run.id).join("|");
+    if (select.dataset.ids === ids) {
+      select.value = state.currentId;
+      return;
+    }
+    const current = state.currentId;
+    select.innerHTML = runs.map((run) =>
+      '<option value="' + esc(run.id) + '">' + esc(run.id) + " | " + esc(run.domain || "run") + "</option>"
+    ).join("");
+    select.dataset.ids = ids;
+    select.value = current;
+  }
+
   function runsTable() {
     const table = document.getElementById("runsTable");
     const runs = state.data.runs || [];
+    const previousChecked = new Set(
+      Array.from(table.querySelectorAll("input[data-run-id]:checked")).map((box) => box.getAttribute("data-run-id"))
+    );
     if (!runs.length) {
       table.innerHTML = '<tbody><tr><td><div class="empty">No runs recorded.</div></td></tr></tbody>';
       return;
     }
-    table.innerHTML = "<thead><tr><th><input class=\"run-check\" type=\"checkbox\" id=\"selectAllRuns\" aria-label=\"Select all runs\"></th><th>Run</th><th>Domain</th><th>Target</th><th>Model</th><th>Standard</th><th>k</th><th>Goals</th><th>Score</th><th>Time</th><th>Status</th><th></th></tr></thead><tbody>" +
+    table.innerHTML = "<thead><tr><th><input class=\"run-check\" type=\"checkbox\" id=\"selectAllRuns\" aria-label=\"Select all runs\"></th><th>Run</th><th>Domain</th><th>Target</th><th>Model</th><th>Standard</th><th>k</th><th>Goals</th><th>Score</th><th>Time</th><th>Status</th><th>Actions</th></tr></thead><tbody>" +
       runs.map((run) => {
         const overall = run.overall || {};
-        const cls = statusClass(run.status);
-        return "<tr><td><input class=\"run-check\" type=\"checkbox\" data-run-id=\"" + esc(run.id) + "\" aria-label=\"Select run " + esc(run.id) + "\"></td><td><strong>" + esc(run.id) + "</strong><br><span class=\"badge\">" + esc(run.engine || "?") + "</span></td>" +
+        const status = String(run.status || "");
+        const active = ["running", "preparing", "queued", "resuming", "paused", "pausing", "stopping"].includes(status);
+        const paused = ["paused", "pausing"].includes(status);
+        let actions = '<button class="icon-btn" type="button" data-run="' + esc(run.id) + '">View</button>';
+        if (active) {
+          actions += '<button class="icon-btn" type="button" data-control="' + (paused ? "resume" : "pause") + '" data-run-id="' + esc(run.id) + '">' + (paused ? "Continue" : "Pause") + "</button>";
+          actions += '<button class="icon-btn" type="button" data-control="stop" data-run-id="' + esc(run.id) + '">Stop</button>';
+          actions += '<button class="icon-btn" type="button" data-control="complete" data-run-id="' + esc(run.id) + '">Complete</button>';
+        } else {
+          actions += '<button class="icon-btn" type="button" data-delete="' + esc(run.id) + '">Delete</button>';
+        }
+        return "<tr><td><input class=\"run-check\" type=\"checkbox\" data-run-id=\"" + esc(run.id) + "\" aria-label=\"Select run " + esc(run.id) + "\"" + (previousChecked.has(run.id) ? " checked" : "") + "></td><td><strong>" + esc(run.id) + "</strong><br><span class=\"badge\">" + esc(run.engine || "?") + "</span></td>" +
           "<td>" + esc(run.domain || "") + "</td>" +
           "<td title=\"" + esc(run.target || "") + "\">" + esc((run.target || "").slice(0, 54)) + "</td>" +
           "<td>" + esc(run.model || "not detected") + "</td>" +
@@ -883,8 +914,8 @@
           '<td class="num">' + fmt(overall.tasks_achieved, 0) + "/" + fmt(overall.tasks_total || (run.tasks || []).length, 0) + "</td>" +
           '<td class="num">' + fmt(overall.avg_score, 1) + "</td>" +
           '<td class="num">' + duration(overall.time_s) + "</td>" +
-          '<td><span class="badge ' + cls + '">' + esc(statusLabel(run.status)) + "</span></td>" +
-          '<td><button class="icon-btn" type="button" data-run="' + esc(run.id) + '">View</button></td></tr>';
+          '<td><span class="badge ' + statusClass(run.status) + '">' + esc(statusLabel(run.status)) + "</span></td>" +
+          '<td class="row-actions">' + actions + "</td></tr>";
       }).join("") + "</tbody>";
     table.querySelectorAll("button[data-run]").forEach((button) => {
       button.addEventListener("click", () => selectRun(button.getAttribute("data-run")));
@@ -949,35 +980,30 @@
   function startLive() {
     stopLive();
     if (state.livePaused) return;
-    const delay = isLive(current()) ? 1500 : 4000;
+    const anyLive = (state.data.runs || []).some((run) => isLive(run));
+    const delay = anyLive ? 1500 : 4000;
     state.timer = setInterval(async () => {
-      if (document.hidden || !isLive(current())) return;
+      if (document.hidden) return;
       try {
         const response = await fetch("dashboard.json?ts=" + Date.now(), { cache: "no-store" });
         if (!response.ok) throw new Error("no live json");
         const data = await response.json();
         const keep = state.currentId;
-        const previous = runById(keep);
         state.data = data;
-        const nextCurrent = data.currentRunId || ((data.runs || [])[0] || {}).id || "";
-        const nextRun = (data.runs || []).find((run) => run.id === nextCurrent);
         if (!runById(keep)) {
-          state.currentId = nextCurrent;
-        } else if (previous && ["complete", "failed", "stopped", "cancelled"].includes(String(previous.status)) && nextRun && isLive(nextRun)) {
-          state.currentId = nextCurrent;
+          state.currentId = data.currentRunId || ((data.runs || [])[0] || {}).id || "";
         }
         render();
         startLive();
       } catch (err) {
-        if (isLive(current()) && window.location.protocol !== "file:") {
-          window.location.reload();
-        }
+        // Keep the last good snapshot. A transient write must not reload the page.
       }
     }, delay);
   }
 
   function render() {
     const run = current();
+    syncRunSelect();
     header(run);
     liveBanner(run);
     projectProfile(run);
@@ -988,8 +1014,6 @@
     monitoring(run);
     runsTable();
     raw(run);
-    const select = document.getElementById("runSelect");
-    if (select) select.value = run ? run.id : "";
   }
 
   function selectRun(id) {
@@ -1052,12 +1076,13 @@
 
   function init(data) {
     state.data = data || { runs: [] };
-    state.currentId = data.currentRunId || ((data.runs || [])[0] || {}).id || "";
+    let saved = "";
+    try { saved = localStorage.getItem("hbench.current") || ""; } catch (err) {}
+    state.currentId = (saved && runById(saved) ? saved : "") ||
+      data.currentRunId || ((data.runs || [])[0] || {}).id || "";
+    syncRunSelect();
     const select = document.getElementById("runSelect");
     if (select) {
-      select.innerHTML = (data.runs || []).map((run) =>
-        '<option value="' + esc(run.id) + '">' + esc(run.id) + " | " + esc(run.domain || "run") + "</option>"
-      ).join("");
       select.addEventListener("change", () => selectRun(select.value));
     }
     const reload = document.getElementById("reloadBtn");

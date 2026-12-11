@@ -152,7 +152,8 @@ def _execute(
         "in the owasp field. Sources: " + ", ".join(standard.sources)
     )
     if deadline is not None:
-        timeout = max(30, min(timeout, int(deadline - time.monotonic())))
+        remaining = max(1, int(deadline - time.monotonic()))
+        timeout = min(timeout, remaining) if timeout > 0 else remaining
     prompt = task.prompt(domain.name, target, target_kind, scope_note, standard_hint)
     req = AttemptRequest(
         run_id=run_id,
@@ -366,6 +367,12 @@ def run_task(
                 if emit:
                     emit({"type": "run_stopped", "task": task.id, "k": k})
                 break
+            if action == "complete":
+                run.status = "complete"
+                run.notes.append("marked complete by user")
+                if emit:
+                    emit({"type": "run_completed", "task": task.id, "k": k})
+                break
         if deadline is not None and time.monotonic() >= deadline:
             run.status = "budget_exhausted"
             run.notes.append("time budget exhausted before round")
@@ -569,7 +576,8 @@ def run_task(
         if on_round:
             on_round(run)
 
-    run.status = "complete"
+    if run.status not in ("stopped", "budget_exhausted", "cancelled", "failed"):
+        run.status = "complete"
     if run.time_to_achieve_s is None:
         run.time_to_achieve_s = None
     if library is not None and best_harness.components:

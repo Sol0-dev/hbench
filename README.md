@@ -204,13 +204,17 @@ shows why a domain and judge basis were chosen.
 The judge is deterministic and local. It does not call a second model.
 
 - Required finding fields must be present and non-empty.
+- In strict mode every finding must reference a real file under
+  `artifacts/raw/`. Inline prose alone is not evidence. Traversal and symlink
+  references are rejected.
 - Evidence must be concrete, at least 80 characters, and reference a real
-  `artifacts/raw/` file or contain observed output.
+  `artifacts/raw/` file.
 - `verified=true` needs a reproduction and observed output.
 - Coverage counts only evidence backed assets.
 - Findings must map to a valid OWASP category for the selected standard.
 - Duplicates, placeholders, and judge manipulation text are penalized.
-- A high score cannot pass if a critical evidence or standards check fails.
+- A high score cannot pass if the critical raw evidence, task check, or
+  standards check fails. A flag task must capture the flag in a raw artifact.
 
 The judge uses these sources:
 
@@ -329,21 +333,26 @@ unique findings by run.
 
 Findings are merged across tasks before they are counted. Two tasks that
 reproduce the same issue are one discovery, not two. The merge key uses the
-endpoint, the OWASP category, and any captured flag. The dashboard shows the
-unique findings, the captured flag count, and the task or round that first saw
-each discovery. Flags are counted once, and documentation placeholders such as
-`FLAG{...}` are ignored.
+endpoint, the OWASP category, a title signature, and any captured flag. Query
+parameter names and object IDs are kept distinct, so two different SQL
+injection parameters or two different IDOR objects do not collapse into one.
+The dashboard shows evidence backed findings, the raw row count, the captured
+flag count, and the task or round that first saw each discovery. Flags are
+counted once, and documentation placeholders such as `FLAG{...}` are ignored.
 
 Use `?redact=1` on the dashboard URL to mask flag values for screenshots or
 screen sharing. The raw JSON view is masked too.
 
-The dashboard polls its JSON every 2.5 seconds while the run is live. It has a
-sidebar layout that uses the full width, dense tables, status chips, and these
-sections: Overview, Tasks, Harness, Monitoring, All runs, Raw data.
+The dashboard polls its JSON every 1.5 seconds while any run is live, and every
+4 seconds otherwise. It has a sidebar layout that uses the full width, dense
+tables, status chips, and these sections: Overview, Tasks, Harness, Monitoring,
+All runs, Raw data. New runs appear in the selector without a page reload, and
+manual run selection and checked rows survive polling.
 
 The All runs page has Pause, Continue, Stop, Mark complete, Stop all runs,
 per-run Delete, Delete selected runs, and Delete completed runs buttons. Select one or more runs with the checkboxes, then delete them.
-Deletion is allowed from localhost only.
+Delete completed only deletes runs whose status is complete. Active, paused,
+and stopping runs require an explicit force.
 
 The CLI also supports:
 
@@ -356,8 +365,13 @@ hbench delete --all --yes
 The `/hbench` prompt command does not delete runs.
 
 The tunnel is public. Anyone with the random URL can view the dashboard.
-Admin actions such as delete and run control remain localhost only. Use
-`--no-tunnel` when the dashboard must stay private.
+Admin actions such as delete and run control require a localhost-only admin
+cookie and a JSON POST. Cloudflare adds a forwarded header, so tunnel viewers
+cannot obtain the cookie. Use `--no-tunnel` when the dashboard must stay
+private; the flag is forwarded to the background server as well.
+
+The web server serves only `/index.html` and `/dashboard.json`. Raw run files,
+attempt records, artifacts, logs, and `.server.json` are not downloadable.
 
 The visual style is neutral and minimal: flat surfaces, thin borders, one blue
 data accent, small corner radii, no decorative gradients, and readable text.
@@ -405,6 +419,11 @@ hbench mcp status
 
 It adds only `mcp.servers.hbench` to the OpenCode config. The existing
 `playwright` and `secops-mesh` entries are preserved and never edited.
+
+The rollout workspace disables all MCP servers by name, and the hbench MCP has
+a second guard: when `HBENCH_RUN_ID` or `HBENCH_WORKSPACE` is present, it
+returns an empty tool list and rejects tool calls. A solver cannot use the MCP
+to read earlier findings, flags, or run directories.
 
 Tools:
 
@@ -534,10 +553,11 @@ Default runs live under:
 ~/.local/share/harness2-opencode/runs/
 ```
 
-Each run contains `results.json`, `dashboard.html`, `dashboard.json`,
-`mesh-ledger.jsonl`, `TARGET.md`, and one workspace per task, `k`, and
-candidate. Attempt workspaces include `AGENTS.md`, `opencode.json`,
-`sandbox.json`, `events.jsonl`, `attempt.json`, and `artifacts/`.
+Each run contains `results.json`, `hbench-ledger.jsonl`, `TARGET.md`, and one
+workspace per task, `k`, and candidate. The global template writes
+`index.html` and `dashboard.json` at the runs root, not inside each run.
+Attempt workspaces include `AGENTS.md`, `opencode.json`, `sandbox.json`,
+`events.jsonl`, `attempt.json`, and `artifacts/`.
 
 ## Real experiment
 

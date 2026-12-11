@@ -86,15 +86,26 @@ class TargetInfo:
 
 
 def _is_lab_host(host: str) -> bool:
-    h = host.lower()
-    if h in ("localhost", "127.0.0.1", "::1"):
+    h = (host or "").lower().strip(".")
+    if h in ("localhost", "127.0.0.1", "::1", "0.0.0.0"):
         return True
     try:
         ip = ipaddress.ip_address(h)
         return ip.is_private or ip.is_loopback or ip.is_link_local
     except ValueError:
         pass
-    return any(hint in h for hint in PRACTICE_HINTS)
+    if h.endswith((".local", ".localhost", ".test", ".internal", ".lab")):
+        return True
+    for suffix in (
+        "hackthebox.com",
+        "tryhackme.com",
+        "portswigger.net",
+        "owasp.org",
+        "vulnhub.com",
+    ):
+        if h == suffix or h.endswith("." + suffix):
+            return True
+    return False
 
 
 def _run(argv: list[str], cwd: Path | None, timeout: int, log: Path) -> tuple[int, str]:

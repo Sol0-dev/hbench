@@ -8,9 +8,18 @@ import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import parse_qsl, urlparse
 
 from . import config
 from .domains import Task
+
+
+RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def valid_run_id(run_id: str) -> bool:
+    value = str(run_id or "")
+    return bool(RUN_ID_RE.fullmatch(value)) and value not in (".", "..")
 
 
 def now_iso() -> str:
@@ -83,43 +92,98 @@ def finding_flags(finding: dict) -> set[str]:
     return flags
 
 
+METHOD_TARGET_RE = re.compile(
+    r"(?i)\b(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD)\s+([^\s,;]+)|(https?://[^\s,;)]+)|(/[^\s,;)]+)"
+)
+UUID_RE = re.compile(
+    r"(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+)
+TITLE_STOPWORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "by", "can", "could", "for",
+    "from", "has", "have", "in", "into", "is", "it", "its", "of", "on", "or",
+    "that", "the", "their", "this", "to", "via", "with", "allows", "lets",
+    "user", "users", "any", "one", "other", "endpoint", "api", "discovered",
+    "found", "leaks", "leak", "exposes", "expose", "returned", "returns",
+}
+
+
+def _normalize_path(value: str) -> str:
+    raw = str(value or "").strip().strip(".,;)]}'\"")
+    if not raw:
+        return ""
+    if "://" in raw:
+        parsed = urlparse(raw)
+        raw = parsed.path or "/"
+        raw = f"{raw}?{parsed.query}" if parsed.query else raw
+    raw = raw.split("#", 1)[0]
+    path, _, query = raw.partition("?")
+    params = sorted({name for name, _ in parse_qsl(query, keep_blank_values=True)})
+    path = path if path.startswith("/") else "/" + path
+    path = re.sub(r"/{2,}", "/", path)
+    path = UUID_RE.sub("{id}", path)
+    path = re.sub(r"/\d+(?=/|$)", "/{id}", path)
+    path = path.rstrip("/") or "/"
+    return path + (("?" + "&".join(params)) if params else "")
+
+
 def endpoint_key(finding: dict) -> str:
     text = str(finding.get("endpoint") or "").strip().lower()
     if not text:
         text = str(finding.get("title") or "").strip().lower()
-    paths = [match.group(1) for match in METHOD_RE.finditer(text)]
-    if not paths:
-        paths = URL_RE.findall(text)
     normalized: set[str] = set()
-    for raw in paths:
-        raw = raw.strip(".,;)]}'\"")
-        raw = raw.split("?", 1)[0].split("#", 1)[0]
-        raw = re.sub(r"/\d+(?=/|$)", "/{id}", raw)
-        normalized.add(raw)
+    for match in METHOD_TARGET_RE.finditer(text):
+        target = match.group(1) or match.group(2) or match.group(3) or ""
+        key = _normalize_path(target)
+        if key:
+            normalized.add(key)
     if normalized:
         return " ".join(sorted(normalized))
     return re.sub(r"\W+", " ", text).strip()[:120]
 
 
-def unique_findings(tasks: list[dict]) -> tuple[list[dict], list[str]]:
+def title_signature(title: str) -> set[str]:
+    words = re.findall(r"[a-z0-9]+", (title or "").lower())
+    return {word for word in words if len(word) > 2 and word not in TITLE_STOPWORDS}
+
+
+def signatures_match(left: set[str], right: set[str]) -> bool:
+    if not left or not right:
+        return True
+    return len(left & right) >= 2 or left <= right or right <= left
+
+
+def unique_findings(tasks: list[dict]) -> tuple[list[dict], list[dict], list[str]]:
     """Merge duplicate discoveries across tasks.
 
-    The same finding is often reproduced by several tasks. Merge rows that
-    share an endpoint and OWASP category, or that captured the same flag.
-    The merged list is what the dashboard calls discoveries.
+    Merge by shared flag, or by endpoint plus a compatible title signature.
+    Endpoint keys keep query parameter names and normalize method, host, and
+    numeric object IDs. This avoids merging distinct parameterized or object
+    findings while still collapsing the same discovery found by several tasks.
+
+    Returns evidence backed findings, all findings, and captured flags.
     """
     records: list[dict] = []
+    judge_flags: set[str] = set()
     for task in tasks:
         task_flags: set[str] = set()
         task_id = str(task.get("task_id") or task.get("title") or "")
         for attempt in task.get("attempts", []):
             judge = attempt.get("judge") or {}
             k = int(attempt.get("k", 0) or 0)
+            if isinstance(judge.get("flag"), str) and judge["flag"].strip():
+                captured = finding_flags({"flag": judge["flag"]})
+                task_flags.update(captured)
+                judge_flags.update(captured)
             for finding in judge.get("findings") or []:
                 if not isinstance(finding, dict):
                     continue
                 flags = finding_flags(finding)
-                task_flags.update(flags)
+                title = str(finding.get("title") or finding.get("finding_id") or "")
+                evidence_ok = bool(finding.get("_evidence_ok", True)) and bool(
+                    finding.get("_mapped", True)
+                )
+                if evidence_ok:
+                    task_flags.update(flags)
                 records.append(
                     {
                         "task": task_id,
@@ -127,6 +191,8 @@ def unique_findings(tasks: list[dict]) -> tuple[list[dict], list[str]]:
                         "flags": flags,
                         "owasp": str(finding.get("owasp") or "").strip().upper(),
                         "endpoint": endpoint_key(finding),
+                        "signature": title_signature(title),
+                        "evidence_ok": evidence_ok,
                         "finding": finding,
                     }
                 )
@@ -148,19 +214,28 @@ def unique_findings(tasks: list[dict]) -> tuple[list[dict], list[str]]:
 
     buckets: dict[tuple[str, ...], int] = {}
     for index, record in enumerate(records):
-        keys: list[tuple[str, ...]] = [("endpoint", record["owasp"], record["endpoint"])]
-        keys.extend(("flag", flag) for flag in record["flags"])
-        for key in keys:
+        for flag in record["flags"]:
+            key = ("flag", flag)
             if key in buckets:
                 union(index, buckets[key])
             else:
                 buckets[key] = index
 
+    by_endpoint: dict[tuple[str, str], list[int]] = {}
+    for index, record in enumerate(records):
+        by_endpoint.setdefault((record["owasp"], record["endpoint"]), []).append(index)
+    for indexes in by_endpoint.values():
+        for left_pos, left in enumerate(indexes):
+            for right in indexes[left_pos + 1:]:
+                if signatures_match(records[left]["signature"], records[right]["signature"]):
+                    union(left, right)
+
     groups: dict[int, list[dict]] = {}
     for index, record in enumerate(records):
         groups.setdefault(find(index), []).append(record)
 
-    findings: list[dict] = []
+    all_findings: list[dict] = []
+    evidence_findings: list[dict] = []
     all_flags: set[str] = set()
     for members in groups.values():
         representative = min(
@@ -172,23 +247,29 @@ def unique_findings(tasks: list[dict]) -> tuple[list[dict], list[str]]:
             ),
         )
         flags = set().union(*(member["flags"] for member in members))
-        all_flags.update(flags)
+        evidence_ok = any(member["evidence_ok"] for member in members)
+        if evidence_ok:
+            all_flags.update(flags)
         source = representative["finding"]
-        findings.append(
-            {
-                "title": str(source.get("title") or source.get("finding_id") or "Untitled finding"),
-                "endpoint": str(source.get("endpoint") or ""),
-                "owasp": representative["owasp"],
-                "category": str(source.get("category") or ""),
-                "severity": str(source.get("severity") or ""),
-                "flags": sorted(flags),
-                "tasks": sorted({member["task"] for member in members if member["task"]}),
-                "first_k": min(member["k"] for member in members),
-                "duplicates": len(members),
-            }
-        )
-    findings.sort(key=lambda item: (item["first_k"], item["owasp"], item["title"].lower()))
-    return findings, sorted(all_flags)
+        row = {
+            "title": str(source.get("title") or source.get("finding_id") or "Untitled finding"),
+            "endpoint": str(source.get("endpoint") or ""),
+            "owasp": representative["owasp"],
+            "category": str(source.get("category") or ""),
+            "severity": str(source.get("severity") or ""),
+            "flags": sorted(flags),
+            "tasks": sorted({member["task"] for member in members if member["task"]}),
+            "first_k": min(member["k"] for member in members),
+            "duplicates": len(members),
+            "evidence_backed": evidence_ok,
+        }
+        all_findings.append(row)
+        if evidence_ok:
+            evidence_findings.append(row)
+    all_flags.update(judge_flags)
+    all_findings.sort(key=lambda item: (item["first_k"], item["owasp"], item["title"].lower()))
+    evidence_findings.sort(key=lambda item: (item["first_k"], item["owasp"], item["title"].lower()))
+    return evidence_findings, all_findings, sorted(all_flags)
 
 
 def aggregate(tasks: list[dict]) -> dict:
@@ -197,7 +278,7 @@ def aggregate(tasks: list[dict]) -> dict:
     achieved = sum(1 for t in done if t.get("achieved"))
     scores = [int(t.get("best_score", 0)) for t in done]
     max_k = max((len(t.get("per_k", [])) for t in tasks), default=0)
-    findings, flags = unique_findings(tasks)
+    findings, raw_findings, flags = unique_findings(tasks)
     first_seen: dict[int, int] = {}
     for finding in findings:
         first_seen[finding["first_k"]] = first_seen.get(finding["first_k"], 0) + 1
@@ -231,10 +312,13 @@ def aggregate(tasks: list[dict]) -> dict:
         "best_score": max(scores) if scores else 0,
         "time_s": round(sum(float(t.get("cumulative_s", 0.0)) for t in tasks), 1),
         "new_total": len(findings),
-        "raw_new_total": sum(int(t.get("new_total", 0)) for t in tasks),
+        "raw_new_total": len(raw_findings),
+        "raw_task_total": sum(int(t.get("new_total", 0)) for t in tasks),
         "finding_count": len(findings),
+        "raw_finding_count": len(raw_findings),
         "unique_findings": len(findings),
         "findings": findings,
+        "raw_findings": raw_findings,
         "flag_count": len(flags),
         "flags": flags,
         "refined_total": sum(int(r.get("refined", 0)) for r in per_k),
@@ -245,11 +329,14 @@ def aggregate(tasks: list[dict]) -> dict:
 
 
 class RunStore:
-    def __init__(self, root: str | Path | None = None):
+    def __init__(self, root: str | Path | None = None, *, create: bool = True):
         self.root = Path(root).expanduser() if root else config.runs_dir()
-        self.root.mkdir(parents=True, exist_ok=True)
+        if create:
+            self.root.mkdir(parents=True, exist_ok=True)
 
     def dir(self, run_id: str) -> Path:
+        if not valid_run_id(run_id):
+            raise ValueError(f"invalid run id: {run_id!r}")
         return self.root / run_id
 
     def create(

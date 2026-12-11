@@ -8,15 +8,17 @@ never edits another MCP server.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
 
 from . import config
-from .dashboard import server_status
-from .store import RunStore, intent_goal
+from .dashboard import server_status, tunnel_status
+from .store import RunStore, aggregate, intent_goal, valid_run_id
 
 PROTOCOL = "2025-06-18"
+SOLVER_MODE = bool(os.environ.get("HBENCH_WORKSPACE") or os.environ.get("HBENCH_RUN_ID"))
 
 TOOLS = [
     {
@@ -112,7 +114,7 @@ TOOLS = [
 
 
 def _store() -> RunStore:
-    return RunStore(config.DEFAULT_RUNS_DIR)
+    return RunStore(config.DEFAULT_RUNS_DIR, create=False)
 
 
 def _runs(store: RunStore) -> list[dict]:
@@ -121,7 +123,10 @@ def _runs(store: RunStore) -> list[dict]:
 
 def _run_id(store: RunStore, requested: Any) -> str:
     if requested:
-        return str(requested)
+        run_id = str(requested)
+        if not valid_run_id(run_id):
+            raise ValueError("invalid run id")
+        return run_id
     runs = _runs(store)
     if not runs:
         raise ValueError("no benchmark runs found")
@@ -159,7 +164,13 @@ def _summary(doc: dict) -> dict:
 def call_tool(name: str, arguments: dict) -> dict:
     store = _store()
     if name == "hbench_runs":
-        return {"runs": [_summary(_doc(store, run["id"])) for run in _runs(store)]}
+        runs = []
+        for run in _runs(store):
+            try:
+                runs.append(_summary(_doc(store, run["id"])))
+            except (OSError, ValueError, KeyError):
+                continue
+        return {"runs": runs}
     if name == "hbench_status":
         doc = _doc(store, _run_id(store, arguments.get("run_id")))
         return {
@@ -240,9 +251,14 @@ def call_tool(name: str, arguments: dict) -> dict:
                         "checks": judge.get("checks", {}),
                     }
                 )
+        if task_filter:
+            selected = [task for task in doc.get("tasks", []) if task.get("task_id") == task_filter]
+            overall = aggregate(selected)
+        else:
+            overall = doc.get("overall", {})
         return {
             "run_id": doc.get("run", {}).get("id"),
-            "overall": doc.get("overall", {}),
+            "overall": overall,
             "attempts": rows,
         }
     if name == "hbench_harness":
@@ -282,22 +298,43 @@ def call_tool(name: str, arguments: dict) -> dict:
         doc = _doc(store, _run_id(store, arguments.get("run_id")))
         run_id = doc.get("run", {}).get("id")
         status = server_status(store)
+        tunnel = tunnel_status(store)
         return {
             "run_id": run_id,
             "url": status.get("url") if status.get("running") else "",
             "local": status.get("local") if status.get("running") else "",
+            "public": tunnel.get("url") if tunnel.get("running") else "",
             "dashboard_html": str(store.root / "index.html"),
             "dashboard_json": str(store.root / "dashboard.json"),
             "server_running": bool(status.get("running")),
+            "tunnel_running": bool(tunnel.get("running")),
         }
     raise ValueError(f"unknown tool: {name}")
 
 
-def handle(request: dict) -> dict | None:
+def _error(request_id: Any, code: int, message: str) -> dict:
+    return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
+
+
+def _tool_result(request_id: Any, payload: Any, *, is_error: bool = False) -> dict:
+    text = json.dumps(payload, indent=2, ensure_ascii=False, default=str)
+    return {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "result": {"content": [{"type": "text", "text": text}], "isError": is_error},
+    }
+
+
+def handle(request: Any) -> dict | None:
+    if not isinstance(request, dict):
+        return _error(None, -32600, "invalid request")
     method = request.get("method")
     request_id = request.get("id")
-    if request_id is None and method and method.startswith("notifications/"):
+    if request_id is None:
+        # JSON-RPC notifications never receive a response.
         return None
+    if not isinstance(method, str) or not method:
+        return _error(request_id, -32600, "invalid request")
     if method == "initialize":
         return {
             "jsonrpc": "2.0",
@@ -311,32 +348,33 @@ def handle(request: dict) -> dict | None:
     if method == "ping":
         return {"jsonrpc": "2.0", "id": request_id, "result": {}}
     if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": TOOLS}}
+        return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": [] if SOLVER_MODE else TOOLS}}
     if method == "tools/call":
-        params = request.get("params") or {}
-        name = str(params.get("name"))
-        arguments = params.get("arguments") or {}
+        params = request.get("params")
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            return _error(request_id, -32602, "params must be an object")
+        name = str(params.get("name") or "")
+        arguments = params.get("arguments")
+        if arguments is None:
+            arguments = {}
+        if not isinstance(arguments, dict):
+            return _error(request_id, -32602, "arguments must be an object")
+        if SOLVER_MODE:
+            return _tool_result(
+                request_id,
+                {"error": "hbench MCP is disabled inside a benchmark rollout"},
+                is_error=True,
+            )
         try:
             payload = call_tool(name, arguments)
-            text = json.dumps(payload, indent=2, ensure_ascii=False)
-            return {
-                "jsonrpc": "2.0",
-                "id": request_id,
-                "result": {"content": [{"type": "text", "text": text}], "isError": False},
-            }
+            return _tool_result(request_id, payload)
         except Exception as exc:
-            return {
-                "jsonrpc": "2.0",
-                "id": request_id,
-                "result": {"content": [{"type": "text", "text": str(exc)}], "isError": True},
-            }
+            return _tool_result(request_id, {"error": str(exc)}, is_error=True)
     if method == "resources/list":
         return {"jsonrpc": "2.0", "id": request_id, "result": {"resources": []}}
-    return {
-        "jsonrpc": "2.0",
-        "id": request_id,
-        "error": {"code": -32601, "message": f"method not found: {method}"},
-    }
+    return _error(request_id, -32601, f"method not found: {method}")
 
 
 def main() -> int:
@@ -347,8 +385,12 @@ def main() -> int:
         try:
             request = json.loads(line)
         except json.JSONDecodeError:
-            continue
-        response = handle(request)
+            response = _error(None, -32700, "parse error")
+        else:
+            try:
+                response = handle(request)
+            except Exception as exc:
+                response = _error(None, -32603, f"internal error: {exc}")
         if response is not None:
             sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
             sys.stdout.flush()

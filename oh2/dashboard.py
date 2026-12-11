@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -13,11 +14,12 @@ import sys
 import threading
 import time
 import webbrowser
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlparse
 
 from . import config, control, standards
-from .store import RunStore, aggregate, intent_goal, now_iso
+from .store import RunStore, aggregate, atomic_write, intent_goal, now_iso
 
 
 def _assets() -> tuple[str, str, str]:
@@ -29,7 +31,12 @@ def _assets() -> tuple[str, str, str]:
 
 def _safe_json(doc: dict) -> str:
     text = json.dumps(doc, ensure_ascii=False, separators=(",", ":"))
-    return text.replace("</", "<\\/")
+    return (
+        text.replace("</", "<\\/")
+        .replace("<", "\\u003c")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
 
 
 def build_data(store: RunStore, current: str | None = None) -> dict:
@@ -39,13 +46,23 @@ def build_data(store: RunStore, current: str | None = None) -> dict:
             doc = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
+        if not isinstance(doc, dict):
+            continue
         meta = doc.get("run", {})
+        if not isinstance(meta, dict):
+            continue
         meta = dict(meta)
+        meta["id"] = str(meta.get("id") or path.parent.name)
+        if not meta["id"]:
+            continue
         if not meta.get("goal_hint"):
             meta["goal_hint"] = intent_goal(meta.get("intent", ""))
         meta["status"] = doc.get("status", "unknown")
-        meta["overall"] = aggregate(doc.get("tasks", []))
-        meta["tasks"] = doc.get("tasks", [])
+        try:
+            meta["overall"] = aggregate(doc.get("tasks", []))
+        except Exception:
+            meta["overall"] = {}
+        meta["tasks"] = doc.get("tasks", []) if isinstance(doc.get("tasks"), list) else []
         meta["target_info"] = doc.get("target", {})
         meta["created_at"] = doc.get("created_at", "")
         meta["finished_at"] = doc.get("finished_at", "")
@@ -123,18 +140,18 @@ def render(store: RunStore, current: str | None = None, *, write_index: bool = T
     page = (
         html.replace("__HBENCH_CSS__", css)
         .replace("__HBENCH_JS__", js)
-        .replace("__HBENCH_DATA__", _safe_json(data))
         .replace("__HBENCH_TITLE__", title)
         .replace("__HBENCH_TIME__", data["generatedAt"])
         .replace("__HBENCH_VERSION__", config.VERSION)
+        .replace("__HBENCH_DATA__", _safe_json(data))
     )
     # One global template for every run. A bench never writes its own UI.
     path = store.root / "index.html"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(page, encoding="utf-8")
-    payload = build_data(store, current)
-    (store.root / "dashboard.json").write_text(
-        json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+    atomic_write(path, page)
+    atomic_write(
+        store.root / "dashboard.json",
+        json.dumps(data, ensure_ascii=False),
     )
     return path
 
@@ -148,7 +165,7 @@ def control_run(store: RunStore, run_id: str, action: str) -> dict:
     root = store.root.resolve()
     if root not in run_dir.parents or not (run_dir / "results.json").is_file():
         raise FileNotFoundError("run not found")
-    control.write(run_dir, "stop" if action == "complete" else action)
+    control.write(run_dir, action)
     doc = store.load(run_id)
     if action == "pause":
         doc["status"] = "pausing"
@@ -162,12 +179,9 @@ def control_run(store: RunStore, run_id: str, action: str) -> dict:
             if item.get("status") in ("pending", "running", "paused", "stopped"):
                 item["status"] = "complete"
                 item.setdefault("notes", []).append("marked complete from web")
-        pid = int((doc.get("run") or {}).get("pid") or 0)
-        if pid:
-            try:
-                os.kill(pid, signal.SIGTERM)
-            except OSError:
-                pass
+        # The runner notices the cooperative complete action at the next round
+        # boundary. Do not signal it, or its SIGTERM handler would overwrite
+        # this status with stopped.
     else:
         doc["status"] = "stopping"
         pid = int((doc.get("run") or {}).get("pid") or 0)
@@ -181,13 +195,30 @@ def control_run(store: RunStore, run_id: str, action: str) -> dict:
     return {"run_id": run_id, "action": action, "status": doc["status"]}
 
 
-def delete_run(store: RunStore, run_id: str) -> dict:
+ACTIVE_STATUSES = {
+    "running", "preparing", "ready", "queued", "resuming", "paused", "pausing", "stopping",
+}
+COMPLETE_STATUSES = {"complete", "completed"}
+
+
+def _run_status(path: Path) -> str:
+    try:
+        doc = json.loads((path / "results.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return ""
+    return str(doc.get("status") or "")
+
+
+def delete_run(store: RunStore, run_id: str, *, force: bool = False) -> dict:
     if not re.fullmatch(r"[A-Za-z0-9._-]+", run_id or ""):
         raise ValueError("invalid run id")
     path = (store.root / run_id).resolve()
     root = store.root.resolve()
     if root not in path.parents or not (path / "results.json").is_file():
         raise FileNotFoundError("run not found")
+    status = _run_status(path)
+    if status in ACTIVE_STATUSES and not force:
+        raise RuntimeError("run is active: " + run_id)
     shutil.rmtree(path)
     render(store)
     return {"deleted": run_id}
@@ -202,11 +233,8 @@ def delete_runs(store: RunStore, run_ids: list[str], *, force: bool = False) -> 
         root = store.root.resolve()
         if root not in path.parents or not (path / "results.json").is_file():
             raise FileNotFoundError("run not found: " + run_id)
-        try:
-            status = json.loads((path / "results.json").read_text(encoding="utf-8")).get("status")
-        except json.JSONDecodeError:
-            status = ""
-        if status in ("running", "preparing", "ready", "queued", "resuming") and not force:
+        status = _run_status(path)
+        if status in ACTIVE_STATUSES and not force:
             raise RuntimeError("run is active: " + run_id)
         allowed.append(path)
     for path in allowed:
@@ -215,7 +243,7 @@ def delete_runs(store: RunStore, run_ids: list[str], *, force: bool = False) -> 
     return {"deleted": [path.name for path in allowed]}
 
 
-def stop_all_runs(store: RunStore) -> dict:
+def stop_all_runs(store: RunStore, *, include_server: bool = False) -> dict:
     stopped = []
     for result in sorted(store.root.glob("*/results.json")):
         try:
@@ -223,7 +251,7 @@ def stop_all_runs(store: RunStore) -> dict:
         except (OSError, json.JSONDecodeError):
             continue
         status = doc.get("status")
-        if status not in ("running", "preparing", "ready", "queued", "resuming", "paused", "pausing", "stopping"):
+        if status not in ACTIVE_STATUSES:
             continue
         run_id = result.parent.name
         control.write(result.parent, "stop")
@@ -242,7 +270,7 @@ def stop_all_runs(store: RunStore) -> dict:
                 item.setdefault("notes", []).append("stopped by hbench stop")
         store.save(run_id, doc)
         stopped.append(run_id)
-    server = stop_background(store)
+    server = stop_background(store) if include_server else {"stopped": False, "message": "dashboard server kept running"}
     if stopped:
         render(store)
     return {"stopped": stopped, "server": server}
@@ -282,7 +310,7 @@ def delete_all(store: RunStore, *, force: bool = False) -> dict:
             status = json.loads(result.read_text(encoding="utf-8")).get("status")
         except (OSError, json.JSONDecodeError):
             status = ""
-        if status in ("running", "preparing", "ready", "queued", "resuming", "paused", "pausing", "stopping") and not force:
+        if status in ACTIVE_STATUSES and not force:
             continue
         removed.append(result.parent.name)
         shutil.rmtree(result.parent, ignore_errors=True)
@@ -297,7 +325,7 @@ def delete_completed(store: RunStore) -> dict:
             doc = json.loads(result.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
-        if doc.get("status") in ("running", "preparing", "ready", "queued", "resuming"):
+        if doc.get("status") not in COMPLETE_STATUSES:
             continue
         removed.append(result.parent.name)
         shutil.rmtree(result.parent, ignore_errors=True)
@@ -305,46 +333,107 @@ def delete_completed(store: RunStore) -> dict:
     return {"deleted": removed}
 
 
-class DashboardHandler(SimpleHTTPRequestHandler):
-    def __init__(self, *args, store: RunStore | None = None, **kwargs):
+class DashboardHandler(BaseHTTPRequestHandler):
+    def __init__(self, *args, store: RunStore | None = None, admin_token: str = "", **kwargs):
         self.store = store
-        super().__init__(*args, directory=str(store.root) if store else None, **kwargs)
+        self.admin_token = admin_token
+        super().__init__(*args, **kwargs)
 
-    def do_POST(self) -> None:  # noqa: N802
-        if self.path not in ("/api/delete-run", "/api/control-run", "/api/stop-all"):
-            self.send_error(404)
-            return
+    def _json(self, status: int, payload: dict) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _is_local(self) -> bool:
         client = self.client_address[0] if self.client_address else ""
         if client not in ("127.0.0.1", "::1", "localhost"):
-            self.send_error(403, "admin control is allowed from localhost only")
+            return False
+        # Cloudflared and other reverse proxies connect from loopback. Treat a
+        # forwarded header as remote so the tunnel can never become admin.
+        for header in ("CF-Connecting-IP", "X-Forwarded-For", "Forwarded"):
+            if self.headers.get(header):
+                return False
+        return True
+
+    def _admin_cookie(self) -> str:
+        raw = self.headers.get("Cookie", "")
+        for part in raw.split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == "hbench_admin":
+                return value.strip()
+        return ""
+
+    def do_GET(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        if path in ("/", "/index.html"):
+            target = self.store.root / "index.html"
+            content_type = "text/html; charset=utf-8"
+        elif path == "/dashboard.json":
+            target = self.store.root / "dashboard.json"
+            content_type = "application/json"
+        else:
+            self.send_error(404)
+            return
+        try:
+            body = target.read_bytes()
+        except OSError:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        if path in ("/", "/index.html") and self._is_local():
+            self.send_header(
+                "Set-Cookie",
+                f"hbench_admin={self.admin_token}; HttpOnly; SameSite=Strict; Path=/",
+            )
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        if path not in ("/api/delete-run", "/api/control-run", "/api/stop-all"):
+            self.send_error(404)
+            return
+        if not self._is_local() or self._admin_cookie() != self.admin_token:
+            self._json(403, {"error": "admin control is allowed from the local dashboard only"})
+            return
+        content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            self._json(415, {"error": "application/json required"})
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
+            if length < 0 or length > 1_000_000:
+                raise ValueError("request body is too large")
             body = json.loads(self.rfile.read(length) or b"{}")
-            if self.path == "/api/stop-all":
+            if not isinstance(body, dict):
+                raise ValueError("request body must be an object")
+            if path == "/api/stop-all":
                 result = stop_all_runs(self.store)
-            elif self.path == "/api/control-run":
+            elif path == "/api/control-run":
                 result = control_run(self.store, str(body.get("run_id", "")), str(body.get("action", "")))
             elif body.get("all_completed"):
                 result = delete_completed(self.store)
             elif isinstance(body.get("run_ids"), list):
-                result = delete_runs(self.store, [str(item) for item in body["run_ids"]], force=bool(body.get("force")))
+                result = delete_runs(
+                    self.store,
+                    [str(item) for item in body["run_ids"]],
+                    force=bool(body.get("force")),
+                )
             else:
-                result = delete_run(self.store, str(body.get("run_id", "")))
+                result = delete_run(
+                    self.store,
+                    str(body.get("run_id", "")),
+                    force=bool(body.get("force")),
+                )
         except Exception as exc:
-            payload = json.dumps({"error": str(exc)}).encode("utf-8")
-            self.send_response(400)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+            self._json(400, {"error": str(exc)})
             return
-        payload = json.dumps(result).encode("utf-8")
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
+        self._json(200, result)
 
     def log_message(self, fmt: str, *args) -> None:
         super().log_message(fmt, *args)
@@ -459,7 +548,10 @@ def serve(
     tunnel: bool = True,
 ) -> None:
     render(store)
-    handler = lambda *args, **kwargs: DashboardHandler(*args, store=store, **kwargs)  # noqa: E731
+    admin_token = secrets.token_urlsafe(24)
+    handler = lambda *args, **kwargs: DashboardHandler(  # noqa: E731
+        *args, store=store, admin_token=admin_token, **kwargs
+    )
     server = ThreadingHTTPServer((host, port), handler)
     links = urls(host, port)
     print(f"dashboard bind: {links['bind']}")
@@ -526,6 +618,7 @@ def start_background(
         str(port),
         "--runs-dir",
         str(store.root),
+        "--tunnel" if tunnel else "--no-tunnel",
     ]
     proc = subprocess.Popen(
         argv,

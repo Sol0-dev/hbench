@@ -718,6 +718,8 @@ def select_tasks(
         selected = [t for t in selected if matches(t, exact)]
     elif wanted:
         selected = [t for t in selected if matches(t, wanted)]
+    if not selected and exact:
+        return []
     if not selected:
         selected = list(pack.tasks)
     if max_tasks is not None and max_tasks > 0:

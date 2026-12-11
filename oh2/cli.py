@@ -34,7 +34,7 @@ from .executor import AttemptRequest  # noqa: F401  (public contract)
 from .harness import Harness, build_base
 from .ledger import HBenchLedger
 from .recursion import run_task
-from .store import RunStore, new_run_id, now_iso
+from .store import RunStore, new_run_id, now_iso, valid_run_id
 from .targets import TargetInfo, resolve_target, stop_compose, write_target_doc
 
 DEFAULT_DOMAIN = "Web Application and API Security Researcher"
@@ -142,11 +142,22 @@ def parse_intent(text: str) -> dict:
         if cleaned:
             out["goals"] = cleaned
 
-    max_tasks = re.search(r"(?:max[- ]?tasks?|task[- ]?count|tasks?|number of tasks?|top|first)\s*[:=]?\s*(\d+)\b", low)
+    # A number inside a quoted goal is part of the hint, not a task count.
+    count_text = re.sub(
+        r"""\bgoals?\s*(?::|=)?\s*["'][^"']*["']""",
+        " ",
+        raw,
+        flags=re.I,
+    )
+    count_low = count_text.lower()
+    max_tasks = re.search(
+        r"(?:max[- ]?tasks?|task[- ]?count|tasks?|number of tasks?|top|first)\s*[:=]?\s*(\d+)\b",
+        count_low,
+    )
     if max_tasks:
         out["max_tasks"] = max(1, min(20, int(max_tasks.group(1))))
     else:
-        count = re.search(r"\b(\d+)\s+(?:specific\s+)?(?:goals?|tasks?)\b", low)
+        count = re.search(r"\b(\d+)\s+(?:specific\s+)?(?:goals?|tasks?)\b", count_low)
         if count:
             out["max_tasks"] = max(1, min(20, int(count.group(1))))
 
@@ -212,6 +223,19 @@ def _pick(explicit, parsed, key, default=None):
     if explicit is not None:
         return explicit
     return parsed.get(key, default)
+
+
+def _resolve_run_standard(domain: DomainPack, args, parsed: dict, profile) -> standards.Standard:
+    requested = args.standard or parsed.get("standard")
+    if requested and str(requested).strip().lower() == "auto":
+        requested = None
+    explicit_domain = bool(
+        getattr(args, "domain", None)
+        or parsed.get("domain")
+        or getattr(args, "pack", None)
+    )
+    inherited = None if explicit_domain else (profile.standard_id if profile else None)
+    return standards.standard_for_domain(domain.id, requested or inherited)
 
 
 def _resolve_tasks(args, parsed, domain: DomainPack, profile: discovery.ProjectProfile | None = None) -> list[Task]:
@@ -358,10 +382,7 @@ def _run_from_args(args, intent: str) -> int:
     if requested_target and requested_target.strip().lower() == "auto":
         requested_target = None
     target = requested_target or (profile.target if profile else DEFAULT_TARGET)
-    requested_standard = args.standard or parsed.get("standard")
-    if requested_standard and requested_standard.strip().lower() == "auto":
-        requested_standard = None
-    standard = standards.standard_for_domain(domain.id, requested_standard or (profile.standard_id if profile else None))
+    standard = _resolve_run_standard(domain, args, parsed, profile)
     if args.model and args.model != config.LOCKED_MODEL:
         print(f"note: model is locked to {config.LOCKED_MODEL}; ignoring {args.model}")
     model_choice = config.detect_model()
@@ -381,7 +402,11 @@ def _run_from_args(args, intent: str) -> int:
         print("error: no tasks selected", file=sys.stderr)
         return 1
 
-    run_id = args.run_id or args.resume or new_run_id(domain.name, target)
+    requested_run_id = args.run_id or args.resume
+    if requested_run_id and not valid_run_id(requested_run_id):
+        print(f"error: invalid run id: {requested_run_id!r}", file=sys.stderr)
+        return 2
+    run_id = requested_run_id or new_run_id(domain.name, target)
     store = RunStore(args.runs_dir or config.DEFAULT_RUNS_DIR)
     existing = None
     if (store.dir(run_id) / "results.json").is_file():
@@ -819,8 +844,19 @@ def _run_from_args(args, intent: str) -> int:
         dashboard_path = dash.render(store, run_id)
     except KeyboardInterrupt:
         doc = store.load(run_id)
-        doc["status"] = "stopped" if stop_requested["value"] else "cancelled"
+        control_action = str(control.read(store.dir(run_id)).get("action", ""))
+        if control_action == "complete":
+            doc["status"] = "complete"
+        else:
+            doc["status"] = "stopped" if stop_requested["value"] else "cancelled"
+        for item in doc.get("tasks", []):
+            if item.get("status") in ("pending", "running", "paused", "pausing"):
+                item["status"] = "stopped" if doc["status"] != "complete" else "complete"
+                item.setdefault("notes", []).append(
+                    "stopped before completion" if doc["status"] != "complete" else "marked complete"
+                )
         doc["finished_at"] = now_iso()
+        doc["live"] = {}
         store.save(run_id, doc)
         dash.render(store, run_id)
         print("\ncancelled", file=sys.stderr)
@@ -1005,7 +1041,7 @@ def cmd_tunnel(args) -> int:
 
 def cmd_stop(args) -> int:
     store = RunStore(args.runs_dir or config.DEFAULT_RUNS_DIR)
-    result = dash.stop_all_runs(store)
+    result = dash.stop_all_runs(store, include_server=True)
     pids = dash.stop_hbench_processes()
     print(f"stopped {len(result['stopped'])} run(s)")
     for run_id in result["stopped"]:
@@ -1048,7 +1084,7 @@ def cmd_delete(args) -> int:
         print("error: provide a run id, --completed, or --all", file=sys.stderr)
         return 1
     try:
-        result = dash.delete_run(store, args.run_id)
+        result = dash.delete_run(store, args.run_id, force=args.force)
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

@@ -225,9 +225,9 @@ def detect_bench_agent(configured: str | None = None) -> str:
     for candidate in ("hbench", "build"):
         if candidate in names:
             return candidate
-    if "auto" in names:
-        return "auto"
-    return ""
+    # The rollout workspace gets a generated hbench agent. Never fall back to
+    # an allow-all auto agent; that would override the workspace policy.
+    return "hbench"
 
 
 def runs_dir(raw: str | None = None) -> Path:

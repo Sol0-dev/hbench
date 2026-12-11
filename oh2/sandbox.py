@@ -16,6 +16,8 @@ import stat
 import subprocess
 from pathlib import Path
 
+from . import config
+
 
 def _norm(path: str | Path) -> str:
     return str(Path(path).expanduser().resolve())
@@ -30,7 +32,18 @@ def build_policy(workspace: Path, target: str, target_kind: str) -> dict:
         candidate = Path(target).expanduser()
         if candidate.exists():
             target_path = _norm(candidate)
-            if target_path != _norm(workspace):
+            workspace_path = Path(_norm(workspace))
+            target_obj = Path(target_path)
+            runs_root = Path(config.DEFAULT_RUNS_DIR).expanduser().resolve()
+            overlaps_runs = (
+                target_obj == runs_root
+                or target_obj in runs_root.parents
+                or runs_root in target_obj.parents
+            )
+            contains_workspace = target_obj == workspace_path or target_obj in workspace_path.parents
+            if overlaps_runs or contains_workspace:
+                target_path = ""
+            elif target_path != str(workspace_path):
                 allowed.append(target_path)
     if str(target).startswith(("http://", "https://")):
         from urllib.parse import urlparse
@@ -62,10 +75,30 @@ def build_policy(workspace: Path, target: str, target_kind: str) -> dict:
         permissions.append({"action": "edit", "resource": f"{target_path}/*", "effect": "deny"})
         permissions.append({"action": "edit", "resource": f"{target_path}/**", "effect": "deny"})
 
+    # Disable every MCP server by name without copying its secrets into the
+    # workspace. The hbench MCP also has a runtime solver guard.
+    servers: dict[str, dict] = {
+        "hbench": {"type": "local", "command": ["/bin/false"], "enabled": False}
+    }
+    config_home = Path(
+        os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))
+    ).expanduser()
+    global_config = config_home / "opencode" / "opencode.json"
+    try:
+        raw = json.loads(global_config.read_text(encoding="utf-8"))
+        for name in (raw.get("mcp", {}).get("servers", {}) or {}):
+            servers[str(name)] = {
+                "type": "local",
+                "command": ["/bin/false"],
+                "enabled": False,
+            }
+    except (OSError, json.JSONDecodeError, AttributeError):
+        pass
+
     doc = {
         "$schema": "https://opencode.ai/config.json",
         "permissions": permissions,
-        "mcp": {"servers": {}},
+        "mcp": {"servers": servers},
     }
     return {
         "workspace": _norm(workspace),

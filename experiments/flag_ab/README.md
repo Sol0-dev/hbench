@@ -97,12 +97,14 @@ python3 experiments/flag_ab/run_experiment.py --out /tmp/hbench-flag-ab --worker
 ```
 
 Use `--vanilla-only` or `--bench-only` to run one arm. The runner writes a
-redacted HTML report to the output directory.
+redacted HTML report to the output directory. It also saves a full page
+screenshot next to the report using the default browser viewport.
 
 ## Screenshots
 
-Screenshots of the report and the redacted dashboard live in `screenshots/`.
-The dashboard screenshot uses `?redact=1`, so real flag values are not shown.
+Each experiment directory contains `report.html` and `screenshot.png` together.
+The reference dashboard screenshots live in `screenshots/`. They use
+`?redact=1`, so real flag values are not shown.
 
 ## Limitations
 

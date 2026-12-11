@@ -55,6 +55,10 @@ def digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
 
 
+def redact_flags(text: str) -> str:
+    return FLAG_RE.sub(lambda match: f"{match.group(1).upper()}{{redacted}}", text or "")
+
+
 def flags_in_text(text: str) -> set[str]:
     found: set[str] = set()
     for prefix, inner in FLAG_RE.findall(text or ""):
@@ -133,7 +137,7 @@ def measure(workspace: Path, task, standard, duration_s: float = 0.0) -> dict:
         "history_flag_hashes": sorted({digest(flag) for flag in history_flags}),
         "duration_s": round(float(duration_s), 3),
         "workspace": str(workspace),
-        "judge_notes": list(judged.notes[:6]),
+        "judge_notes": [redact_flags(note) for note in judged.notes[:6]],
     }
 
 
@@ -348,6 +352,26 @@ def bar_svg(rows: list[dict], key: str, label: str, color: str, max_value: int |
     return "".join(parts)
 
 
+def screenshot_report(report: Path) -> str:
+    """Save a full page screenshot next to the report using the default viewport."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception:
+        return ""
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(args=["--no-sandbox"])
+            page = browser.new_page()
+            page.goto(report.as_uri(), wait_until="load")
+            target = report.with_name("screenshot.png")
+            page.screenshot(path=str(target), full_page=True)
+            browser.close()
+        return str(target)
+    except Exception as exc:
+        print(f"screenshot failed: {exc}", flush=True)
+        return ""
+
+
 def write_report(root: Path, data: dict) -> Path:
     s = data["summary"]
     bench = data["bench"]
@@ -465,22 +489,40 @@ def main() -> int:
 
     bench: list[dict] = []
     vanilla: list[dict] = []
-    if not args.vanilla_only:
+
+    def run_bench_arm() -> list[dict]:
         print(f"[{now()}] starting hbench arm", flush=True)
         result = run_bench(root / "bench-runs", root / "bench.log", timeout=args.timeout)
         print(f"[{now()}] hbench arm finished rc={result['returncode']} in {result['duration_s']}s", flush=True)
-        bench = bench_rows(root / "bench-runs", task, standard)
-        (root / "bench-rows.json").write_text(json.dumps(bench, indent=2) + "\n", encoding="utf-8")
-    if not args.bench_only:
+        rows = bench_rows(root / "bench-runs", task, standard)
+        (root / "bench-rows.json").write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
+        return rows
+
+    def run_vanilla_arm() -> list[dict]:
         print(f"[{now()}] starting vanilla arm", flush=True)
-        vanilla = vanilla_rows(root / "vanilla", task, standard, prompt, args.workers, args.timeout)
-        (root / "vanilla-rows.json").write_text(json.dumps(vanilla, indent=2) + "\n", encoding="utf-8")
+        rows = vanilla_rows(root / "vanilla", task, standard, prompt, args.workers, args.timeout)
+        (root / "vanilla-rows.json").write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
+        return rows
+
+    if args.vanilla_only:
+        vanilla = run_vanilla_arm()
+    elif args.bench_only:
+        bench = run_bench_arm()
+    else:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            bench_future = pool.submit(run_bench_arm)
+            vanilla_future = pool.submit(run_vanilla_arm)
+            bench = bench_future.result()
+            vanilla = vanilla_future.result()
 
     data = summarize(bench, vanilla, manifest)
     data["finished_at"] = now()
     (root / "summary.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     report = write_report(root, data)
     print(f"[{now()}] report: {report}", flush=True)
+    shot = screenshot_report(report)
+    if shot:
+        print(f"[{now()}] screenshot: {shot}", flush=True)
     print(json.dumps(data["summary"], indent=2), flush=True)
     return 0
 
