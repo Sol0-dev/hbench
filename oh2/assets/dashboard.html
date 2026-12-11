@@ -91,15 +91,15 @@
 
         <section class="panel" id="panel-tasks" role="tabpanel" aria-labelledby="tab-tasks" hidden>
           <div class="card">
-            <div class="section-head"><h3>Task heatmap</h3><p>Score by task and k. Empty cells are rounds that did not run.</p></div>
+            <div class="section-head"><h3>Task heatmap</h3><p>Score by prompted task and k. Empty cells are rounds that did not run.</p></div>
             <div class="table-wrap"><div id="heatmap"></div></div>
           </div>
           <div class="card section-card">
-            <div class="section-head"><h3>Flag scorecard</h3><p>Every flag found, the task that found it, the judge quality, and its OWASP mapping for the selected domain standards</p></div>
+            <div class="section-head"><h3>Flag scorecard</h3><p>Flags for the prompted task or tasks, with the judge quality and the OWASP mapping for the selected domain standards</p></div>
             <div class="table-wrap"><table id="flagScorecard"></table></div>
           </div>
           <div class="card section-card">
-            <div class="section-head"><h3>Task detail</h3><p>Flag, report, and the actual request and response used during testing</p></div>
+            <div class="section-head"><h3>Task detail</h3><p>Flag, report, and the actual request and response for each prompted task</p></div>
             <div class="table-wrap"><table id="taskTable"></table></div>
           </div>
         </section>

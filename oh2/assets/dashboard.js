@@ -586,7 +586,16 @@
       table.innerHTML = "";
       return;
     }
-    const tasks = run.tasks || [];
+    const allTasks = run.tasks || [];
+    const promptedTasks = new Set(requestedTaskIds(run));
+    const tasks = promptedTasks.size
+      ? allTasks.filter((task) => promptedTasks.has(task.task_id))
+      : allTasks;
+    if (!tasks.length) {
+      host.innerHTML = '<div class="empty">No prompted task rows to show.</div>';
+      table.innerHTML = '<tbody><tr><td class="empty">No prompted task rows to show.</td></tr></tbody>';
+      return;
+    }
     const maxK = Math.max(0, ...tasks.map((t) => Math.max(0, (t.per_k || []).length - 1)));
     const cols = [];
     for (let k = 0; k <= maxK; k++) cols.push(k);

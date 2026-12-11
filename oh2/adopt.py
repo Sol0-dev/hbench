@@ -258,16 +258,19 @@ def _merge_project_lessons(path: Path, lessons: list[str]) -> bool:
         existing = path.read_text(encoding="utf-8", errors="replace")
         if existing.strip() and marker not in existing:
             return False
-        bullets = [
+        raw_bullets = [
             line.strip()[2:].strip()
             for line in existing.splitlines()
             if line.strip().startswith("- ")
         ]
     else:
-        bullets = []
-    for lesson in lessons:
-        if lesson and lesson not in bullets:
-            bullets.append(lesson)
+        raw_bullets = []
+    bullets: list[str] = []
+    for raw in raw_bullets + list(lessons):
+        cleaned = re.sub(r"(?im)^\s*-?\s*Round\s+\d+[^:\n]*:\s*", "", str(raw)).strip("- ").strip()
+        cleaned = _clean_project_line(cleaned).strip("- ").strip()
+        if cleaned and cleaned not in bullets:
+            bullets.append(cleaned)
     body = ["# AGENT HARNESS LESSONS", ""]
     body.extend(f"- {lesson}" for lesson in bullets[:40])
     body += ["", marker, ""]

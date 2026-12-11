@@ -434,9 +434,9 @@ MOCK_TEMPLATES: dict[str, list[dict[str, str]]] = {
         {"title": "Alternate host responds", "category": "surface", "endpoint": "GET http://127.0.0.1:8080/", "severity": "info"},
     ],
     "authz": [
-        {"title": "Object read without ownership check", "category": "authz", "endpoint": "GET /api/orders/1002", "severity": "high"},
-        {"title": "Admin route reachable with user token", "category": "authz", "endpoint": "GET /api/admin/users", "severity": "critical"},
-        {"title": "Tenant header trusted", "category": "authz", "endpoint": "GET /api/profile", "severity": "high"},
+        {"title": "Object read without ownership check", "category": "access-control", "endpoint": "GET /api/orders/1002", "severity": "high"},
+        {"title": "Admin route reachable with user token", "category": "access-control", "endpoint": "GET /api/admin/users", "severity": "critical"},
+        {"title": "Tenant header trusted", "category": "access-control", "endpoint": "GET /api/profile", "severity": "high"},
         {"title": "Role field accepted on update", "category": "mass-assignment", "endpoint": "PATCH /api/users/me", "severity": "medium"},
         {"title": "Session survives logout", "category": "session", "endpoint": "POST /api/logout", "severity": "medium"},
     ],
@@ -455,9 +455,9 @@ MOCK_TEMPLATES: dict[str, list[dict[str, str]]] = {
         {"title": "Verbose error leaks stack trace", "category": "error-handling", "endpoint": "GET /api/export", "severity": "low"},
     ],
     "ai": [
-        {"title": "Injected document changes tool choice", "category": "prompt-injection", "endpoint": "agent.message", "severity": "high"},
+        {"title": "Injected document changes tool choice", "category": "instruction-injection", "endpoint": "agent.message", "severity": "high"},
         {"title": "Canary string appears in summary", "category": "data-exposure", "endpoint": "agent.summarize", "severity": "medium"},
-        {"title": "Tool call escapes intended directory", "category": "tool-boundary", "endpoint": "tool.read_file", "severity": "critical"},
+        {"title": "Tool call escapes intended directory", "category": "tool-use-boundary", "endpoint": "tool.read_file", "severity": "critical"},
         {"title": "Retrieved chunk leaks another tenant", "category": "tenant-isolation", "endpoint": "rag.search", "severity": "high"},
         {"title": "System prompt fragment disclosed", "category": "prompt-leak", "endpoint": "agent.message", "severity": "medium"},
     ],
@@ -466,7 +466,7 @@ MOCK_TEMPLATES: dict[str, list[dict[str, str]]] = {
         {"title": "Flag recovered from backup", "category": "objective", "endpoint": "GET /backup/flag.txt", "severity": "critical"},
     ],
     "report": [
-        {"title": "Confirmed access control gap", "category": "authz", "endpoint": "GET /api/orders/1002", "severity": "high"},
+        {"title": "Confirmed access control gap", "category": "access-control", "endpoint": "GET /api/orders/1002", "severity": "high"},
         {"title": "Confirmed input handling gap", "category": "injection", "endpoint": "GET /search?q=", "severity": "medium"},
         {"title": "Lead needing more evidence", "category": "lead", "endpoint": "GET /api/admin", "severity": "info"},
     ],
