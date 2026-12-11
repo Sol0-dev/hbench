@@ -244,8 +244,6 @@ isolation, sandbox policy, delete safety, dashboard data, and the mock CLI.
 ## More
 
 - [AUDIT.md](AUDIT.md): core logic audit and hardening notes.
-- [experiments/flag_ab](experiments/flag_ab): controlled OpenCode versus
-  hbench experiment, redacted report, and screenshots.
 
 ## License
 
