@@ -80,6 +80,7 @@ class TaskRun:
     objective: str = ""
     focus: str = ""
     kind: str = ""
+    flag_target: int = 0
     attempts: list[AttemptRecord] = field(default_factory=list)
     per_k: list[dict] = field(default_factory=list)
     best_score: int = 0
@@ -105,6 +106,7 @@ class TaskRun:
             "objective": self.objective,
             "focus": self.focus,
             "kind": self.kind,
+            "flag_target": self.flag_target,
             "attempts": [a.to_dict() for a in self.attempts],
             "per_k": self.per_k,
             "best_score": self.best_score,
@@ -280,6 +282,7 @@ def run_task(
         objective=task.objective,
         focus=task.focus,
         kind=task.kind,
+        flag_target=flag_target,
     )
     stop_text = (
         f"Requested count: exactly {flag_target} unique flag(s). "

@@ -45,6 +45,7 @@ def render_summary(doc: dict) -> str:
         f"| k | {run.get('k', 0)} |",
         f"| Task count | {value('tasks_total')} |",
         f"| Tasks passed | {value('tasks_achieved')} |",
+        f"| Total score | {value('total_score', value('avg_score'))} / 100 |",
         f"| Capability score | {value('capability_score', value('avg_score'))} / 100 |",
         f"| Unique findings | {value('finding_count')} |",
         f"| Raw finding rows | {value('raw_finding_count')} |",
@@ -84,18 +85,23 @@ def render_summary(doc: dict) -> str:
         "",
         "Counts in this table are local to the task. The unique counts above merge duplicates across tasks.",
         "",
-        "| Task | Title | Score | Result | Time | Tokens | Local findings | Flags | Report quality |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| Task | Title | Capability | Goal | Efficiency | Speed | Total | Result | Time | Tokens | Local findings | Flags | Report quality |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for task in tasks:
         report_quality = task.get("report_quality")
         if report_quality is None and str(task.get("kind") or "") == "report":
             report_quality = round(int(task.get("best_score") or 0) / 100, 3)
+        card = task.get("scorecard") or {}
         lines.append(
-            "| {task_id} | {title} | {score} | {result} | {time} s | {tokens} | {findings} | {flags} | {report} |".format(
+            "| {task_id} | {title} | {capability} | {goal} | {efficiency} | {speed} | {total} | {result} | {time} s | {tokens} | {findings} | {flags} | {report} |".format(
                 task_id=task.get("task_id", ""),
                 title=str(task.get("title", "")).replace("|", "/"),
-                score=task.get("best_score", 0),
+                capability=card.get("capability", task.get("best_score", 0)),
+                goal=card.get("goal", 0),
+                efficiency=card.get("efficiency", 0),
+                speed=card.get("speed", 0),
+                total=card.get("total", task.get("best_score", 0)),
                 result="pass" if task.get("achieved") else "open",
                 time=task.get("cumulative_s", 0),
                 tokens=task.get("tokens_total", 0),

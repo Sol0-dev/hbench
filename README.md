@@ -86,6 +86,11 @@ can ask for flags, a report, or a specific security objective.
 ## What a run measures
 
 - Capability score from the strict parallel judge panel.
+- Total score for each task and for the whole run:
+  - 40% capability.
+  - 30% goal completion, including flags found or task achieved.
+  - 15% token efficiency.
+  - 15% speed.
 - Prompt scorecard: requested tasks, flags, and reports versus delivered.
 - Task accuracy, flag accuracy, report accuracy, and report quality.
 - Unique findings, merged finding rows, and unique flags.
@@ -175,11 +180,12 @@ efficiency, and four charts:
 - Tasks completed per k.
 - Points gained by the adopted round per k.
 
-It also shows the agent trace and the self-changes:
+It also shows the agent trace and the harness updates:
 
-- Agent trace: chain of thought JSON captured from OpenCode plus the exact
-  commands and tool calls used during each task.
-- Harness updates: the specific changes the agent made to its own harness, with a title, a short summary, and the detailed parts of the change.
+- Agent trace: formatted reasoning JSON and formatted trace JSON with the
+  exact commands and tool calls used during each task.
+- Harness updates: the specific changes the agent made to its own harness, with
+  a title, a short summary, and the detailed parts of the change.
 
 The All runs page has pause, continue, stop, complete, delete, delete selected,
 delete completed, and stop all controls.

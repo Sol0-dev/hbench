@@ -24,16 +24,6 @@
         <button class="tab nav-item" role="tab" id="tab-runs" aria-controls="panel-runs" aria-selected="false" data-tab="runs"><span class="nav-ico">03</span> All runs</button>
       </nav>
 
-      <div class="rail-card" id="railStats">
-        <div class="rail-label">Run status</div>
-        <div class="rail-value">Waiting</div>
-        <div class="rail-sub">Start with /hbench</div>
-      </div>
-
-      <div class="rail-foot">
-        <span class="dot" id="railDot"></span>
-        <span id="railLive">No live run</span>
-      </div>
     </aside>
 
     <div class="main">
@@ -103,6 +93,10 @@
           <div class="card">
             <div class="section-head"><h3>Task heatmap</h3><p>Score by task and k. Empty cells are rounds that did not run.</p></div>
             <div class="table-wrap"><div id="heatmap"></div></div>
+          </div>
+          <div class="card section-card">
+            <div class="section-head"><h3>Task scorecard</h3><p>Capability, goal, token efficiency, speed, and total score for each task</p></div>
+            <div class="table-wrap"><table id="taskScorecard"></table></div>
           </div>
           <div class="card section-card">
             <div class="section-head"><h3>Task detail</h3><p>Capability, speed, tokens, and the exact count for each task</p></div>

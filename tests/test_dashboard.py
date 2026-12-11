@@ -25,6 +25,7 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("Token efficiency per k", html)
             self.assertIn("Tasks completed per k", html)
             self.assertIn("Points gained per k", html)
+            self.assertIn("Total score", html)
             self.assertIn("Capability score", html)
             self.assertNotIn("\u2014", html)
             self.assertNotIn("\u2013", html)

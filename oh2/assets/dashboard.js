@@ -251,9 +251,16 @@
     const efficiency = overall.efficiency || {};
     const requestedTasks = Number(prompt.requested_tasks || total || 0);
 
+    const scorecard = overall.scorecard || {};
     const cards = [
       {
         cls: "accent",
+        label: "Total score",
+        value: fmt(overall.total_score != null ? overall.total_score : overall.avg_score, 1) + "/100",
+        sub: "Capability " + fmt(scorecard.capability, 1) + " | Goal " + fmt(scorecard.goal, 1) + " | Efficiency " + fmt(scorecard.efficiency, 1) + " | Speed " + fmt(scorecard.speed, 1)
+      },
+      {
+        cls: "",
         label: "Capability score",
         value: fmt(overall.capability_score != null ? overall.capability_score : overall.avg_score, 1) + "/100",
         sub: "Across " + fmt(requestedTasks, 0) + " requested " + (requestedTasks === 1 ? "task" : "tasks")
@@ -333,7 +340,6 @@
       title.textContent = "Benchmark dashboard";
       sub.textContent = "No run has been recorded yet. Start one with /hbench.";
       meta.innerHTML = '<span class="dot warn"></span><span>Waiting for first run</span>';
-      rail({});
       return;
     }
     title.textContent = run.domain || "Security benchmark";
@@ -350,7 +356,6 @@
     meta.innerHTML = '<span class="dot ' + cls + '"></span><span>' +
       esc(statusLabel(run.status)) + " | " + esc(model) + " | " + esc(run.engine || "engine") +
       " | " + esc(standard) + publicLink + "</span>";
-    rail(run);
   }
 
   function rail(run) {
@@ -433,20 +438,21 @@
     }
     host.innerHTML = rows.map(({ task, attempt }, index) => {
       const reasoning = (attempt.reasoning || []).map(redactText);
-      const tools = (attempt.transcript || []).filter((item) => item.type === "tool");
+      const tools = (attempt.transcript || [])
+        .filter((item) => item.type === "tool")
+        .map((tool) => ({
+          tool: tool.name || "tool",
+          input: redactText(toolInputText(tool.input)),
+          output: redactText(String(tool.output || "")),
+          status: tool.status || ""
+        }));
       return '<details class="trace-block"' + (index === 0 ? " open" : "") + '>' +
         '<summary><strong>' + esc(task.title || task.task_id) + '</strong> | k' + esc(attempt.k) +
         ' | ' + esc(attempt.candidate || "candidate") + ' | score ' + fmt(attempt.score, 0) + '</summary>' +
         '<p class="trace-label">Reasoning JSON</p>' +
         '<pre class="raw trace-json">' + esc(JSON.stringify(reasoning, null, 2)) + '</pre>' +
-        '<p class="trace-label">Exact tool calls and commands</p>' +
-        (tools.length
-          ? '<div class="table-wrap"><table><thead><tr><th>Tool</th><th>Command or input</th><th>Output</th><th>Status</th></tr></thead><tbody>' +
-            tools.map((tool) => '<tr><td><code>' + esc(tool.name || "tool") + '</code></td><td><code>' +
-              esc(redactText(toolInputText(tool.input))) + '</code></td><td class="trace-output">' +
-              esc(redactText(String(tool.output || "").slice(0, 900))) + '</td><td>' +
-              esc(tool.status || "") + '</td></tr>').join("") + '</tbody></table></div>'
-          : '<div class="empty">No tool calls captured.</div>') +
+        '<p class="trace-label">Trace JSON</p>' +
+        '<pre class="raw trace-json">' + esc(JSON.stringify(tools, null, 2)) + '</pre>' +
         '</details>';
     }).join("");
     const traceButton = document.getElementById("downloadTrace");
@@ -621,6 +627,21 @@
           '<td class="num">' + fmt(task.tokens_total || 0, 0) + "</td>" +
           "<td>" + esc(notes || "No notes") + "</td></tr>";
       }).join("") + "</tbody>";
+
+    const scoreTable = document.getElementById("taskScorecard");
+    if (scoreTable) {
+      scoreTable.innerHTML = "<thead><tr><th>Task</th><th>Capability</th><th>Goal</th><th>Token efficiency</th><th>Speed</th><th>Total</th></tr></thead><tbody>" +
+        tasks.map((task) => {
+          const card = task.scorecard || {};
+          return "<tr><td><strong>" + esc(task.title || task.task_id) + "</strong><br><span class=\"badge\">" +
+            esc(task.task_id) + "</span></td>" +
+            '<td class="num">' + fmt(card.capability, 1) + "</td>" +
+            '<td class="num">' + fmt(card.goal, 1) + "</td>" +
+            '<td class="num">' + fmt(card.efficiency, 1) + "</td>" +
+            '<td class="num">' + fmt(card.speed, 1) + "</td>" +
+            '<td class="num"><strong>' + fmt(card.total, 1) + "</strong></td></tr>";
+        }).join("") + "</tbody>";
+    }
   }
 
   function runBarChart(svg, rows, value, opts) {

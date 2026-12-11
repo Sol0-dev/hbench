@@ -172,6 +172,13 @@ def run_attempt(req: AttemptRequest) -> AttemptOutput:
         req.agent = "hbench"
     policy = sandbox.write_policy(req.workspace, req.target, req.target_kind)
     components = dict(req.harness.components)
+    for key, value in list(components.items()):
+        if isinstance(value, str):
+            components[key] = re.sub(
+                r"(?im)^\s*-\s*Round\s+\d+[^:]*:\s*",
+                "- ",
+                value,
+            )
     components["guardrails"] = (
         components.get("guardrails", "")
         + "\n"
@@ -187,14 +194,6 @@ def run_attempt(req: AttemptRequest) -> AttemptOutput:
     (history_dir / "sandbox-check.txt").write_text(
         sandbox.verify(policy, req.target), encoding="utf-8"
     )
-    (history_dir / "previous-scores.md").write_text(
-        req.scores_text or "# Previous scores and judge output\n\n_No prior scores._\n",
-        encoding="utf-8",
-    )
-    (history_dir / "other-runs.md").write_text(
-        req.other_runs_text or "# Other benchmark runs\n\n_No other runs yet._\n",
-        encoding="utf-8",
-    )
     agents = render_harness.render(
         req.domain,
         req.task,
@@ -207,8 +206,6 @@ def run_attempt(req: AttemptRequest) -> AttemptOutput:
     agents += """
 ## PRIOR METHOD AND SANDBOX
 Read history/previous-steps.md for exact prior tool commands.
-Read history/previous-scores.md for prior scores and judge output.
-Read history/other-runs.md for summaries of other runs.
 Read history/sandbox-check.txt to see the sandbox checks for this workspace.
 The history files do not contain raw findings, flags, secrets, or full responses.
 """
@@ -220,11 +217,6 @@ The history files do not contain raw findings, flags, secrets, or full responses
                 "id": req.task.id,
                 "title": req.task.title,
                 "objective": req.task.objective,
-                "kind": req.task.kind,
-                # Judge thresholds are intentionally not exposed to the solver.
-                "k": req.k,
-                "candidate": req.candidate,
-                "harness": req.harness.id,
             },
             indent=2,
         ),

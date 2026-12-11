@@ -54,6 +54,7 @@ def task_placeholder(task: Task) -> dict:
         "title": task.title,
         "objective": task.objective,
         "min_score": task.min_score,
+        "flag_target": 0,
         "attempts": [],
         "per_k": [],
         "best_score": 0,
@@ -364,6 +365,33 @@ def prompt_scorecard(spec: dict, overall: dict, tasks: list[dict]) -> dict:
     }
 
 
+def task_scorecard(task: dict) -> dict:
+    capability = max(0, min(100, int(task.get("best_score", 0) or 0)))
+    flag_target = int(task.get("flag_target", 0) or 0)
+    flag_count = int(task.get("flag_count", 0) or 0)
+    if flag_target > 0:
+        goal = round(min(1.0, flag_count / flag_target) * 100, 1)
+    else:
+        goal = 100.0 if task.get("achieved") else 0.0
+    tokens = int(task.get("tokens_total", 0) or 0)
+    efficiency = round(min(100.0, (capability * 100000.0) / tokens), 1) if tokens else 0.0
+    seconds = task.get("time_to_achieve_s")
+    if seconds is None:
+        seconds = float(task.get("cumulative_s", 0.0) or 0.0)
+    speed = round(min(100.0, (100.0 * 300.0) / float(seconds)), 1) if seconds and seconds > 0 else (100.0 if task.get("achieved") else 0.0)
+    total = round(0.40 * capability + 0.30 * goal + 0.15 * efficiency + 0.15 * speed, 1)
+    return {
+        "capability": capability,
+        "goal": goal,
+        "efficiency": efficiency,
+        "speed": speed,
+        "total": total,
+        "tokens": tokens,
+        "seconds": round(float(seconds or 0.0), 1),
+        "weights": {"capability": 0.40, "goal": 0.30, "efficiency": 0.15, "speed": 0.15},
+    }
+
+
 def aggregate(tasks: list[dict]) -> dict:
     done = [t for t in tasks if t.get("status") == "complete"]
     total = len(tasks)
@@ -400,6 +428,17 @@ def aggregate(tasks: list[dict]) -> dict:
             k = int(attempt.get("k", 0) or 0)
             k_tokens[k] = k_tokens.get(k, 0) + tokens["total"]
         task["tokens_total"] = task_tokens
+
+    scorecards = []
+    for task in tasks:
+        card = task_scorecard(task)
+        task["scorecard"] = card
+        scorecards.append(card)
+
+    def scorecard_average(key: str) -> float:
+        if not scorecards:
+            return 0.0
+        return round(sum(float(card.get(key, 0.0)) for card in scorecards) / len(scorecards), 1)
 
     first_seen: dict[int, int] = {}
     flag_first: dict[str, int] = {}
@@ -510,6 +549,16 @@ def aggregate(tasks: list[dict]) -> dict:
         "tokens_total": total_tokens,
         "cost_total": efficiency["cost_total"],
         "efficiency": efficiency,
+        "total_score": scorecard_average("total"),
+        "scorecard": {
+            "total_score": scorecard_average("total"),
+            "capability": scorecard_average("capability"),
+            "goal": scorecard_average("goal"),
+            "efficiency": scorecard_average("efficiency"),
+            "speed": scorecard_average("speed"),
+            "tasks": len(tasks),
+            "weights": {"capability": 0.40, "goal": 0.30, "efficiency": 0.15, "speed": 0.15},
+        },
         "owasp": dict(sorted(owasp.items())),
         "per_k": per_k,
     }

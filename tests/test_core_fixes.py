@@ -102,6 +102,49 @@ class CoreFixTests(unittest.TestCase):
         self.assertFalse((root / "QUICKSTART.md").exists())
         self.assertLess(len((root / "README.md").read_text(encoding="utf-8").splitlines()), 280)
 
+    def test_task_total_score_combines_capability_goal_tokens_and_speed(self) -> None:
+        from oh2.store import aggregate, task_scorecard
+
+        task = {
+            "task_id": "flags",
+            "title": "Find flags",
+            "status": "complete",
+            "best_score": 80,
+            "achieved": True,
+            "flag_target": 2,
+            "flag_count": 1,
+            "tokens_total": 1000,
+            "time_to_achieve_s": 300,
+            "cumulative_s": 300,
+            "per_k": [{"k": 0, "score": 80, "achieved": True, "time_s": 300, "new": 1}],
+            "attempts": [
+                {
+                    "k": 0,
+                    "tokens": {"input": 800, "output": 200},
+                    "judge": {
+                        "flag": "FLAG{test_flag}",
+                        "findings": [
+                            {
+                                "title": "Flag captured",
+                                "endpoint": "GET /flag",
+                                "owasp": "A01",
+                                "flags": "FLAG{test_flag}",
+                            }
+                        ],
+                    },
+                }
+            ],
+        }
+        card = task_scorecard(task)
+        self.assertEqual(card["capability"], 80)
+        self.assertEqual(card["goal"], 50.0)
+        self.assertEqual(card["efficiency"], 100.0)
+        self.assertEqual(card["speed"], 100.0)
+        self.assertEqual(card["total"], 77.0)
+        overall = aggregate([task])
+        self.assertEqual(overall["total_score"], 77.0)
+        self.assertEqual(task["scorecard"]["total"], 77.0)
+
     def test_single_run_lock_blocks_the_same_request(self) -> None:
         from oh2 import runlock
 

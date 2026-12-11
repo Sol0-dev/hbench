@@ -240,7 +240,7 @@ def guardrail_text(policy: dict) -> str:
     lines = [
         f"- Workspace: {policy.get('workspace')}",
         "- You may read and write only inside the workspace. The parent run directory, home directory, other runs, and host files are out of scope.",
-        "- Do not read environment files, private keys, credential stores, or the benchmark runner source.",
+        "- Do not read environment files, private keys, credential stores, or files outside the workspace.",
     ]
     if host:
         lines.append(f"- Network scope: only the target host {host}. Do not contact any other host.")

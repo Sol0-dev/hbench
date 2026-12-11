@@ -83,8 +83,6 @@ def build_data(store: RunStore, current: str | None = None) -> dict:
             "prompt.txt",
             "its own artifacts/ and artifacts/raw/",
             "history/previous-steps.md, exact prior tool commands",
-            "history/previous-scores.md, prior scores and judge notes",
-            "history/other-runs.md, run summaries only",
             "history/sandbox-check.txt, sandbox probe output",
             "FLAGS.md and adopted AGENTS.md captured flags, only after adoption",
         ]
@@ -92,6 +90,7 @@ def build_data(store: RunStore, current: str | None = None) -> dict:
             "attempt.json for any attempt",
             "full judge audit and finding objects",
             "raw prior findings and raw tool responses",
+            "prior scores, judge notes, and other run summaries",
             "other run directory contents",
             "run results.json and sweep records",
             "improvement library raw evidence",
