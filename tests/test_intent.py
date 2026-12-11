@@ -41,7 +41,7 @@ class IntentTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             doc = json.loads(next(Path(tmp).glob("*/results.json")).read_text())
             self.assertEqual(len(doc["tasks"]), 4)
-            self.assertTrue(all("prompt injection" in task["title"].lower() for task in doc["tasks"]))
+            self.assertTrue(all("prompt injection" in task.get("objective", "").lower() for task in doc["tasks"]))
 
     def test_task_number_generates_that_many_tasks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -57,7 +57,7 @@ class IntentTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             doc = json.loads(next(Path(tmp).glob("*/results.json")).read_text())
             self.assertEqual(len(doc["tasks"]), 3)
-            self.assertTrue(all("test auth" in task["title"].lower() for task in doc["tasks"]))
+            self.assertTrue(all("test auth" in task.get("objective", "").lower() for task in doc["tasks"]))
             self.assertIn("Custom Domain", doc["run"]["domain"])
             self.assertIn("test auth", doc["run"]["intent"])
 

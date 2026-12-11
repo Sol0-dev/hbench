@@ -43,6 +43,7 @@ def task_placeholder(task: Task) -> dict:
     return {
         "task_id": task.id,
         "title": task.title,
+        "objective": task.objective,
         "min_score": task.min_score,
         "attempts": [],
         "per_k": [],

@@ -253,7 +253,7 @@ def _resolve_tasks(args, parsed, domain: DomainPack, profile: discovery.ProjectP
             hinted.append(
                 Task(
                     id=focus.id,
-                    title=f"{focus.title} | {goal_text}",
+                    title=focus.title,
                     objective=f"{goal_text}. {focus.objective}",
                     focus=focus.focus,
                     kind=focus.kind,
@@ -441,6 +441,7 @@ def _run_from_args(args, intent: str) -> int:
         "seed": args.seed,
         "isolation": "workspace and target only",
         "intent": intent.strip(),
+        "goal_hint": next((g for g in (args.goal or args.goals or parsed.get("goals", [])) if g), "") if isinstance((args.goal or args.goals or parsed.get("goals", [])), list) else "",
         "pid": os.getpid(),
         "version": config.VERSION,
     }
