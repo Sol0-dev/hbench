@@ -26,6 +26,7 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("Tasks completed per k", html)
             self.assertIn("Points gained per k", html)
             self.assertIn("Capability score", html)
+            self.assertIn("New findings", html)
             self.assertIn("Flag scorecard", html)
             self.assertIn("Request and response", html)
             self.assertIn("standardsForRun", html)

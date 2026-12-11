@@ -270,6 +270,12 @@
         label: "Token efficiency",
         value: efficiency.grade || "n/a",
         sub: fmt(efficiency.total_tokens || 0, 0) + " tokens | " + fmt(efficiency.score_per_1k_tokens || 0, 2) + " score per 1k"
+      },
+      {
+        cls: "blue",
+        label: "New findings",
+        value: fmt(overall.finding_count != null ? overall.finding_count : overall.new_total, 0),
+        sub: fmt(overall.raw_finding_count || 0, 0) + " raw rows | " + fmt(overall.flag_count || 0, 0) + " flags"
       }
     ];
     host.innerHTML = cards.map((card) =>
