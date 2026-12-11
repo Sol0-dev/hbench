@@ -7,9 +7,10 @@ builds a task suite, runs real agent rollouts, judges the evidence, and carries
 the best harness forward. It is built for web applications, APIs, AI systems,
 CTF labs, cloud, and network targets.
 
-No LLM API key is stored or shipped. Rollouts use the OpenCode model that is
-already configured. The model is locked to
-`opencode-go/deepseek-v4.1-flash`.
+No LLM API key is stored or shipped. Rollouts use the model in the current
+OpenCode session. If you pass `--model provider/model`, that model is used
+instead. Different users can use different models, including free or locally
+configured models.
 
 ## Install
 
@@ -66,6 +67,8 @@ uses the project directory or the scanned target.
 - An explicit `task: N` wins over the number in the goal.
 - `-k N` sets the number of refinement rounds. `-k 0 --no-refine` runs the
   baseline only.
+- `--model provider/model` overrides the model detected from the current
+  OpenCode session.
 - `--no-tunnel` keeps the dashboard private.
 
 Task and goal mean the same thing in hbench. The domain tasks set the work

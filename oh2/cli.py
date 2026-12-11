@@ -450,10 +450,8 @@ def _run_from_args(args, intent: str) -> int:
         requested_target = None
     target = requested_target or (profile.target if profile else DEFAULT_TARGET)
     standard = _resolve_run_standard(domain, args, parsed, profile)
-    if args.model and args.model != config.LOCKED_MODEL:
-        print(f"note: model is locked to {config.LOCKED_MODEL}; ignoring {args.model}")
-    model_choice = config.detect_model()
-    model = model_choice.model
+    model_choice = config.detect_model(args.model)
+    model = model_choice.cli_value or model_choice.model
     agent = args.agent if args.agent is not None else config.detect_bench_agent()
     open_ended = bool(args.open_ended or parsed.get("open_ended"))
     authorized = bool(args.authorized or parsed.get("authorized"))
@@ -1015,8 +1013,7 @@ def cmd_doctor(args) -> int:
     print(f"{config.APP} {config.VERSION}")
     print(f"python:          {sys.version.split()[0]}")
     print(f"opencode:        {config.opencode_version()} ({config.opencode_bin()})")
-    print(f"model:           {choice.model} [{choice.source}]")
-    print(f"model lock:      {config.LOCKED_MODEL}")
+    print(f"model:           {choice.cli_value or choice.model} [{choice.source}]")
     print(f"command agent:   {agent or 'default'}")
     print(f"bench agent:     {config.detect_bench_agent()}")
     print(f"runs:            {store_root(args.runs_dir)}")

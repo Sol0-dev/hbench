@@ -33,8 +33,6 @@ DATA_HOME = _xdg("XDG_DATA_HOME", Path.home() / ".local" / "share")
 CONFIG_HOME = _xdg("XDG_CONFIG_HOME", Path.home() / ".config")
 STATE_HOME = _xdg("XDG_STATE_HOME", Path.home() / ".local" / "state")
 
-LOCKED_MODEL = "opencode-go/deepseek-v4.1-flash"
-
 DEFAULT_RUNS_DIR = Path(
     os.environ.get("HBENCH_RUNS_DIR", DATA_HOME / APP / "runs")
 ).expanduser()
@@ -82,10 +80,17 @@ def _run_json(argv: list[str], timeout: int = 30) -> dict | list | None:
 
 
 def detect_model(explicit: str | None = None) -> ModelChoice:
-    """Use the locked OpenCode Go model. No other model is selected."""
-    if explicit and explicit != LOCKED_MODEL:
-        return ModelChoice(model=LOCKED_MODEL, source="locked model (override ignored)")
-    return ModelChoice(model=LOCKED_MODEL, source="locked model")
+    """Use the model the current OpenCode user is using.
+
+    Detection order:
+    1. explicit --model
+    2. the current OpenCode session model
+    3. the OpenCode default model
+    4. the project or global config model
+    5. the first installed model
+    """
+    if explicit and str(explicit).strip():
+        return ModelChoice(model=str(explicit).strip(), source="explicit --model")
 
     oc = opencode_bin()
     session = os.environ.get("OPENCODE_SESSION_ID", "").strip()
