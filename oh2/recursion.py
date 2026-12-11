@@ -8,6 +8,7 @@ benchmark cannot regress just because a round was unlucky.
 
 from __future__ import annotations
 
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -124,6 +125,12 @@ class TaskRun:
             "status": self.status,
             "notes": self.notes,
         }
+
+
+def _new_workspace(root: Path) -> Path:
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix="agent-", dir=str(root)))
 
 
 def _execute(
@@ -257,6 +264,7 @@ def run_task(
     mode: str,
     max_probes: int,
     workspaces: Path,
+    work_root: Path | None = None,
     model: str,
     agent: str,
     engine: str,
@@ -272,6 +280,7 @@ def run_task(
     emit: Callable[[dict], None] | None = None,
     library: improvement.ImprovementLibrary | None = None,
     proposer_mode: str = "rules",
+    prior_lessons: list[str] | None = None,
     deadline: float | None = None,
     run_dir: Path | None = None,
 ) -> TaskRun:
@@ -297,7 +306,9 @@ def run_task(
     round_start = time.monotonic()
     time_to_achieve: float | None = None
 
-    baseline_ws = workspaces / "k0-base"
+    if work_root is None:
+        work_root = workspaces / ".work"
+    baseline_ws = _new_workspace(work_root)
     record, judged, used_harness, duration = _execute(
         run_id=run_id,
         task=task,
@@ -450,6 +461,7 @@ def run_task(
                     harness=best_harness,
                     rollouts=[attempt.to_dict() for attempt in run.attempts],
                     library=library or improvement.ImprovementLibrary(workspaces / "improvement", domain),
+                    prior_lessons=prior_lessons,
                 )
                 proposed = improvement.model_candidates(
                     context_dir,
@@ -481,14 +493,14 @@ def run_task(
                 k,
                 history_labels,
                 bool(best_record and best_record.achieved),
-                library_lessons=[entry.lesson for entry in library.entries()] if library else [],
+                library_lessons=(list(prior_lessons or []) + ([entry.lesson for entry in library.entries()] if library else [])),
                 domain=domain,
             )
         candidates = candidates[: max(1, max_probes)]
         started = time.monotonic()
 
         def probe(candidate: H.Harness) -> tuple[AttemptRecord, JudgeResult, H.Harness, float]:
-            ws = workspaces / f"k{k}-{candidate.label}"
+            ws = _new_workspace(work_root)
             return _execute(
                 run_id=run_id,
                 task=task,

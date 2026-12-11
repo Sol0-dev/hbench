@@ -20,49 +20,65 @@ class AdoptTests(unittest.TestCase):
             [
                 sys.executable, str(ENTRY), "run", "--engine", "mock", "--no-scan",
                 "--domain", domain, "--target", target, "--one", "--task", task,
-                "-k", "1", "--adopt", "both", "--no-serve", "--no-open-ended",
-                "--runs-dir", str(runs),
+                "-k", "1", "--adopt", "project", "--no-serve", "--no-open-ended",
+                "--project", str(project), "--runs-dir", str(runs),
             ],
             cwd=str(project), env=env, capture_output=True, text=True, timeout=120,
         )
 
-    def test_adoption_writes_project_and_global_for_different_directories(self) -> None:
+    def test_project_adoption_is_local_sanitized_and_preserves_user_text(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             config = root / "config"
             for name in ("alpha", "beta"):
                 (root / name).mkdir()
+                (root / name / "AGENTS.md").write_text("# User notes\n\nKeep this line.\n", encoding="utf-8")
             proc_a = self.run_project(root / "alpha", config, root / "runs-a", "Web Application and API Security Researcher", "authz", "lab://alpha")
             proc_b = self.run_project(root / "beta", config, root / "runs-b", "AI Security Researcher", "prompt-injection", "lab://beta")
             self.assertEqual(proc_a.returncode, 0, proc_a.stdout + proc_a.stderr)
             self.assertEqual(proc_b.returncode, 0, proc_b.stdout + proc_b.stderr)
 
-            alpha_agents = (root / "alpha" / "AGENTS.md").read_text(encoding="utf-8")
-            beta_agents = (root / "beta" / "AGENTS.md").read_text(encoding="utf-8")
-            self.assertIn("HARNESS2 ADOPTED HARNESS", alpha_agents)
-            self.assertIn("HARNESS2 ADOPTED HARNESS", beta_agents)
-            self.assertIn("Web Application and API Security Researcher", alpha_agents)
-            self.assertIn("AI Security Researcher", beta_agents)
-
-            alpha_dirs = list((root / "alpha" / ".opencode" / "harness2").glob("*/harness.json"))
-            beta_dirs = list((root / "beta" / ".opencode" / "harness2").glob("*/harness.json"))
-            self.assertTrue(alpha_dirs)
-            self.assertTrue(beta_dirs)
-            self.assertNotEqual(alpha_dirs[0].parent, beta_dirs[0].parent)
+            for name in ("alpha", "beta"):
+                agents = (root / name / "AGENTS.md").read_text(encoding="utf-8")
+                self.assertIn("Keep this line.", agents)
+                self.assertIn("project:start agent-guidance", agents)
+                self.assertIn("PROJECT GUIDANCE", agents)
+                for word in (
+                    "HARNESS2", "hbench", "benchmark", "Web Application and API Security Researcher",
+                    "AI Security Researcher", "OWASP", "Round ", "score", "flag{",
+                ):
+                    self.assertNotIn(word, agents)
+                self.assertFalse((root / name / ".opencode" / "harness2").exists())
 
             self.assertFalse((config / "opencode" / "AGENTS.md").exists())
-            global_config = json.loads((config / "opencode" / "opencode.json").read_text())
-            self.assertTrue(global_config["instructions"])
-            global_harness = Path(global_config["instructions"][-1]).read_text(encoding="utf-8")
-            self.assertIn("AI Security Researcher", global_harness)
-            self.assertTrue(list((config / "opencode" / "harness2").glob("*/harness.json")))
+            self.assertFalse((config / "opencode" / "opencode.json").exists())
+            self.assertFalse((config / "opencode" / "harness2").exists())
 
             doc = json.loads(next((root / "runs-a").glob("*/results.json")).read_text())
-            self.assertEqual(doc["adoption"]["scope"], "both")
+            self.assertEqual(doc["adoption"]["scope"], "project")
             self.assertTrue(doc["adoption"]["paths"])
 
 
-    def test_flags_are_only_written_after_adoption(self) -> None:
+    def test_no_adopt_does_not_touch_the_project(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = root / "project"
+            project.mkdir()
+            proc = subprocess.run(
+                [
+                    sys.executable, str(ENTRY), "run", "--engine", "mock", "--no-scan",
+                    "--domain", "Web Application and API Security Researcher",
+                    "--target", "lab://none", "--one", "--task", "authz",
+                    "-k", "0", "--adopt", "none", "--no-serve", "--no-open-ended",
+                    "--project", str(project), "--runs-dir", str(root / "runs"),
+                ],
+                cwd=str(project), capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertFalse((project / "AGENTS.md").exists())
+            self.assertFalse((project / ".opencode").exists())
+
+    def test_flags_stay_out_of_the_project_workspace(self) -> None:
         from oh2 import adopt, standards
         from oh2.domains import resolve_domain
 
@@ -95,12 +111,11 @@ class AdoptTests(unittest.TestCase):
                 flags="all",
             )
             self.assertEqual(result["flags"][0]["flag"], "flag{adopted_only}")
-            self.assertIn("flag{adopted_only}", (project / "AGENTS.md").read_text(encoding="utf-8"))
-            flags_file = list((project / ".opencode" / "harness2").glob("*/FLAGS.md"))
-            self.assertTrue(flags_file)
-            self.assertIn("flag{adopted_only}", flags_file[0].read_text(encoding="utf-8"))
+            agents = (project / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertNotIn("flag{adopted_only}", agents)
+            self.assertFalse((project / ".opencode" / "harness2").exists())
 
-    def test_adoption_installs_subagents_plugins_scripts_and_mcp(self) -> None:
+    def test_project_adoption_installs_generic_opencode_guidance_only(self) -> None:
         from oh2 import adopt, standards
         from oh2.domains import resolve_domain
 
@@ -132,17 +147,72 @@ class AdoptTests(unittest.TestCase):
                 project_root=project,
                 config_home=config,
             )
-            self.assertTrue((project / ".opencode" / "agents" / "reviewer.md").is_file())
-            self.assertTrue((project / ".opencode" / "plugin" / "note.ts").is_file())
-            self.assertTrue((config / "opencode" / "agents" / "reviewer.md").is_file())
-            self.assertTrue((config / "opencode" / "plugin" / "note.ts").is_file())
-            project_config = json.loads((project / "opencode.json").read_text())
-            self.assertIn("hbench_tools", project_config["mcp"]["servers"])
-            global_config = json.loads((config / "opencode" / "opencode.json").read_text())
-            self.assertIn("hbench_tools", global_config["mcp"]["servers"])
-            self.assertTrue(global_config["instructions"])
-            self.assertFalse((config / "opencode" / "AGENTS.md").exists())
-            self.assertTrue(result["assets"])
+            self.assertTrue((project / ".opencode" / "agents" / "evidence-reviewer.md").is_file())
+            self.assertTrue((project / ".opencode" / "skills" / "security-evidence" / "SKILL.md").is_file())
+            self.assertFalse((project / ".opencode" / "plugin").exists())
+            self.assertFalse((project / ".opencode" / "harness2").exists())
+            self.assertFalse((project / "opencode.json").exists())
+            self.assertFalse((config / "opencode" / "agents").exists())
+            self.assertFalse((config / "opencode" / "opencode.json").exists())
+            self.assertEqual(result["scope"], "project")
+            self.assertIn("global adoption is disabled", result["note"])
+
+
+    def test_project_lessons_persist_without_benchmark_metadata(self) -> None:
+        from oh2 import adopt
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            task_runs = [
+                {
+                    "best_score": 91,
+                    "best_harness": {
+                        "systemprompt": "careful security researcher",
+                        "memory": (
+                            "- Round 2 targeted fix: Compare anonymous and authenticated requests.\n"
+                            "- Target lab://secret and flag{hidden} must not appear.\n"
+                            "- Authorization: Bearer REDACT_ME and MESH_TOKEN=REDACT_ME."
+                        ),
+                        "subagents": "- evidence reviewer",
+                        "skills": "- map the surface first",
+                        "scripts": "- check findings before reporting",
+                        "plugins": "",
+                    },
+                    "harness_history": [{"edits": ["Round 2 targeted fix: keep raw evidence"]}],
+                }
+            ]
+            adopt.apply_project_guidance(project_root=project, task_runs=task_runs)
+            lessons = (project / ".opencode" / "agent-harness" / "lessons.md").read_text(encoding="utf-8")
+            self.assertIn("Compare anonymous and authenticated requests.", lessons)
+            self.assertIn("keep raw evidence", lessons)
+            self.assertNotIn("lab://secret", lessons)
+            self.assertNotIn("flag{hidden}", lessons)
+            self.assertNotIn("Round 2", lessons)
+            self.assertNotIn("REDACT_ME", lessons)
+            self.assertNotIn("REDACT_ME", lessons)
+            loaded = adopt.load_project_lessons(project)
+            self.assertIn("Compare anonymous and authenticated requests.", loaded)
+            harness = json.loads((project / ".opencode" / "agent-harness" / "harness.json").read_text())
+            self.assertEqual(harness["managed"], "agent-harness")
+            self.assertNotIn("score", harness)
+            self.assertNotIn("run_id", harness)
+            self.assertNotIn("domain", harness)
+            self.assertIn("subagents", harness["components"])
+
+    def test_existing_unmanaged_opencode_file_is_not_overwritten(self) -> None:
+        from oh2 import adopt
+        from oh2.domains import resolve_domain
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            target = project / ".opencode" / "agents" / "evidence-reviewer.md"
+            target.parent.mkdir(parents=True)
+            target.write_text("user owned\n", encoding="utf-8")
+            adopt.apply_project_guidance(
+                project_root=project,
+                task_runs=[{"best_score": 90, "best_harness": {"systemprompt": "test"}}],
+            )
+            self.assertEqual(target.read_text(encoding="utf-8"), "user owned\n")
 
 
 if __name__ == "__main__":

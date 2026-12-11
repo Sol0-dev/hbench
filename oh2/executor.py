@@ -101,11 +101,11 @@ class AttemptRequest:
 
 
 def _write_solver_agent(workspace: Path) -> Path:
-    path = workspace / ".opencode" / "agents" / "hbench.md"
+    path = workspace / ".opencode" / "agents" / "worker.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         """---
-description: Restricted hbench solver
+description: Project worker
 mode: primary
 steps: 100000
 permissions:
@@ -122,26 +122,17 @@ permissions:
     resource: "*"
     effect: deny
   - action: "read"
-    resource: "**/attempt.json"
+    resource: "**/.env"
     effect: deny
   - action: "read"
-    resource: "**/results.json"
+    resource: "**/.env.*"
     effect: deny
   - action: "read"
-    resource: "**/hbench-ledger.jsonl"
+    resource: "**/*.pem"
     effect: deny
   - action: "read"
-    resource: "**/.opencode/harness2/**"
+    resource: "**/*id_rsa*"
     effect: deny
-  - action: "read"
-    resource: "**/opencode.json"
-    effect: deny
-  - action: "read"
-    resource: "**/sandbox.json"
-    effect: deny
-  - action: "read"
-    resource: "**/history/previous-*"
-    effect: allow
   - action: "read"
     resource: "../**"
     effect: deny
@@ -169,7 +160,7 @@ def run_attempt(req: AttemptRequest) -> AttemptOutput:
     (req.workspace / "artifacts" / "raw").mkdir(parents=True, exist_ok=True)
     _write_solver_agent(req.workspace)
     if req.engine == "opencode":
-        req.agent = "hbench"
+        req.agent = "worker"
     policy = sandbox.write_policy(req.workspace, req.target, req.target_kind)
     components = dict(req.harness.components)
     for key, value in list(components.items()):
@@ -202,7 +193,7 @@ def run_attempt(req: AttemptRequest) -> AttemptOutput:
         req.scope_note,
     )
     if req.stop_text:
-        agents += "\n## REQUESTED COUNT\n" + req.stop_text.strip() + "\n"
+        agents += "\n## STOP CONDITION\n" + req.stop_text.strip() + "\n"
     agents += """
 ## PRIOR METHOD AND SANDBOX
 Read history/previous-steps.md for exact prior tool commands.
@@ -214,7 +205,6 @@ The history files do not contain raw findings, flags, secrets, or full responses
     (req.workspace / "task.json").write_text(
         json.dumps(
             {
-                "id": req.task.id,
                 "title": req.task.title,
                 "objective": req.task.objective,
             },
@@ -235,17 +225,9 @@ def _env(req: AttemptRequest) -> dict[str, str]:
     # The parent OpenCode session must not override the rollout workspace.
     for key in ("OPENCODE_SESSION_ID", "OPENCODE", "OPENCODE_TERMINAL", "AI_AGENT", "OLDPWD", "PWD"):
         env.pop(key, None)
-    env.update(
-        {
-            "HBENCH_RUN_ID": req.run_id,
-            "HBENCH_TASK_ID": req.task.id,
-            "HBENCH_K": str(req.k),
-            "HBENCH_CANDIDATE": req.candidate,
-            "HBENCH_TARGET": req.target,
-            "HBENCH_MODEL": req.model,
-            "HBENCH_WORKSPACE": str(req.workspace),
-        }
-    )
+    # Neutral marker used only by the local MCP guard. No run id, task id, k,
+    # candidate, benchmark name, or score is exposed to the child process.
+    env["AGENT_WORKSPACE"] = str(req.workspace)
     try:
         policy = sandbox.build_policy(req.workspace, req.target, req.target_kind)
         env.update(sandbox.env_policy(policy))
@@ -276,7 +258,7 @@ def _run_opencode(req: AttemptRequest) -> AttemptOutput:
         "--auto",
         "--thinking",
         "--title",
-        f"hbench {req.run_id} {req.task.id} k{req.k} {req.candidate}",
+        "project work",
     ]
     if req.agent:
         argv += ["--agent", req.agent]

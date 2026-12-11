@@ -16,12 +16,14 @@ Run the Harness2 for OpenCode benchmark for the request below.
 Use the terminal tool to run this exact command from the project directory:
 
 ```bash
-HBENCH_DEFAULT_ADOPT=project python3 {entry} run --intent - <<'HBENCH_INTENT'
+pwd
+HBENCH_DEFAULT_ADOPT=project python3 {entry} run --intent - --project "$PWD" <<'HBENCH_INTENT'
 $ARGUMENTS
 HBENCH_INTENT
 ```
 
 Rules:
+- Before anything else, run `pwd` to confirm the current project directory. That exact directory is the OpenCode workspace to improve. Pass it with `--project "$PWD"`. Do not change directories.
 - This is the only trigger. The runner does not watch files, run on a timer, or refine in the background. It starts only when the user invokes /hbench.
 - Run this command exactly once. Do not retry it. The runner has a single-run lock. If the same request is already active, it reports the existing run instead of starting a second one. Do not start another benchmark by hand.
 - Inside this one run, the Propose, Probe, Compose recursion is automatic for each k. A lower probe never replaces the best harness.
@@ -31,7 +33,8 @@ Rules:
 - A project scan adds one open ended discovery goal by default. Use --no-open-ended to disable it.
 - Use --all to run every task, --one for a single task, or --task <id> for one named task. The choice applies to every k round.
 - The judge is strict. It checks evidence, raw artifacts, reproduction, duplicates, and OWASP mapping. A high score without critical proof does not pass.
-- The command defaults to --adopt project, so the improved harness is written to the current project AGENTS.md after the bench. It does not write the global AGENTS.md. Say "keep it isolated" or "adopt none" to disable that, or "adopt global" to also attach global settings.
+- The command defaults to --adopt project, so the improved harness is merged into the current project OpenCode harness around `pwd`: AGENTS.md plus managed `.opencode` guidance. It does not write the global OpenCode config or the OpenCode root. It does not delete or replace existing project files. Say "keep it isolated" or "adopt none" to disable adoption.
+- The agent still runs in an isolated rollout sandbox. The improvement target is the current project directory, not the sandbox, not /tmp, and not another directory.
 - Logs are written to hbench-ledger.jsonl for the read only hbench MCP. Do not use or modify the secops-mesh MCP.
 - Keep the run scoped to the target the user named.
 - The runner starts a local prototype dashboard server on 0.0.0.0:8787 by default. Report the LAN URL it prints, not only a file path. Use `hbench serve stop` when the user wants it stopped.

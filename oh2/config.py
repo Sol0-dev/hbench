@@ -36,6 +36,11 @@ STATE_HOME = _xdg("XDG_STATE_HOME", Path.home() / ".local" / "state")
 DEFAULT_RUNS_DIR = Path(
     os.environ.get("HBENCH_RUNS_DIR", DATA_HOME / APP / "runs")
 ).expanduser()
+# Solver workspaces use a neutral path so the agent never sees benchmark names,
+# run ids, task ids, k values, or candidate labels in its working directory.
+WORKSPACE_ROOT = Path(
+    os.environ.get("AGENT_WORKSPACE_ROOT", STATE_HOME / "agent-work")
+).expanduser()
 COMMAND_DIR = CONFIG_HOME / "opencode" / "commands"
 COMMAND_PATH = COMMAND_DIR / "hbench.md"
 LAUNCHER_PATH = Path.home() / ".local" / "bin" / "hbench"

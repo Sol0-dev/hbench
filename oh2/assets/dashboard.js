@@ -620,6 +620,39 @@
       return '<span class="badge">' + esc(entry.code) + "</span><br>" + esc(entry.title || "");
     }
 
+    function standardsForRun(target) {
+      const keys = [];
+      const add = (key) => { if (!keys.includes(key)) keys.push(key); };
+      const domain = String((target && (target.domain_id || target.domain)) || "").toLowerCase();
+      const standard = String((target && target.standard) || "").toLowerCase();
+      // The prompted domain is the primary signal. A web and API domain shows
+      // both web and API standards. AI and LLM domains show the LLM standard.
+      if (domain.includes("web-api") || (domain.includes("web") && domain.includes("api"))) {
+        add("web");
+        add("api");
+      } else if (domain.includes("ai") || domain.includes("llm")) {
+        add("llm");
+      } else if (domain.includes("api")) {
+        add("api");
+      } else if (domain.includes("web")) {
+        add("web");
+      }
+      // Only fall back to the selected standard when the domain itself does
+      // not identify a standard family.
+      if (!keys.length) {
+        if (standard.startsWith("api")) add("api");
+        else if (standard.startsWith("llm")) add("llm");
+        else add("web");
+      }
+      return keys;
+    }
+
+    const standardLabels = {
+      web: "OWASP Web Top 10",
+      api: "OWASP API Top 10",
+      llm: "OWASP LLM Top 10"
+    };
+
     table.innerHTML = "<thead><tr><th>Task</th><th>Flag</th><th>Report</th><th>Request and response</th></tr></thead><tbody>" +
       tasks.map((task) => {
         const flags = taskFlags(task);
@@ -665,17 +698,20 @@
       if (!rows.length) {
         scoreTable.innerHTML = '<tbody><tr><td class="empty">No flags found yet. The scorecard fills in when the judge confirms a flag.</td></tr></tbody>';
       } else {
-        scoreTable.innerHTML = "<thead><tr><th>Flag</th><th>Task</th><th>First k</th><th>Quality</th><th>Verified</th><th>OWASP web</th><th>API Top 10</th><th>LLM Top 10</th><th>Finding</th></tr></thead><tbody>" +
+        const standardKeys = standardsForRun(run);
+        const head = "<th>Flag</th><th>Task</th><th>First k</th><th>Quality</th><th>Verified</th>" +
+          standardKeys.map((key) => "<th>" + esc(standardLabels[key] || key) + "</th>").join("") +
+          "<th>Finding</th>";
+        scoreTable.innerHTML = "<thead><tr>" + head + "</tr></thead><tbody>" +
           rows.map(({ finding, flag }) => {
             const cross = finding.cross_standard || {};
+            const standardCells = standardKeys.map((key) => "<td>" + standardCell(cross, key) + "</td>").join("");
             return "<tr><td><strong>" + esc(redactText(flag)) + "</strong></td>" +
               "<td>" + esc((finding.tasks || []).join(", ") || "-") + "</td>" +
               '<td class="num">k' + fmt(finding.first_k, 0) + "</td>" +
               '<td class="num">' + fmt(finding.quality, 0) + "/100</td>" +
               "<td>" + (finding.verified ? '<span class="badge good">verified</span>' : '<span class="badge warn">unverified</span>') + "</td>" +
-              "<td>" + standardCell(cross, "web") + "</td>" +
-              "<td>" + standardCell(cross, "api") + "</td>" +
-              "<td>" + standardCell(cross, "llm") + "</td>" +
+              standardCells +
               "<td>" + esc(finding.title || finding.endpoint || "Untitled") + "<br><span class=\"badge\">" +
               esc(finding.owasp || "unmapped") + "</span></td></tr>";
           }).join("") + "</tbody>";

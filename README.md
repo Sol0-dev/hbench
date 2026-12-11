@@ -121,29 +121,29 @@ score with a huge token bill does not get a better efficiency grade.
 
 ## Harness2 loop
 
-Each round follows Propose, Probe, Compose:
+Each round follows Propose, Probe, Compose: propose a fix and an exploration
+candidate, probe both in fresh workspaces, judge the evidence, and compose the
+best candidate while carrying reusable memory and assets forward.
 
-1. Propose a fix candidate and an exploration candidate from the weakest judge
-   dimension, prior scores, prior edits, and the improvement library.
-2. Probe each candidate in a fresh workspace.
-3. Judge the evidence.
-4. Compose the best candidate and carry memory and assets forward.
+The eight Harness2 components are system prompt, guardrails, memory, tool
+guidance, subagents, skills, scripts, and plugins. The task-level loop is
+contrastive and uses no ground truth: two candidates are probed on the same
+task, the stronger evidence wins, and the loser's reusable lesson carries
+forward.
 
-The eight Harness2 components are represented:
+The harnessing-level loop is persistent and project local. After each adopted
+round it merges sanitized guidance into the current project OpenCode harness:
+`AGENTS.md` keeps user text and replaces only the marked block,
+`.opencode/agents/` and `.opencode/skills/` get generic helpers,
+`.opencode/agent-harness/lessons.md` stores reusable lessons, and
+`.opencode/agent-harness/harness.json` stores the sanitized harness.
 
-- system prompt
-- guardrails
-- memory
-- tool guidance
-- subagents
-- skills
-- scripts
-- plugins and MCP assets
-
-Generated assets are written into the rollout, persisted with the run, and can
-be adopted into the project or global OpenCode config. Adoption is explicit.
-The solver sees sanitized prior steps and scores, never prior findings, flags,
-raw responses, or other run directories.
+The next `/hbench` run in that project loads those lessons before proposing.
+Global OpenCode config and the OpenCode root are not changed, and existing user
+files are not overwritten or deleted. The isolated rollout sandbox is not the
+improvement target. The solver sees only the goal, target, evidence contract,
+prior method steps, and its workspace. It does not see run ids, task ids, k
+values, candidate labels, scores, judge output, domains, standards, or flags.
 
 ## Domains and judge basis
 

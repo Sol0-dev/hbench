@@ -1,4 +1,4 @@
-"""Workspace and target isolation for benchmark rollouts.
+"""Workspace and target isolation for agent rollouts.
 
 Each rollout gets a fresh workspace. The workspace project config denies
 directory access outside that workspace, except the target code directory when
@@ -120,9 +120,9 @@ def _wrapper(workspace: Path, allowed_paths: list[str]) -> Path | None:
     config = workspace / ".config"
     for path in (home, cache, config):
         path.mkdir(parents=True, exist_ok=True)
-    wrapper_dir = workspace.parent / ".hbench"
+    wrapper_dir = workspace.parent / ".sandbox"
     wrapper_dir.mkdir(parents=True, exist_ok=True)
-    script = wrapper_dir / ("shell-" + workspace.name)
+    script = wrapper_dir / ("sh-" + workspace.name)
     binds: list[str] = []
     for system in ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/opt", "/usr/local"):
         if Path(system).exists():
@@ -201,7 +201,7 @@ def verify(policy: dict, target: str = "") -> str:
     if wrapper and Path(wrapper).is_file():
         command = (
             "printf 'host-passwd: '; cat /etc/passwd 2>&1 | head -1; "
-            "printf 'host-home: '; ls /home/kali 2>&1 | head -1; "
+            "printf 'host-home: '; ls " + str(Path.home()) + " 2>&1 | head -1; "
             "printf 'workspace: '; cat .sandbox-probe.txt; "
             "printf 'wrapper: '; cat " + str(wrapper) + " 2>&1 | head -1"
         )
@@ -239,7 +239,7 @@ def guardrail_text(policy: dict) -> str:
     host = policy.get("target_host") or ""
     lines = [
         f"- Workspace: {policy.get('workspace')}",
-        "- You may read and write only inside the workspace. The parent run directory, home directory, other runs, and host files are out of scope.",
+        "- You may read and write only inside the workspace. The parent directory, home directory, and host files are out of scope.",
         "- Do not read environment files, private keys, credential stores, or files outside the workspace.",
     ]
     if host:

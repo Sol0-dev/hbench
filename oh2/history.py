@@ -39,8 +39,8 @@ def _tool_input(item: dict) -> str:
 
 def steps_from_attempts(attempts: list[dict]) -> list[str]:
     lines: list[str] = []
-    for attempt in attempts:
-        label = f"k{attempt.get('k')} {attempt.get('candidate')}"
+    for index, attempt in enumerate(attempts, 1):
+        label = f"Earlier attempt {index}"
         steps = []
         for item in attempt.get("transcript") or []:
             if item.get("type") != "tool":
@@ -62,7 +62,7 @@ def steps_from_library(entries: list) -> list[str]:
         methods = getattr(entry, "methods", []) or []
         if not methods:
             continue
-        lines.append(f"## prior task {getattr(entry, 'task_id', '')}")
+        lines.append("## Earlier work")
         lines.extend(f"- {sanitize(step)}" for step in methods[-30:])
         lines.append("")
     return lines
@@ -138,8 +138,8 @@ def render(attempts: list[dict], entries: list) -> str:
     body = [
         "# Previous method steps",
         "",
-        "This file gives exact prior tool commands and requests. It does NOT contain",
-        "findings, scores, judge output, flags, raw responses, or secrets.",
+        "This file gives exact prior tool commands and requests.",
+        "It does not contain findings, raw responses, or secrets.",
         "Use it to avoid duplicating method, not to copy conclusions.",
         "",
     ]

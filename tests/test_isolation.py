@@ -51,30 +51,43 @@ class IsolationTests(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             run_dir = next(Path(tmp).glob("*/results.json")).parent
-            task_dir = run_dir / "tasks" / "authz"
-            attempts = [p for p in task_dir.iterdir() if p.is_dir() and p.name.startswith("k")]
-            self.assertGreaterEqual(len(attempts), 3)
-            for workspace in attempts:
+            doc = json.loads((run_dir / "results.json").read_text())
+            workspaces = [
+                Path(attempt["workspace"])
+                for task in doc["tasks"]
+                for attempt in task.get("attempts", [])
+            ]
+            self.assertGreaterEqual(len(workspaces), 3)
+            for workspace in workspaces:
+                self.assertTrue(workspace.is_dir())
+                self.assertNotIn("authz", workspace.name)
+                self.assertNotIn("k0", workspace.name)
                 agents = (workspace / "AGENTS.md").read_text(encoding="utf-8")
                 self.assertNotIn("authz-001", agents)
                 self.assertNotRegex(agents, r"(?i)\bscore\s+\d+")
+                self.assertNotIn("Web Application and API Security Researcher", agents)
+                self.assertNotIn("OWASP", agents)
+                self.assertNotIn("benchmark", agents.lower())
+                self.assertNotIn("Round ", agents)
                 task_doc = json.loads((workspace / "task.json").read_text())
-                self.assertEqual(set(task_doc), {"id", "title", "objective"})
+                self.assertEqual(set(task_doc), {"title", "objective"})
+            task_dir = run_dir / "tasks" / "authz"
             harness_files = sorted((task_dir / "harness").glob("k*.json"))
             self.assertTrue(harness_files)
-            k2 = sorted(task_dir.glob("k2-*"))[0]
-            steps = (k2 / "history" / "previous-steps.md").read_text(encoding="utf-8")
-            sandbox = (k2 / "history" / "sandbox-check.txt").read_text(encoding="utf-8")
+            last = workspaces[-1]
+            steps = (last / "history" / "previous-steps.md").read_text(encoding="utf-8")
+            sandbox = (last / "history" / "sandbox-check.txt").read_text(encoding="utf-8")
             self.assertIn("mock-check", steps)
             self.assertNotIn("findings.json", steps)
-            self.assertFalse((k2 / "history" / "previous-scores.md").exists())
-            self.assertFalse((k2 / "history" / "other-runs.md").exists())
+            self.assertNotIn("k0 base", steps.lower())
+            self.assertFalse((last / "history" / "previous-scores.md").exists())
+            self.assertFalse((last / "history" / "other-runs.md").exists())
             self.assertIn("wrapper outside workspace: True", sandbox)
             self.assertIn("host-passwd", sandbox)
             for path in harness_files:
-                doc = json.loads(path.read_text())
-                self.assertIn("components", doc)
-                self.assertNotIn("score", doc.get("components", {}))
+                item = json.loads(path.read_text())
+                self.assertIn("components", item)
+                self.assertNotIn("score", item.get("components", {}))
 
 
 if __name__ == "__main__":

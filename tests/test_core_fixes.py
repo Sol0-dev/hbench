@@ -194,9 +194,12 @@ class CoreFixTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = _write_solver_agent(Path(tmp))
             text = path.read_text(encoding="utf-8")
+            self.assertEqual(path.name, "worker.md")
             self.assertIn('action: "external_directory"', text)
             self.assertIn('resource: "../**"', text)
-            self.assertIn('resource: "**/results.json"', text)
+            self.assertIn('resource: "**/*.pem"', text)
+            for word in ("hbench", "harness2", "benchmark", "grader", "rubric", "results.json", "candidate"):
+                self.assertNotIn(word, text.lower())
 
     def test_sandbox_disables_mcp_servers(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

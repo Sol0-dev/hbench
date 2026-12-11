@@ -18,7 +18,7 @@ from .dashboard import server_status, tunnel_status
 from .store import RunStore, aggregate, intent_goal, valid_run_id
 
 PROTOCOL = "2025-06-18"
-SOLVER_MODE = bool(os.environ.get("HBENCH_WORKSPACE") or os.environ.get("HBENCH_RUN_ID"))
+SOLVER_MODE = bool(os.environ.get("AGENT_WORKSPACE"))
 
 TOOLS = [
     {

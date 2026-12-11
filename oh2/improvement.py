@@ -179,6 +179,7 @@ def build_context(
     harness: Harness,
     rollouts: list[dict],
     library: ImprovementLibrary,
+    prior_lessons: list[str] | None = None,
 ) -> Path:
     """Write the evidence tree the proposer reads. Solver workspaces are untouched."""
     dest = Path(dest)
@@ -187,6 +188,13 @@ def build_context(
     (dest / "task.md").write_text(
         task.prompt(domain.name, target, target_kind, scope_note), encoding="utf-8"
     )
+    if prior_lessons:
+        (dest / "project-lessons.md").write_text(
+            "# Project harness lessons\n\n"
+            + "\n".join(f"- {lesson}" for lesson in prior_lessons)
+            + "\n",
+            encoding="utf-8",
+        )
     (dest / "harness").mkdir(exist_ok=True)
     (dest / "harness" / "harness.json").write_text(
         json.dumps(harness.components, indent=2) + "\n", encoding="utf-8"
@@ -250,6 +258,7 @@ Inputs:
 - context/deliverables/: what the solver produced
 - context/harness/harness.json: the current harness components
 - context/library/: earlier adopted harnesses and lessons in this domain
+- context/project-lessons.md: reusable lessons already adopted in this project
 
 Write exactly one file: output/candidates.json
 
@@ -264,7 +273,10 @@ Schema:
         "guardrails": "...",
         "memory": "...",
         "tool_guidance": "...",
+        "subagents": "...",
         "skills": "...",
+        "scripts": "...",
+        "plugins": "...",
         "strategy": "..."
       }},
       "assets": {{

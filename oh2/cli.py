@@ -407,10 +407,15 @@ def _print_plan(domain: DomainPack, tasks: list[Task], k: int, probes: int, mode
 
 def _run_from_args(args, intent: str) -> int:
     parsed = parse_intent(intent)
+    project_root = Path(getattr(args, "project", "") or Path.cwd()).expanduser().resolve()
+    project_lessons = adopt.load_project_lessons(project_root)
+    if project_lessons:
+        print(f"harness: {len(project_lessons)} prior lesson(s) loaded from the current project")
     profile = None
     if not getattr(args, "no_scan", False):
+        print(f"workspace: {project_root}")
         print("scanning the project for domain, judge, target, and starting goals ...")
-        profile = discovery.scan_project(Path.cwd())
+        profile = discovery.scan_project(project_root)
         for line in profile.summary_lines():
             print(f"  {line}")
         print()
@@ -762,7 +767,7 @@ def _run_from_args(args, intent: str) -> int:
             emit_event({"type": "task_started", "task": task.id, "k": k})
 
             def persist(record, harness, task_id=task.id):
-                path = Path(record.workspace) / "attempt.json"
+                path = task_dir / "attempts" / f"k{record.k}-{record.candidate}.json"
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(json.dumps(record.to_dict(), indent=2) + "\n", encoding="utf-8")
                 with state_lock:
@@ -814,6 +819,18 @@ def _run_from_args(args, intent: str) -> int:
                         )
                     except Exception:
                         pass
+                if (
+                    adopt_scope in ("project", "both")
+                    and last
+                    and (last.get("k") == 0 or last.get("status") == "adopted")
+                ):
+                    try:
+                        adopt.apply_project_guidance(
+                            project_root=project_root,
+                            task_runs=[task_run.to_dict()],
+                        )
+                    except Exception:
+                        pass
                 if last:
                     mark = "pass" if last.get("achieved") else "open"
                     delta = f"  {int(last.get('improved', 0)):+d}" if last.get("k") else ""
@@ -837,6 +854,7 @@ def _run_from_args(args, intent: str) -> int:
                     mode=mode,
                     max_probes=probes,
                     workspaces=task_dir,
+                    work_root=config.WORKSPACE_ROOT,
                     model=model,
                     agent=agent,
                     engine=engine,
@@ -851,6 +869,7 @@ def _run_from_args(args, intent: str) -> int:
                     emit=emit_event,
                     library=library,
                     proposer_mode=proposer_mode,
+                    prior_lessons=project_lessons,
                     deadline=deadline,
                     run_dir=store.dir(run_id),
                 )
@@ -917,7 +936,7 @@ def _run_from_args(args, intent: str) -> int:
             standard=standard,
             task_runs=completed_runs,
             scope=adopt_scope,
-            project_root=Path(profile.root) if profile else Path.cwd(),
+            project_root=project_root,
             config_home=config.CONFIG_HOME,
             flags=flags_scope,
             flag_tasks=flag_tasks,
@@ -1331,6 +1350,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = sub.add_parser("run", help="run a benchmark")
     run.add_argument("--intent", help="free text request, or - to read stdin")
+    run.add_argument("--project", "--workspace", dest="project", help="current project directory to improve, defaults to pwd")
     run.add_argument("--domain", help="domain or role, for example Web Application and API Security Researcher")
     run.add_argument("--target", help="GitHub repository, URL, lab id, or local path")
     run.add_argument("-k", "--k", type=int, help="task level recursion budget")
