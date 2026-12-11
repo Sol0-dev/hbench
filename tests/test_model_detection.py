@@ -9,8 +9,8 @@ from oh2 import config
 
 class ModelDetectionTests(unittest.TestCase):
     def test_explicit_model_wins(self) -> None:
-        choice = config.detect_model("opencode-go/big-pickle")
-        self.assertEqual(choice.model, "opencode-go/big-pickle")
+        choice = config.detect_model("opencode/big-pickle")
+        self.assertEqual(choice.model, "opencode/big-pickle")
         self.assertEqual(choice.source, "explicit --model")
 
     def test_current_session_model_wins(self) -> None:

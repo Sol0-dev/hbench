@@ -12,6 +12,14 @@ OpenCode session. If you pass `--model provider/model`, that model is used
 instead. Different users can use different models, including free or locally
 configured models.
 
+Verified model paths:
+
+- `opencode-go/deepseek-v4.1-flash`
+- `opencode/deepseek-v4.1-flash-free`
+- `opencode/big-pickle`
+
+Run `hbench doctor` to see the detected model and its source.
+
 ## Install
 
 ```bash
