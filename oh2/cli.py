@@ -877,11 +877,6 @@ def _run_from_args(args, intent: str) -> int:
         dashboard_path = dash.render(store, run_id)
         try:
             run_summary.write_summary(store, run_id)
-            run_summary.write_summary(
-                store,
-                run_id,
-                Path.cwd() / f"hbench-run-{run_id}-summary.md",
-            )
         except Exception:
             pass
     except KeyboardInterrupt:
