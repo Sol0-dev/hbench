@@ -72,8 +72,10 @@ uses the project directory or the scanned target.
 - `task: N` selects N tasks from the domain suite.
 - `all task` selects the whole suite.
 - `one task` selects one task.
-- `goal: "..."` and `goals "..."` add a hint to each selected task. They never
-  set the task count.
+- `goal: "find 5 flags"` means five tasks or goals. The number in the goal is
+  the task or goal count. `goal: "find only one flag"` means one task or goal.
+- `goals "a", "b", "c"` means one task or goal per listed item.
+- An explicit `task: N` wins over the number in the goal.
 - `-k N` sets the number of refinement rounds. `-k 0 --no-refine` runs the
   baseline only.
 - `--no-tunnel` keeps the dashboard private.

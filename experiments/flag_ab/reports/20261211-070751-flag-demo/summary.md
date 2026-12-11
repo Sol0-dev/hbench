@@ -2,7 +2,7 @@
 
 | Field | Result |
 |---|---|
-| Run ID | `20261211-065511-flag-demo-lab-demo` |
+| Run ID | `20261211-070751-flag-demo-lab-demo` |
 | Status | complete |
 | Domain | Flag Demo |
 | Target | lab://demo |
@@ -25,12 +25,12 @@
 | Requested | Delivered | Accuracy |
 |---|---|---|
 | 1 task / goal | 1 passed | 1.0 |
-| 5 flags | 1 unique | 0.2 |
+| 1 flag | 1 unique | 1.0 |
 | 0 reports | 0 present | n/a |
 
-Task / goal hint: find 5 flags
+Task / goal hint: find only one flag
 Report quality: n/a
-Task / goal accuracy: 0.2
+Task / goal accuracy: 1.0
 
 ## Token efficiency
 
@@ -63,7 +63,7 @@ Counts in this table are local to the task. The unique counts above merge duplic
 
 ## Unique flags
 
-- `FLAG{mock_evidence_a20fb54f}`
+- `FLAG{mock_evidence_973d7a21}`
 
 ## OWASP distribution
 

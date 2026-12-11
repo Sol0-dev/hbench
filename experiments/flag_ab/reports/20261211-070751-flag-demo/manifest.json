@@ -1,11 +1,12 @@
 {
   "experiment": "prompt scorecard and token efficiency demo",
-  "run_id": "20261211-065511-flag-demo-lab-demo",
+  "run_id": "20261211-070751-flag-demo-lab-demo",
   "engine": "mock",
   "model": "opencode-go/deepseek-v4.1-flash",
   "domain": "Flag Demo",
   "target": "lab://demo",
-  "prompt": "task: 1 goal: \"find 5 flags\" -k 2",
+  "prompt": "goal: \"find only one flag\" -k 2",
+  "semantics": "One goal number means one task or goal. One flag requested. One flag delivered.",
   "artifacts": [
     "report.html",
     "screenshot.png",

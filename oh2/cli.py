@@ -126,7 +126,12 @@ def parse_intent(text: str) -> dict:
             out["k"] = max(0, min(12, int(match.group(1))))
             break
 
-    quoted_goals = re.findall(r"\bgoals?\s*(?::|=)?\s*[\"']([^\"']+)[\"']", raw, re.I)
+    goal_block = re.search(r"\bgoals?\s*(?::|=)?\s*(.+)$", raw, re.I | re.S)
+    quoted_goals = (
+        re.findall(r"[\"']([^\"']+)[\"']", goal_block.group(1))
+        if goal_block
+        else []
+    )
     goals = ", ".join(quoted_goals) if quoted_goals else _section(raw, "goals?")
     task_section = _section(raw, "tasks?")
     if not goals and task_section and not task_section.strip().isdigit():
@@ -141,8 +146,32 @@ def parse_intent(text: str) -> dict:
                 cleaned.append(value)
         if cleaned:
             out["goals"] = cleaned
+    if out.get("goals"):
+        goal_items = out["goals"]
+        if len(goal_items) > 1:
+            out["goal_count"] = len(goal_items)
+        else:
+            goal_text = goal_items[0]
+            word_numbers = {
+                "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+                "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+                "eleven": 11, "twelve": 12,
+            }
+            digit = re.search(r"\b(\d+)\b", goal_text)
+            word = re.search(
+                r"\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b",
+                goal_text,
+                re.I,
+            )
+            if digit:
+                out["goal_count"] = max(1, min(20, int(digit.group(1))))
+            elif word:
+                out["goal_count"] = word_numbers[word.group(1).lower()]
+            else:
+                out["goal_count"] = 1
 
-    # A number inside a quoted goal is part of the hint, not a task count.
+    # A number inside a quoted goal is part of the task or goal count, not a
+    # separate task-count phrase. Explicit task: N still wins.
     count_text = re.sub(
         r"""\bgoals?\s*(?::|=)?\s*["'][^"']*["']""",
         " ",
@@ -240,14 +269,14 @@ def _resolve_run_standard(domain: DomainPack, args, parsed: dict, profile) -> st
 
 def _requested_scope(intent: str, goal_hint: str, task_count: int) -> dict:
     text = f"{intent or ''} {goal_hint or ''}"
-    flag_match = re.search(r"\b(\d+)\s+flags?\b", text, re.I)
+    flag_mention = bool(re.search(r"\bflags?\b", text, re.I))
     report = bool(re.search(r"\breport\b|\bwrite[- ]?up\b", text, re.I))
     build = bool(re.search(r"\b(build|prototype|implement|scaffold|create)\b", text, re.I))
     review = bool(re.search(r"\b(review|audit|contract|policy|legal)\b", text, re.I))
-    if flag_match:
-        kind = "flags"
-    elif report:
+    if report:
         kind = "report"
+    elif flag_mention:
+        kind = "flags"
     elif build:
         kind = "build"
     elif review:
@@ -256,7 +285,7 @@ def _requested_scope(intent: str, goal_hint: str, task_count: int) -> dict:
         kind = "tasks"
     return {
         "tasks": int(task_count),
-        "flags": int(flag_match.group(1)) if flag_match else 0,
+        "flags": int(task_count) if kind == "flags" else 0,
         "reports": 1 if report else 0,
         "kind": kind,
         "goal": goal_hint or "",
@@ -267,13 +296,15 @@ def _requested_scope(intent: str, goal_hint: str, task_count: int) -> dict:
 def _resolve_tasks(args, parsed, domain: DomainPack, profile: discovery.ProjectProfile | None = None) -> list[Task]:
     """Build the task list for this run.
 
-    Task count and goal hint are separate. ``task: 3`` selects three tasks.
-    ``all task`` selects the domain suite. ``goal: "..."`` only adds a hint to
-    the selected tasks. It never sets the task count.
+    Task and goal mean the same thing. ``task: 3`` selects three tasks.
+    ``all task`` selects the domain suite. A single goal with a number, such
+    as ``goal: "find 5 flags"``, means five tasks or goals. A goal list means
+    one task or goal per item. An explicit task count wins.
     """
     task_ids = args.task or []
     selection = getattr(args, "selection", None) or parsed.get("selection")
     cap = _pick(args.max_tasks, parsed, "max_tasks", None)
+    goal_count = int(parsed.get("goal_count") or 0)
 
     raw_goals: list[str] = []
     for source in (args.goal or [], args.goals or [], parsed.get("goals", [])):
@@ -293,10 +324,22 @@ def _resolve_tasks(args, parsed, domain: DomainPack, profile: discovery.ProjectP
     elif selection in ("one", "specific"):
         chosen = match_task(domain, goal_text) if goal_text else None
         tasks = [chosen] if chosen else base[:1]
-    elif cap is not None and cap > 0:
-        tasks = base[:cap]
     else:
-        tasks = base
+        if cap is None and goal_count > 0:
+            cap = goal_count
+        if cap is not None and cap > 0 and goal_text:
+            chosen = match_task(domain, goal_text)
+            if chosen is not None:
+                base = [chosen] + [task for task in base if task.id != chosen.id]
+        if cap is not None and cap > 0:
+            tasks = base[:cap]
+            if len(tasks) < cap:
+                for index in range(len(tasks) + 1, cap + 1):
+                    tasks.append(
+                        make_custom_task(f"{goal_text or domain.name} focus {index}", index)
+                    )
+        else:
+            tasks = base
 
     if goal_text:
         hinted = []
