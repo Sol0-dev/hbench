@@ -95,6 +95,24 @@ class CliTests(unittest.TestCase):
             self.assertEqual(len(doc["tasks"]), 1)
             self.assertFalse(any(task["task_id"] == "open-ended" for task in doc["tasks"]))
 
+
+    def test_k0_is_baseline_only_with_no_k1_round(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = self.run_cli(
+                "run", "--engine", "mock", "--no-scan", "--no-serve",
+                "--domain", "Web Application and API Security Researcher",
+                "--target", "lab://k0", "--one", "--task", "recon",
+                "-k", "0", "--runs-dir", tmp,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            doc = json.loads(next(Path(tmp).glob("*/results.json")).read_text())
+            task = doc["tasks"][0]
+            self.assertEqual([row["k"] for row in task["per_k"]], [0])
+            self.assertEqual([attempt["k"] for attempt in task["attempts"]], [0])
+            self.assertEqual(doc["run"]["requested"]["tasks"], 1)
+            self.assertEqual(doc["run"]["requested"]["flags"], 1)
+            self.assertIn("probes per round: 1", proc.stdout)
+
     def test_task_stops_after_pass_and_moves_to_post_task_phase(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc = self.run_cli(

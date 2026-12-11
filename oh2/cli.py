@@ -464,7 +464,7 @@ def _run_from_args(args, intent: str) -> int:
         max_minutes = DEFAULT_MAX_MINUTES
     deadline = time.monotonic() + max_minutes * 60 if max_minutes > 0 else None
     refine_off = bool(getattr(args, "no_refine", False) or getattr(args, "refine", "auto") == "off" or parsed.get("refine") == "off")
-    if refine_off:
+    if refine_off or k <= 0:
         k = 0
         probes = 1
     requested_target = args.target or parsed.get("target")
