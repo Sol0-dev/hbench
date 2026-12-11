@@ -136,16 +136,15 @@ def build_data(store: RunStore, current: str | None = None) -> dict:
         except ValueError:
             continue
         visible = [
-            "AGENTS.md with the refined harness",
-            "task.json input fields: id, title, objective, kind, k, candidate, harness",
+            "AGENTS.md with generic project guidance",
+            "task.json input fields: title, objective",
             "prompt.txt",
             "its own artifacts/ and artifacts/raw/",
             "history/previous-steps.md, exact prior tool commands",
             "history/sandbox-check.txt, sandbox probe output",
-            "FLAGS.md and adopted AGENTS.md captured flags, only after adoption",
         ]
         hidden = [
-            "attempt.json for any attempt",
+            "attempt.json and run records",
             "full judge audit and finding objects",
             "raw prior findings and raw tool responses",
             "prior scores, judge notes, and other run summaries",
@@ -154,7 +153,7 @@ def build_data(store: RunStore, current: str | None = None) -> dict:
             "improvement library raw evidence",
             "adoption internals and generated asset source outside its workspace",
             "the bubblewrap wrapper outside the workspace",
-            "captured flags during benchmark rounds, before adoption",
+            "flags, task ids, run ids, k values, candidate labels, domain, and standard selection",
         ]
         sandbox = []
         history_files = []

@@ -40,7 +40,7 @@ from .targets import TargetInfo, resolve_target, stop_compose, write_target_doc
 DEFAULT_DOMAIN = "Web Application and API Security Researcher"
 DEFAULT_TARGET = "lab://fixture"
 DEFAULT_K = 1
-DEFAULT_PROBES = 1
+DEFAULT_PROBES = 2
 DEFAULT_TIMEOUT = 0
 DEFAULT_MAX_MINUTES = 0
 
@@ -565,6 +565,7 @@ def _run_from_args(args, intent: str) -> int:
         "intent": intent.strip(),
         "goal_hint": goal_hint,
         "requested": _requested_scope(intent, goal_hint, len(tasks)),
+        "phase": "running",
         "pid": os.getpid(),
         "version": config.VERSION,
     }
@@ -710,6 +711,7 @@ def _run_from_args(args, intent: str) -> int:
         )
 
     requested = spec.get("requested") or {}
+    requested_tasks = int(requested.get("tasks") or 0)
     requested_flags = int(requested.get("flags") or 0)
     flag_tasks = [item for item in tasks if item.kind == "flag"]
     flag_targets: dict[str, int] = {}
@@ -895,6 +897,9 @@ def _run_from_args(args, intent: str) -> int:
                     f"  task {task.id} passed at k{task_run.best_k}; "
                     "stopping this task and moving to the post-task phase"
                 )
+                doc_phase = store.load(run_id)
+                doc_phase["run"]["phase"] = "post_task"
+                store.save(run_id, doc_phase)
                 if adopt_scope in ("project", "both"):
                     try:
                         adopt.apply_project_guidance(
@@ -949,6 +954,17 @@ def _run_from_args(args, intent: str) -> int:
                 f" | {'achieved' if task_run.achieved else 'not achieved'}"
                 f" | {task_run.cumulative_s:.1f}s"
             )
+            if requested_tasks > 0:
+                achieved_total = sum(1 for item in completed_runs if item.get("achieved"))
+                if achieved_total >= requested_tasks:
+                    print(
+                        f"  requested count reached ({achieved_total}/{requested_tasks}); "
+                        "stopping the benchmark and moving to the post-run phase"
+                    )
+                    doc_phase = store.load(run_id)
+                    doc_phase["run"]["phase"] = "post_run"
+                    store.save(run_id, doc_phase)
+                    break
 
         adoption = adopt.apply(
             run_id=run_id,
@@ -968,6 +984,7 @@ def _run_from_args(args, intent: str) -> int:
         )
         doc["finished_at"] = now_iso()
         doc["duration_s"] = round(time.time() - started_at, 1)
+        doc["run"]["phase"] = "complete"
         doc["adoption"] = adoption
         doc["improvement"] = {
             "library": str(library.index_path),

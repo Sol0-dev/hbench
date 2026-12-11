@@ -347,9 +347,10 @@
     const publicLink = tunnel.url
       ? ' | <a href="' + esc(tunnel.url) + '" target="_blank" rel="noopener">public dashboard</a>'
       : '';
+    const phase = run.phase ? " | " + String(run.phase).replace(/_/g, " ") : "";
     meta.innerHTML = '<span class="dot ' + cls + '"></span><span>' +
       esc(statusLabel(run.status)) + " | " + esc(model) + " | " + esc(run.engine || "engine") +
-      " | " + esc(standard) + publicLink + "</span>";
+      " | " + esc(standard) + esc(phase) + publicLink + "</span>";
   }
 
   function rail(run) {
@@ -621,6 +622,21 @@
       return '<span class="badge">' + esc(entry.code) + "</span><br>" + esc(entry.title || "");
     }
 
+    function requestedTaskIds(target) {
+      const all = ((target && target.tasks) || []).map((task) => task.task_id).filter(Boolean);
+      if (String((target && target.selection) || "") === "all") return all;
+      const goals = ((target && target.goals) || []).filter(Boolean);
+      if (goals.length) return goals;
+      const count = Number(((target && target.requested) || {}).tasks || (target && target.goal_count) || 0);
+      if (count > 0) return all.slice(0, count);
+      return all;
+    }
+
+    function requestedFlagLimit(target) {
+      const value = Number(((target && target.requested) || {}).flags || 0);
+      return Number.isFinite(value) && value > 0 ? value : 0;
+    }
+
     function standardsForRun(target) {
       const keys = [];
       const add = (key) => { if (!keys.includes(key)) keys.push(key); };
@@ -690,21 +706,31 @@
     const scoreTable = document.getElementById("flagScorecard");
     if (scoreTable) {
       const findings = (run.overall && run.overall.findings) || [];
+      const allowedTasks = new Set(requestedTaskIds(run));
+      const flagLimit = requestedFlagLimit(run);
+      const seenFlags = new Set();
       const rows = [];
       findings.forEach((finding) => {
-        const flags = (finding.flags || []).filter(Boolean);
-        if (!flags.length) return;
-        flags.forEach((flag) => rows.push({ finding, flag }));
+        const findingTasks = (finding.tasks || []).filter(Boolean);
+        if (allowedTasks.size && !findingTasks.some((task) => allowedTasks.has(task))) return;
+        (finding.flags || []).filter(Boolean).forEach((flag) => {
+          const key = String(flag);
+          if (seenFlags.has(key)) return;
+          seenFlags.add(key);
+          rows.push({ finding, flag });
+        });
       });
-      if (!rows.length) {
-        scoreTable.innerHTML = '<tbody><tr><td class="empty">No flags found yet. The scorecard fills in when the judge confirms a flag.</td></tr></tbody>';
+      const limitedRows = flagLimit > 0 ? rows.slice(0, flagLimit) : rows;
+      if (!limitedRows.length) {
+        const scope = allowedTasks.size ? " for the prompted task" : "";
+        scoreTable.innerHTML = '<tbody><tr><td class="empty">No flags found yet' + scope + '. The scorecard fills in when the judge confirms a flag.</td></tr></tbody>';
       } else {
         const standardKeys = standardsForRun(run);
         const head = "<th>Flag</th><th>Task</th><th>First k</th><th>Quality</th><th>Verified</th>" +
           standardKeys.map((key) => "<th>" + esc(standardLabels[key] || key) + "</th>").join("") +
           "<th>Finding</th>";
         scoreTable.innerHTML = "<thead><tr>" + head + "</tr></thead><tbody>" +
-          rows.map(({ finding, flag }) => {
+          limitedRows.map(({ finding, flag }) => {
             const cross = finding.cross_standard || {};
             const standardCells = standardKeys.map((key) => "<td>" + standardCell(cross, key) + "</td>").join("");
             return "<tr><td><strong>" + esc(redactText(flag)) + "</strong></td>" +
@@ -1282,6 +1308,7 @@
     if (live.candidate) bits.push(live.candidate);
     if (live.score != null) bits.push("score " + live.score);
     if (live.status) bits.push(live.status);
+    if (run.phase) bits.push(String(run.phase).replace(/_/g, " "));
     const liveCls = ["paused", "pausing", "stopping"].includes(String(run.status || "")) ? "warn" : "good";
     host.innerHTML = '<div class="card" style="border-left:4px solid var(--accent);margin-bottom:16px">' +
       '<div class="section-head"><h3><span class="dot ' + liveCls + '"></span> Run in progress</h3><p>Updates automatically every few seconds</p></div>' +

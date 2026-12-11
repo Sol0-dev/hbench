@@ -26,7 +26,7 @@ Rules:
 - Before anything else, run `pwd` to confirm the current project directory. That exact directory is the OpenCode workspace to improve. Pass it with `--project "$PWD"`. Do not change directories.
 - This is the only trigger. The runner does not watch files, run on a timer, or refine in the background. It starts only when the user invokes /hbench.
 - Run this command exactly once. Do not retry it. The runner has a single-run lock. If the same request is already active, it reports the existing run instead of starting a second one. Do not start another benchmark by hand.
-- Inside this one run, the Propose, Probe, Compose recursion is automatic for each k. A lower probe never replaces the best harness.
+- Inside this one run, the Propose, Probe, Compose recursion is automatic for each k. The first probe runs first; if it passes the task, the remaining probe for that round is skipped. A lower probe never replaces the best harness.
 - Do not replace the runner with a manual benchmark or a different bench suite.
 - Do not ask for an LLM API key. The runner detects the model from this OpenCode session.
 - The benchmark is not fixed. Freeform goals become tasks for this run. Exact goal names reuse a domain task. Use --pack for a full custom suite.

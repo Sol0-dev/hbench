@@ -36,6 +36,8 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("restoreDetailState", html)
             self.assertIn("data-key", html)
             self.assertIn("Do not rebuild or reset the selector while the user is using it.", html)
+            self.assertIn("requestedTaskIds", html)
+            self.assertIn("requestedFlagLimit", html)
             self.assertNotIn("\u2014", html)
             self.assertNotIn("\u2013", html)
             data = json.loads((path.parent / "dashboard.json").read_text())
