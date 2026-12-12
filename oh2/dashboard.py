@@ -108,7 +108,8 @@ def build_data(store: RunStore, current: str | None = None) -> dict:
             meta["goal_hint"] = intent_goal(meta.get("intent", ""))
         meta["status"] = doc.get("status", "unknown")
         try:
-            overall = aggregate(doc.get("tasks", []))
+            requested_flags = int((meta.get("requested") or {}).get("flags") or 0)
+            overall = aggregate(doc.get("tasks", []), requested_flags)
             overall["prompt"] = prompt_scorecard(meta, overall, doc.get("tasks", []))
             meta["overall"] = overall
         except Exception:

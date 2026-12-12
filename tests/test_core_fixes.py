@@ -154,6 +154,39 @@ class CoreFixTests(unittest.TestCase):
         self.assertEqual(overall["total_score"], 77.0)
         self.assertEqual(task["scorecard"]["total"], 77.0)
 
+
+    def test_aggregate_caps_flags_to_requested_count(self) -> None:
+        from oh2.store import aggregate
+
+        findings = [
+            {
+                "title": f"finding {index}",
+                "endpoint": f"GET /path{index}",
+                "owasp": "A01",
+                "flags": [f"FLAG{{flag{index}}}"],
+                "tasks": ["task"],
+                "first_k": 1,
+                "quality": 90,
+                "verified": True,
+                "cross_standard": {},
+            }
+            for index in range(6)
+        ]
+        task = {
+            "task_id": "task",
+            "title": "task",
+            "status": "complete",
+            "best_score": 90,
+            "achieved": True,
+            "flag_target": 5,
+            "per_k": [],
+            "attempts": [{"k": 0, "tokens": {"input": 1, "output": 1}, "judge": {"findings": findings}}],
+        }
+        overall = aggregate([task], requested_flags=5)
+        self.assertEqual(overall["flag_count"], 5)
+        self.assertEqual(len(overall["flags"]), 5)
+        self.assertEqual(overall["finding_count"], 6)
+
     def test_single_run_lock_blocks_the_same_request(self) -> None:
         from oh2 import runlock
 

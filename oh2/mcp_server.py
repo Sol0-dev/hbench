@@ -259,7 +259,8 @@ def call_tool(name: str, arguments: dict) -> dict:
                 )
         if task_filter:
             selected = [task for task in doc.get("tasks", []) if task.get("task_id") == task_filter]
-            overall = aggregate(selected)
+            requested_flags = int((doc.get("run", {}).get("requested") or {}).get("flags") or 0)
+            overall = aggregate(selected, requested_flags)
         else:
             overall = doc.get("overall", {})
         return {

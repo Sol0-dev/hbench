@@ -395,12 +395,16 @@ def task_scorecard(task: dict) -> dict:
     }
 
 
-def aggregate(tasks: list[dict]) -> dict:
+def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
     done = [t for t in tasks if t.get("status") == "complete"]
     total = len(tasks)
     achieved = sum(1 for t in done if t.get("achieved"))
     scores = [int(t.get("best_score", 0)) for t in done]
     findings, raw_findings, flags = unique_findings(tasks)
+    if requested_flags and requested_flags > 0:
+        # The prompted task count is the flag cap. Do not report or display
+        # more accepted flags than the user asked for.
+        flags = list(flags)[:requested_flags]
 
     token_totals = {
         "input": 0,
@@ -620,7 +624,8 @@ class RunStore:
         run = doc.get("run", {})
         if isinstance(run, dict) and not run.get("goal_hint"):
             run["goal_hint"] = intent_goal(run.get("intent", ""))
-        overall = aggregate(doc.get("tasks", []))
+        requested_flags = int(((run if isinstance(run, dict) else {}).get("requested") or {}).get("flags") or 0)
+        overall = aggregate(doc.get("tasks", []), requested_flags)
         overall["prompt"] = prompt_scorecard(
             run if isinstance(run, dict) else {},
             overall,
@@ -632,9 +637,11 @@ class RunStore:
     def save(self, run_id: str, doc: dict) -> None:
         doc = dict(doc)
         doc["updated_at"] = now_iso()
-        overall = aggregate(doc.get("tasks", []))
+        run = doc.get("run", {}) if isinstance(doc.get("run"), dict) else {}
+        requested_flags = int((run.get("requested") or {}).get("flags") or 0)
+        overall = aggregate(doc.get("tasks", []), requested_flags)
         overall["prompt"] = prompt_scorecard(
-            doc.get("run", {}) if isinstance(doc.get("run"), dict) else {},
+            run,
             overall,
             doc.get("tasks", []),
         )
@@ -652,7 +659,8 @@ class RunStore:
             if not run.get("goal_hint"):
                 run["goal_hint"] = intent_goal(run.get("intent", ""))
             run["status"] = doc.get("status", "unknown")
-            overall = aggregate(doc.get("tasks", []))
+            requested_flags = int((run.get("requested") or {}).get("flags") or 0)
+            overall = aggregate(doc.get("tasks", []), requested_flags)
             overall["prompt"] = prompt_scorecard(run, overall, doc.get("tasks", []))
             run["overall"] = overall
             run["created_at"] = doc.get("created_at", "")

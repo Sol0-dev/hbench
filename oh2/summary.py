@@ -14,7 +14,8 @@ def _flag_count(task: dict) -> int:
 def render_summary(doc: dict) -> str:
     run = doc.get("run", {}) if isinstance(doc.get("run"), dict) else {}
     tasks = doc.get("tasks", []) if isinstance(doc.get("tasks"), list) else []
-    overall = doc.get("overall") or aggregate(tasks)
+    requested_flags = int((run.get("requested") or {}).get("flags") or 0)
+    overall = doc.get("overall") or aggregate(tasks, requested_flags)
     prompt = overall.get("prompt") or prompt_scorecard(run, overall, tasks)
     efficiency = overall.get("efficiency") or {}
     flags = overall.get("flags") or []
