@@ -293,6 +293,31 @@ def _requested_scope(intent: str, goal_hint: str, task_count: int) -> dict:
     }
 
 
+def _flag_tasks(count: int, goal_text: str = "") -> list[Task]:
+    tasks: list[Task] = []
+    for index in range(1, max(1, count) + 1):
+        objective = (
+            (f"{goal_text}. " if goal_text else "")
+            + f"Find and submit one unique flag from the target. Record the exact request or command, "
+            f"the observed response, and the raw artifact that prove it. This is flag {index} of {count}."
+        )
+        tasks.append(
+            Task(
+                id=f"flag-{index}",
+                title=f"Flag {index}",
+                objective=objective,
+                focus="flag",
+                kind="flag",
+                min_findings=1,
+                min_score=70,
+                coverage_min=1,
+                aliases=("flag", f"flag {index}"),
+                hint="Stop after this flag. Do not submit extra flags.",
+            )
+        )
+    return tasks
+
+
 def _resolve_tasks(args, parsed, domain: DomainPack, profile: discovery.ProjectProfile | None = None) -> list[Task]:
     """Build the task list for this run.
 
@@ -325,10 +350,15 @@ def _resolve_tasks(args, parsed, domain: DomainPack, profile: discovery.ProjectP
         chosen = match_task(domain, goal_text) if goal_text else None
         tasks = [chosen] if chosen else base[:1]
     else:
+        explicit_count = args.max_tasks or parsed.get("max_tasks") or goal_count
         if cap is None and goal_count > 0:
             cap = goal_count
-        # No explicit count means one task. Only --all or an explicit task
-        # count chases more than the prompted goal.
+        # A prompted task count means that many flag goals unless the prompt
+        # names a non flag goal. No explicit count means one domain task.
+        if explicit_count and int(explicit_count) > 0:
+            wants_flags = not goal_text or bool(re.search(r"\bflags?\b", goal_text, re.I))
+            if wants_flags:
+                return _flag_tasks(int(explicit_count), goal_text)
         if cap is None:
             cap = 1
         if cap > 0 and goal_text:
@@ -701,6 +731,17 @@ def _run_from_args(args, intent: str) -> int:
     def emit_event(event: dict) -> None:
         with state_lock:
             store.event(run_id, event)
+            if event.get("type") == "attempt_start":
+                doc_live = store.load(run_id)
+                doc_live["live"] = {
+                    "task_id": event.get("task"),
+                    "k": event.get("k"),
+                    "candidate": event.get("candidate"),
+                    "status": "running",
+                    "at": now_iso(),
+                }
+                doc_live["status"] = "running"
+                store.save(run_id, doc_live)
             dash.render(store, run_id)
         kind = {
             "attempt_start": "tool_call",

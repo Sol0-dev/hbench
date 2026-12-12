@@ -33,6 +33,8 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("runEfficiencyChart", html)
             self.assertIn("runFlagsChart", html)
             self.assertIn("runFindingsChart", html)
+            self.assertIn("perKComparison", html)
+            self.assertIn("const REDACT_FLAGS = false", html)
             self.assertIn("accepted", html)
             self.assertIn("extra", html)
             self.assertIn("Tasks passed", html)

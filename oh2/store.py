@@ -53,6 +53,8 @@ def task_placeholder(task: Task) -> dict:
         "task_id": task.id,
         "title": task.title,
         "objective": task.objective,
+        "focus": task.focus,
+        "kind": task.kind,
         "min_score": task.min_score,
         "flag_target": 0,
         "attempts": [],

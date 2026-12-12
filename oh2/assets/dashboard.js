@@ -3,9 +3,7 @@
 
   const state = { data: null, currentId: "", tab: "overview", timer: null, livePaused: false, signature: "" };
   const NS = "http://www.w3.org/2000/svg";
-  const REDACT_FLAGS = (() => {
-    try { return new URLSearchParams(window.location.search).get("redact") === "1"; } catch (err) { return false; }
-  })();
+  const REDACT_FLAGS = false;
 
   function flagText(flag) {
     const text = String(flag == null ? "" : flag);
@@ -749,6 +747,36 @@
       }).join("") + "</tbody>";
   }
 
+  function perKComparison() {
+    const table = document.getElementById("perKComparison");
+    if (!table) return;
+    const runs = (state.data.runs || []).slice().sort((a, b) =>
+      String(a.created_at || "").localeCompare(String(b.created_at || ""))
+    );
+    const rows = [];
+    runs.forEach((run) => {
+      const label = String(run.domain || "run").split(" ")[0] + " " + String(run.id || "").slice(-6);
+      (run.overall && run.overall.per_k || []).forEach((row) => {
+        rows.push({ label, row });
+      });
+    });
+    if (!rows.length) {
+      table.innerHTML = '<tbody><tr><td class="empty">No k rounds yet.</td></tr></tbody>';
+      return;
+    }
+    table.innerHTML = "<thead><tr><th>Run</th><th>k</th><th>Score</th><th>Time</th><th>Tokens</th><th>Flags</th><th>New findings</th><th>Status</th></tr></thead><tbody>" +
+      rows.map(({ label, row }) =>
+        "<tr><td><strong>" + esc(label) + "</strong></td>" +
+        '<td class="num">k' + fmt(row.k, 0) + "</td>" +
+        '<td class="num">' + fmt(row.score, 1) + "</td>" +
+        '<td class="num">' + duration(row.time_s) + "</td>" +
+        '<td class="num">' + fmt(row.tokens || 0, 0) + "</td>" +
+        '<td class="num">' + fmt(row.flags || 0, 0) + "</td>" +
+        '<td class="num">' + fmt(row.new || 0, 0) + "</td>" +
+        "<td>" + esc((row.status || []).join(", ") || "") + "</td></tr>"
+      ).join("") + "</tbody>";
+  }
+
   function runComparisonCharts() {
     const runs = (state.data.runs || []).slice().sort((a, b) =>
       String(a.created_at || "").localeCompare(String(b.created_at || ""))
@@ -1440,7 +1468,7 @@
     liveBanner(run);
     kpis(run);
     if (state.tab === "tasks") flagScorecard(run);
-    else if (state.tab === "runs") { runsTable(); runComparisonCharts(); }
+    else if (state.tab === "runs") { runsTable(); runComparisonCharts(); perKComparison(); }
     else overview(run);
     restoreDetailState(detailState);
   }

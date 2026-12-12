@@ -112,6 +112,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(doc["run"]["requested"]["tasks"], 1)
             self.assertEqual(doc["run"]["requested"]["flags"], 1)
             self.assertEqual(doc["run"]["max_minutes"], 0)
+            self.assertEqual(doc["run"]["refine"], "off")
             self.assertIn("probes per round: 1", proc.stdout)
 
     def test_task_stops_after_pass_and_moves_to_post_task_phase(self) -> None:
@@ -133,6 +134,21 @@ class CliTests(unittest.TestCase):
             self.assertNotIn("skipped 1 extra probe", " ".join(task.get("notes") or []))
             self.assertEqual(len(task["per_k"][-1]["probe_scores"]), 2)
             self.assertNotIn("requested task count reached", proc.stdout)
+
+
+    def test_prompted_task_count_creates_flag_goals(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = self.run_cli(
+                "run", "--engine", "mock", "--no-scan", "--no-serve", "--dry-run",
+                "--domain", "Web Application and API Security Researcher",
+                "--target", "lab://flags", "--task-count", "5",
+                "--runs-dir", tmp,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            doc = json.loads(next(Path(tmp).glob("*/results.json")).read_text())
+            tasks = doc["tasks"]
+            self.assertEqual([task["task_id"] for task in tasks], [f"flag-{i}" for i in range(1, 6)])
+            self.assertTrue(all(task["kind"] == "flag" for task in tasks))
 
     def test_all_selection_runs_every_task(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
