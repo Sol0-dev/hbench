@@ -1556,7 +1556,7 @@ def cmd_serve(args) -> int:
     if tunnel.get("url"):
         print(f"dashboard public: {tunnel['url']}")
     print(f"status: {'running' if meta.get('running') else 'starting, check .server.log'}")
-    print("local prototype only. The server has no authentication. Use it on a trusted network.")
+    print("Open the tokenized local or LAN URL. Data requests without the token return 403.")
     return 0
 
 
