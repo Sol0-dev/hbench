@@ -252,9 +252,6 @@
     const requestedTasks = Number(prompt.requested_tasks || total || 0);
     const requestedFlags = Number(prompt.requested_flags || 0);
     const deliveredFlags = Number(prompt.delivered_flags != null ? prompt.delivered_flags : (overall.flag_count || 0));
-    const foundFlags = Number(overall.flag_count_found != null ? overall.flag_count_found : (overall.flag_count || 0));
-    const acceptedFlags = Number(overall.flag_count || 0);
-    const extraFlags = Math.max(0, foundFlags - acceptedFlags);
     const useFlags = requestedFlags > 0;
 
     const scorecard = overall.scorecard || {};
@@ -287,9 +284,9 @@
       {
         cls: "blue",
         label: "New findings",
-        value: fmt(extraFlags, 0),
-        sub: fmt(foundFlags, 0) + " flags found | " + fmt(acceptedFlags, 0) + " accepted" +
-          (requestedFlags > 0 ? " | " + fmt(requestedFlags, 0) + " requested" : "")
+        value: fmt(overall.finding_count != null ? overall.finding_count : overall.new_total, 0),
+        sub: (overall.per_k || []).map((row) => "k" + row.k + " +" + fmt(row.new || 0, 0)).join(" | ") ||
+          "No k rounds yet"
       }
     ];
     host.innerHTML = cards.map((card) =>
