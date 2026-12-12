@@ -699,7 +699,13 @@
       ? '<p style="margin:0 0 8px;color:var(--muted)"><span class="badge warn">strict penalty</span> ' +
         fmt(matrix.panel_failures || 0, 0) + ' judge profile failure(s) | score x' + fmt(penalty, 2) + '</p>'
       : '';
-    host.innerHTML = banner + strict + '<p style="margin:0 0 8px;color:var(--muted)">Capability matrix score: <strong>' +
+    const refs = matrix.strict || {};
+    const refLine = (refs.tokens_per_achieved_task || refs.seconds_per_achieved_task)
+      ? '<p style="margin:0 0 8px;color:var(--muted)"><span class="badge">strict</span> 100 only at ' +
+        fmt(refs.tokens_per_achieved_task || 0, 0) + ' tokens/task and ' +
+        fmt(refs.seconds_per_achieved_task || 0, 0) + 's/task; judge failures multiply the score</p>'
+      : '';
+    host.innerHTML = banner + strict + refLine + '<p style="margin:0 0 8px;color:var(--muted)">Capability matrix score: <strong>' +
       (provisional ? "pending" : fmt(matrix.score, 1) + "/100") + '</strong></p>' +
       '<div class="table-wrap"><table><thead><tr><th>Dimension</th><th>Weight</th><th>Score</th><th>Basis</th></tr></thead><tbody>' +
       dimensions.map((item) => '<tr><td><strong>' + esc(item.label || item.key) + '</strong>' +
