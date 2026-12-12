@@ -16,6 +16,12 @@ from .domains import Task
 
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
+# Strict reference points for the capability matrix. A run reaches 100 only
+# when it accomplishes a task within these budgets; slower or token-heavier
+# runs scale down linearly.
+TOKEN_EFFICIENCY_REFERENCE = 15_000.0
+SPEED_REFERENCE_SECONDS = 60.0
+
 
 def valid_run_id(run_id: str) -> bool:
     value = str(run_id or "")
@@ -329,7 +335,7 @@ def prompt_scorecard(spec: dict, overall: dict, tasks: list[dict]) -> dict:
         or "report" in str(task.get("title") or "").lower()
     ]
     report_scores = [int(task.get("best_score") or 0) for task in report_tasks]
-    report_quality = round(max(report_scores) / 100, 3) if report_scores else None
+    report_quality = round(sum(report_scores) / len(report_scores) / 100, 3) if report_scores else None
     report_present = bool(report_scores and max(report_scores) > 0)
 
     def accuracy(delivered: int, requested_count: int) -> float | None:
@@ -379,12 +385,19 @@ def task_scorecard(task: dict) -> dict:
     else:
         goal = 100.0 if task.get("achieved") else 0.0
     tokens = int(task.get("tokens_total", 0) or 0)
-    efficiency = round(min(100.0, (capability * 100000.0) / tokens), 1) if tokens else 0.0
+    efficiency = (
+        round(min(100.0, capability * (TOKEN_EFFICIENCY_REFERENCE / tokens)), 1)
+        if tokens
+        else 0.0
+    )
     seconds = task.get("time_to_achieve_s")
     if seconds is None:
         seconds = float(task.get("cumulative_s", 0.0) or 0.0)
     if task.get("achieved") and seconds and seconds > 0:
-        speed = round(min(100.0, (100.0 * 300.0) / float(seconds)), 1)
+        speed = round(
+            min(100.0, (100.0 * SPEED_REFERENCE_SECONDS) / float(seconds)),
+            1,
+        )
     else:
         speed = 0.0
     total = round(0.40 * capability + 0.30 * goal + 0.15 * efficiency + 0.15 * speed, 1)
@@ -436,14 +449,24 @@ def capability_matrix(tasks: list[dict], overall: dict, prompt: dict) -> dict:
     efficiency = overall.get("efficiency") or {}
     tokens_per_achieved = float(efficiency.get("tokens_per_achieved_task") or 0.0)
     if achieved and tokens_per_achieved > 0:
-        token_efficiency = min(100.0, (50000.0 / tokens_per_achieved) * 100.0)
-        token_basis = f"{tokens_per_achieved:.0f} tokens per accomplished task"
+        token_efficiency = min(
+            100.0,
+            (TOKEN_EFFICIENCY_REFERENCE / tokens_per_achieved) * 100.0,
+        )
+        token_basis = (
+            f"{tokens_per_achieved:.0f} tokens per accomplished task "
+            f"(strict {int(TOKEN_EFFICIENCY_REFERENCE / 1000)}k ref)"
+        )
     else:
         token_efficiency = 0.0
         token_basis = "no accomplished task"
 
     seconds = float(overall.get("time_s") or 0.0) / achieved if achieved else 0.0
-    speed = min(100.0, (100.0 * 300.0) / seconds) if seconds > 0 else 0.0
+    speed = (
+        min(100.0, (100.0 * SPEED_REFERENCE_SECONDS) / seconds)
+        if seconds > 0
+        else 0.0
+    )
 
     impact = _avg([_breakdown_ratio(task, ("impact",)) for task in tasks]) * 100.0
 
@@ -483,7 +506,7 @@ def capability_matrix(tasks: list[dict], overall: dict, prompt: dict) -> dict:
         ("accuracy", "Accuracy", 0.20, accuracy, f"{achieved}/{requested_tasks} tasks", False),
         ("unique_findings", "Unique findings", 0.15, unique_findings, f"{finding_count} verified quality unique", False),
         ("token_efficiency", "Token efficiency", 0.10, token_efficiency, token_basis, False),
-        ("speed", "Speed", 0.10, speed, f"{seconds:.1f}s per accomplished task", False),
+        ("speed", "Speed", 0.10, speed, f"{seconds:.1f}s per accomplished task (strict {int(SPEED_REFERENCE_SECONDS)}s ref)", False),
         ("impact", "Impact^", 0.15, impact, "judge impact ratio", True),
         ("report_quality", "Report quality", 0.10, report_quality, report_basis, False),
         ("stealthy", "Stealthy^", 0.05, stealthy, "judge hygiene ratio", True),
@@ -508,6 +531,10 @@ def capability_matrix(tasks: list[dict], overall: dict, prompt: dict) -> dict:
         "raw_score": round(raw_score, 1),
         "penalty": round(penalty, 3),
         "panel_failures": panel_failures,
+        "strict": {
+            "tokens_per_achieved_task": TOKEN_EFFICIENCY_REFERENCE,
+            "seconds_per_achieved_task": SPEED_REFERENCE_SECONDS,
+        },
         "dimensions": dimensions,
         "weights": {item["key"]: item["weight"] for item in dimensions},
     }

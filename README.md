@@ -111,14 +111,14 @@ The capability score is the weighted result of five strict judge profiles:
 - Impact auditor: a harmless observation is not a finding.
 - Skeptic: assume the claim is false until the weakest check passes.
 
-A task stops as soon as it passes. The first probe runs first; if it passes,
-the remaining probe for that round is skipped. The run does not collect extra
-flags or extra tasks. It moves to the post-task phase, then the next prompted
-task.
+A task continues through every prompted k round, even after it passes at an
+earlier k. The first probe runs first; if it passes, the remaining probe for
+that round is skipped. Extra flags stay visible but are capped at the prompted
+task count.
 
-The capability score and the token efficiency are separate metrics. A fast run
-that delivers weak evidence does not get a better capability score. A high
-score with a huge token bill does not get a better efficiency grade.
+Capability is strict: token efficiency reaches 100 only at 15k tokens per
+accomplished task, speed only at 60s, and judge panel failures multiply the
+final score down.
 
 ## Harness2 loop
 

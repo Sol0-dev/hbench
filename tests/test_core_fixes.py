@@ -85,6 +85,65 @@ class CoreFixTests(unittest.TestCase):
         apply_capability_matrix(overall, [task], prompt, "running")
         self.assertEqual(overall["capability_matrix"]["score_state"], "provisional")
 
+    def test_capability_matrix_is_strict_on_tokens_and_speed(self) -> None:
+        from oh2.store import apply_capability_matrix
+
+        task = {
+            "task_id": "flag-1",
+            "title": "Flag 1",
+            "kind": "custom",
+            "status": "complete",
+            "best_score": 90,
+            "achieved": True,
+            "per_k": [{"k": 0, "score": 90}],
+            "attempts": [{"k": 0, "score": 90}],
+        }
+        prompt = {"requested_tasks": 1, "task_accuracy": 1.0}
+        base = {
+            "tasks_achieved": 1,
+            "tasks_total": 1,
+            "finding_count": 1,
+            "quality_finding_count": 1,
+            "avg_score": 90,
+            "owasp": {"A01": 1},
+            "scorecard": {"capability": 0, "goal": 100, "efficiency": 100, "speed": 100},
+        }
+
+        def matrix(tokens: float, seconds: float) -> dict:
+            overall = dict(base)
+            overall["time_s"] = seconds
+            overall["efficiency"] = {"tokens_per_achieved_task": tokens}
+            apply_capability_matrix(overall, [task], prompt, "complete")
+            return {item["key"]: item["score"] for item in overall["capability_matrix"]["dimensions"]}
+
+        at_reference = matrix(15000, 60)
+        self.assertEqual(at_reference["token_efficiency"], 100.0)
+        self.assertEqual(at_reference["speed"], 100.0)
+
+        over_budget = matrix(30000, 120)
+        self.assertEqual(over_budget["token_efficiency"], 50.0)
+        self.assertEqual(over_budget["speed"], 50.0)
+
+        heavy = matrix(60000, 300)
+        self.assertEqual(heavy["token_efficiency"], 25.0)
+        self.assertEqual(heavy["speed"], 20.0)
+
+    def test_report_quality_uses_average_not_best(self) -> None:
+        from oh2.store import prompt_scorecard
+
+        spec = {
+            "intent": "write reports",
+            "goal_hint": "write two reports",
+            "requested": {"tasks": 2, "reports": 2},
+        }
+        tasks = [
+            {"task_id": "report-1", "title": "Report 1", "kind": "report", "best_score": 100},
+            {"task_id": "report-2", "title": "Report 2", "kind": "report", "best_score": 40},
+        ]
+        overall = {"tasks_achieved": 0, "flag_count": 0}
+        card = prompt_scorecard(spec, overall, tasks)
+        self.assertEqual(card["report_quality"], 0.7)
+
     def test_server_side_budget_grows_with_k(self) -> None:
         self.assertEqual(_budget_minutes(0), 0)
         self.assertEqual(_budget_minutes(1), 0)
@@ -211,11 +270,11 @@ class CoreFixTests(unittest.TestCase):
         self.assertEqual(card["capability"], 80)
         self.assertEqual(card["goal"], 50.0)
         self.assertEqual(card["efficiency"], 100.0)
-        self.assertEqual(card["speed"], 100.0)
-        self.assertEqual(card["total"], 77.0)
+        self.assertEqual(card["speed"], 20.0)
+        self.assertEqual(card["total"], 65.0)
         overall = aggregate([task])
-        self.assertEqual(overall["total_score"], 77.0)
-        self.assertEqual(task["scorecard"]["total"], 77.0)
+        self.assertEqual(overall["total_score"], 65.0)
+        self.assertEqual(task["scorecard"]["total"], 65.0)
 
 
     def test_aggregate_caps_flags_to_requested_count(self) -> None:
