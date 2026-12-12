@@ -86,6 +86,9 @@ class WorkspaceUpdateTests(unittest.TestCase):
             )
             self.assertEqual(len(result["workspace_updates"]["updates"]), 1)
             self.assertIn("Save raw evidence", (project / "AGENTS.md").read_text(encoding="utf-8"))
+            payload = json.loads((root / "runs" / "dashboard.json").read_text(encoding="utf-8"))
+            run = next(item for item in payload["runs"] if item["id"] == "run-1")
+            self.assertEqual(len(run["workspace_updates"]["updates"]), 1)
             result = dashboard.workspace_update(
                 store,
                 {"run_id": "run-1", "action": "remove", "update_id": "u-1"},

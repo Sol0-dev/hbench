@@ -493,6 +493,9 @@ def workspace_update(store: RunStore, body: dict) -> dict:
         if not isinstance(updates, list):
             raise ValueError("updates must be a list")
         result = workspace_updates.apply(root, updates)
+    # Refresh the static dashboard payload so the Workspace updates panel shows
+    # the selection immediately, even while the run is paused.
+    render(store, run_id)
     return {"run_id": run_id, "workspace_updates": result}
 
 
