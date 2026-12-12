@@ -521,7 +521,11 @@ def _skills(
 def _collect_flags(task_runs: list[dict], scope: str, selected: list[str] | None = None) -> list[dict]:
     if scope == "none":
         return []
-    wanted = {item.strip() for item in (selected or []) if item.strip()}
+    wanted = {
+        str(getattr(item, "id", item)).strip()
+        for item in (selected or [])
+        if str(getattr(item, "id", item)).strip()
+    }
     rows: list[dict] = []
     for task in task_runs:
         task_id = str(task.get("task_id", ""))
