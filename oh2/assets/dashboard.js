@@ -250,6 +250,12 @@
     const prompt = overall.prompt || {};
     const efficiency = overall.efficiency || {};
     const requestedTasks = Number(prompt.requested_tasks || total || 0);
+    const requestedFlags = Number(prompt.requested_flags || 0);
+    const deliveredFlags = Number(prompt.delivered_flags != null ? prompt.delivered_flags : (overall.flag_count || 0));
+    const foundFlags = Number(overall.flag_count_found != null ? overall.flag_count_found : (overall.flag_count || 0));
+    const acceptedFlags = Number(overall.flag_count || 0);
+    const extraFlags = Math.max(0, foundFlags - acceptedFlags);
+    const useFlags = requestedFlags > 0;
 
     const scorecard = overall.scorecard || {};
     const scoreState = overall.score_state || (run && run.status === "running" ? "provisional" : "final");
@@ -263,9 +269,13 @@
       },
       {
         cls: "blue",
-        label: "Tasks passed",
-        value: fmt(prompt.delivered_tasks != null ? prompt.delivered_tasks : achieved, 0) + "/" + fmt(requestedTasks, 0),
-        sub: prompt.task_accuracy != null ? fmt(Number(prompt.task_accuracy) * 100, 0) + "% task accuracy" : "Tasks that crossed their pass bar"
+        label: useFlags ? "Flags passed" : "Tasks passed",
+        value: useFlags
+          ? fmt(deliveredFlags, 0) + "/" + fmt(requestedFlags, 0)
+          : fmt(prompt.delivered_tasks != null ? prompt.delivered_tasks : achieved, 0) + "/" + fmt(requestedTasks, 0),
+        sub: useFlags
+          ? (prompt.flag_accuracy != null ? fmt(Number(prompt.flag_accuracy) * 100, 0) + "% flag accuracy" : "Flags accepted from the prompt")
+          : (prompt.task_accuracy != null ? fmt(Number(prompt.task_accuracy) * 100, 0) + "% task accuracy" : "Tasks that crossed their pass bar")
       },
       {
         cls: "",
@@ -277,10 +287,9 @@
       {
         cls: "blue",
         label: "New findings",
-        value: fmt(overall.finding_count != null ? overall.finding_count : overall.new_total, 0),
-        sub: fmt(overall.raw_finding_count || 0, 0) + " raw rows | " +
-          fmt(overall.flag_count_found != null ? overall.flag_count_found : overall.flag_count, 0) + " flags found | " +
-          fmt(overall.flag_count || 0, 0) + " accepted"
+        value: fmt(extraFlags, 0),
+        sub: fmt(foundFlags, 0) + " flags found | " + fmt(acceptedFlags, 0) + " accepted" +
+          (requestedFlags > 0 ? " | " + fmt(requestedFlags, 0) + " requested" : "")
       }
     ];
     host.innerHTML = cards.map((card) =>
@@ -658,7 +667,7 @@
     }).join("");
     host.innerHTML = head + rows;
 
-    const allFindings = (run.overall && run.overall.findings) || [];
+    const allFindings = (run.overall && (run.overall.raw_findings || run.overall.findings)) || [];
     function taskFlags(task) {
       const taskId = task.task_id || task.title || "";
       const set = new Set();
@@ -695,7 +704,8 @@
     function allowedFlagKeys(target) {
       const allowedTasks = new Set(requestedTaskIds(target));
       const limit = requestedFlagLimit(target);
-      const findings = ((target && target.overall) || {}).findings || [];
+      const overall = (target && target.overall) || {};
+      const findings = overall.raw_findings || overall.findings || [];
       const flags = [];
       findings.forEach((finding) => {
         const findingTasks = (finding.tasks || []).filter(Boolean);
@@ -783,21 +793,26 @@
 
     const scoreTable = document.getElementById("flagScorecard");
     if (scoreTable) {
-      const findings = (run.overall && run.overall.findings) || [];
+      const findings = (run.overall && (run.overall.raw_findings || run.overall.findings)) || [];
       const allowedTasks = new Set(requestedTaskIds(run));
       const allowedFlags = allowedFlagKeys(run);
-      const seenFlags = new Set();
-      const rows = [];
+      const byFlag = new Map();
       findings.forEach((finding) => {
         const findingTasks = (finding.tasks || []).filter(Boolean);
         if (allowedTasks.size && !findingTasks.some((task) => allowedTasks.has(task))) return;
         (finding.flags || []).filter(Boolean).forEach((flag) => {
           const key = String(flag);
-          if (seenFlags.has(key)) return;
-          seenFlags.add(key);
-          rows.push({ finding, flag, accepted: allowedFlags.has(key) });
+          const rank = Number(finding.quality || 0) + (finding.verified ? 10 : 0) + (finding.evidence_backed ? 20 : 0);
+          const existing = byFlag.get(key);
+          if (!existing || rank > existing.rank) {
+            byFlag.set(key, { finding, flag, accepted: allowedFlags.has(key), rank });
+          }
         });
       });
+      const rows = Array.from(byFlag.values()).sort((a, b) =>
+        Number(a.finding.first_k || 0) - Number(b.finding.first_k || 0) ||
+        String(a.finding.title || "").localeCompare(String(b.finding.title || ""))
+      );
       if (!rows.length) {
         const scope = allowedTasks.size ? " for the prompted task" : "";
         scoreTable.innerHTML = '<tbody><tr><td class="empty">No flags found yet' + scope + '. The scorecard fills in when the judge confirms a flag.</td></tr></tbody>';

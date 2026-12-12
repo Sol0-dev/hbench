@@ -92,6 +92,7 @@ class CoreFixTests(unittest.TestCase):
         self.assertEqual(_budget_minutes(3), 40)
         self.assertEqual(_budget_minutes(3, 7), 7)
         self.assertEqual(_budget_minutes(3, 0), 1)
+        self.assertEqual(_budget_minutes(3, 5000), 5000)
 
     def test_requested_task_count_is_the_flag_cap(self) -> None:
         scope = _requested_scope("task: 2", "", 2)

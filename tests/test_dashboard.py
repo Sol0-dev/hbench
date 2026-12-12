@@ -33,6 +33,8 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("Request and response", html)
             self.assertIn("accepted", html)
             self.assertIn("extra", html)
+            self.assertIn("Flags passed", html)
+            self.assertIn("flags found", html)
             self.assertIn("standardsForRun", html)
             self.assertIn("OWASP Web Top 10", html)
             self.assertIn("OWASP API Top 10", html)

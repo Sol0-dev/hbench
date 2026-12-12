@@ -412,15 +412,15 @@ def _budget_minutes(k: int, requested: object = None) -> int:
     """Server-side run budget.
 
     Without an explicit budget, the run gets 10 minutes for k=0 and 10 extra
-    minutes for every additional k round. An explicit --max-minutes is honored
-    but clamped to a safe range.
+    minutes for every additional k round. There is no fixed upper budget cap;
+    an explicit --max-minutes is honored as given.
     """
     if requested is not None:
         try:
             value = int(requested)
         except (TypeError, ValueError):
             value = 0
-        return max(1, min(1440, value))
+        return max(1, value)
     return max(10, 10 + 10 * max(0, int(k)))
 
 

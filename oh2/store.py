@@ -184,8 +184,7 @@ def unique_findings(tasks: list[dict]) -> tuple[list[dict], list[dict], list[str
                 evidence_ok = bool(finding.get("_evidence_ok", True)) and bool(
                     finding.get("_mapped", True)
                 )
-                if evidence_ok:
-                    task_flags.update(flags)
+                task_flags.update(flags)
                 records.append(
                     {
                         "task": task_id,
@@ -269,6 +268,7 @@ def unique_findings(tasks: list[dict]) -> tuple[list[dict], list[dict], list[str
             "cross_standard": source.get("_cross_standard", {}) or {},
         }
         all_findings.append(row)
+        all_flags.update(flags)
         if evidence_ok:
             evidence_findings.append(row)
     all_flags.update(judge_flags)
