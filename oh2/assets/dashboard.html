@@ -88,8 +88,18 @@
             </div>
 
             <div class="card section-card">
-              <div class="section-head"><h3>Harness updates</h3><p>Specific changes the agent made to its own harness, with detail and how to apply them</p></div>
+              <div class="section-head"><h3>Harness update requests</h3><p>Choose updates from each k and submit them to the current workspace</p></div>
+              <div class="toolbar">
+                <button class="btn" type="button" id="selectAllUpdates">Select all</button>
+                <button class="btn" type="button" id="submitUpdates">Submit selected</button>
+              </div>
+              <div id="updateNotice" class="update-notice"></div>
               <div id="harnessUpdates"></div>
+            </div>
+
+            <div class="card section-card">
+              <div class="section-head"><h3>Workspace updates</h3><p>Selected updates stay in the current project. Delete one to remove it and record a cleanup request for the next harness run.</p></div>
+              <div id="workspaceUpdates"></div>
             </div>
           </div>
         </section>
@@ -112,16 +122,16 @@
               <svg id="runEfficiencyChart" class="chart" role="img" aria-label="Token efficiency per run"></svg>
             </div>
             <div class="card chart-card">
-              <div class="section-head"><h3>Flags passed per run</h3><p>Accepted flags against the requested count</p></div>
+              <div class="section-head"><h3>Tasks completed per run</h3><p>Tasks that crossed their pass bar</p></div>
               <svg id="runFlagsChart" class="chart" role="img" aria-label="Flags passed per run"></svg>
             </div>
             <div class="card chart-card">
-              <div class="section-head"><h3>New findings per run</h3><p>Unique findings found in each run</p></div>
+              <div class="section-head"><h3>Points gained per run</h3><p>Points gained by the adopted rounds</p></div>
               <svg id="runFindingsChart" class="chart" role="img" aria-label="New findings per run"></svg>
             </div>
           </div>
           <div class="card section-card">
-            <div class="section-head"><h3>Per-k comparison</h3><p>Every k round from every run</p></div>
+            <div class="section-head"><h3>Per-k comparison</h3><p>Every k round from every run. Capability stays pending until the run finishes.</p></div>
             <div class="table-wrap"><table id="perKComparison"></table></div>
           </div>
           <div class="card">

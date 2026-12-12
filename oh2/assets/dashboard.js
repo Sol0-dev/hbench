@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const state = { data: null, currentId: "", tab: "overview", timer: null, livePaused: false, signature: "" };
+  const state = { data: null, currentId: "", tab: "overview", timer: null, livePaused: false, signature: "", updates: {} };
   const NS = "http://www.w3.org/2000/svg";
   const REDACT_FLAGS = false;
 
@@ -480,56 +480,161 @@
   }
 
   function splitEdit(edit) {
-    const text = String(edit || "").trim();
+    const text = String(edit || "").replace(/^Round\s+\d+[^:]*:\s*/i, "").trim();
     let title = "Harness update";
     let body = text;
     const separator = text.indexOf(": ");
     if (separator > 0) {
       title = text.slice(0, separator);
       body = text.slice(separator + 2);
+    } else {
+      const first = splitSentences(text)[0] || "";
+      if (first && first.length <= 110) {
+        title = first.replace(/[.!?]+$/, "");
+        body = text.slice(first.length).trim();
+      }
     }
     const sentences = splitSentences(body);
-    const summary = sentences[0] || body;
+    const summary = sentences[0] || body || title;
     const details = sentences.slice(1);
     return { title, summary, details };
   }
 
+  function updateId(task, k, edit) {
+    const text = String(task || "") + "|" + String(k || "") + "|" + String(edit || "");
+    let hash = 0;
+    for (let index = 0; index < text.length; index += 1) {
+      hash = ((hash << 5) - hash) + text.charCodeAt(index);
+      hash |= 0;
+    }
+    return "u-" + Math.abs(hash).toString(36);
+  }
+
   function harnessUpdates(run) {
     const host = document.getElementById("harnessUpdates");
+    const notice = document.getElementById("updateNotice");
     if (!host) return;
+    if (!run) {
+      host.innerHTML = "";
+      if (notice) notice.textContent = "";
+      return;
+    }
+    const selected = new Set((((run.workspace_updates || {}).updates) || []).map((item) => item.id));
     const rows = [];
     const seen = new Set();
     (run.tasks || []).forEach((task) => {
       (task.harness_history || []).forEach((item) => {
+        if (Number(item.k || 0) < 1) return;
         (item.edits || []).forEach((edit) => {
+          const id = updateId(task.task_id || task.title || "", item.k, edit);
+          if (seen.has(id)) return;
+          seen.add(id);
           const split = splitEdit(edit);
-          const key = split.title + "|" + split.summary + "|" + split.details.join(" ");
-          if (seen.has(key)) return;
-          seen.add(key);
           rows.push({
-            task: task.title || task.task_id,
+            id: id,
+            task: task.title || task.task_id || "task",
             k: item.k,
             adopted: item.adopted,
             label: item.label || "harness",
             title: split.title,
             summary: split.summary,
-            details: split.details
+            details: split.details,
+            edit: edit
           });
         });
       });
     });
+    state.updates = {};
+    rows.forEach((row) => { state.updates[row.id] = row; });
+    if (notice) {
+      const latest = rows.length ? Math.max(...rows.map((row) => Number(row.k || 0))) : 0;
+      notice.textContent = latest
+        ? "k" + latest + " complete | " + rows.length + " update request(s)"
+        : "No harness update requests yet.";
+    }
     if (!rows.length) {
-      host.innerHTML = '<div class="empty">No harness updates yet. The base harness is unchanged.</div>';
+      host.innerHTML = '<div class="empty">No harness update requests yet. Updates from k1 and above appear here.</div>';
       return;
     }
-    host.innerHTML = '<div class="table-wrap"><table><thead><tr><th>Task</th><th>k</th><th>Status</th><th>Update</th><th>Detailed parts</th></tr></thead><tbody>' +
-      rows.map((row) => '<tr><td>' + esc(row.task) + '</td><td class="num">k' + esc(row.k) + '</td><td>' +
-        '<span class="badge ' + (row.adopted ? "good" : "") + '">' + (row.adopted ? "adopted" : "kept prior") + '</span></td>' +
-        '<td><strong>' + esc(row.title) + '</strong><br>' + esc(row.summary) +
-        '<br><span class="badge">' + esc(row.label) + '</span></td>' +
-        '<td>' + (row.details.length
-          ? '<ul class="note-list">' + row.details.map((detail) => '<li>' + esc(detail) + '</li>').join("") + '</ul>'
-          : '<span style="color:var(--muted)">No extra detail.</span>') + '</td></tr>').join("") + '</tbody></table></div>';
+    host.innerHTML = '<div class="update-grid">' + rows.map((row) =>
+      '<article class="update-card">' +
+        '<label><input type="checkbox" data-update-id="' + esc(row.id) + '"' + (selected.has(row.id) ? " checked" : "") + '> ' +
+        '<strong>' + esc(row.title) + '</strong></label>' +
+        '<p style="margin:6px 0 0;color:var(--muted)">' + esc(row.summary) + '</p>' +
+        '<div class="update-meta"><span class="badge">k' + esc(row.k) + '</span>' +
+        '<span class="badge ' + (row.adopted ? "good" : "") + '">' + (row.adopted ? "adopted" : "kept prior") + '</span>' +
+        '<span>' + esc(row.task) + '</span></div>' +
+        (row.details.length
+          ? '<details class="update-body"><summary>Detailed parts</summary><ul class="note-list">' +
+            row.details.map((detail) => '<li>' + esc(detail) + '</li>').join("") + '</ul></details>'
+          : '<p class="update-body">No extra detail.</p>') +
+      '</article>'
+    ).join("") + '</div>';
+  }
+
+  async function submitSelectedUpdates() {
+    const run = current();
+    if (!run) return;
+    const ids = Array.from(document.querySelectorAll("#harnessUpdates input[data-update-id]:checked"))
+      .map((item) => item.getAttribute("data-update-id"));
+    if (!ids.length) {
+      window.alert("Select at least one update.");
+      return;
+    }
+    const updates = ids.map((id) => state.updates[id]).filter(Boolean);
+    try {
+      const response = await fetch("/api/workspace-update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ run_id: run.id, action: "select", updates: updates })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "submit failed");
+      window.alert("Submitted " + updates.length + " update(s) to the workspace.");
+      window.location.reload();
+    } catch (err) {
+      window.alert("Submit failed: " + err.message);
+    }
+  }
+
+  async function removeWorkspaceUpdate(id) {
+    const run = current();
+    if (!run) return;
+    if (!window.confirm("Remove this workspace update? The next harness run will clean it up.")) return;
+    try {
+      const response = await fetch("/api/workspace-update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ run_id: run.id, action: "remove", update_id: id })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "remove failed");
+      window.location.reload();
+    } catch (err) {
+      window.alert("Remove failed: " + err.message);
+    }
+  }
+
+  function workspaceUpdates(run) {
+    const host = document.getElementById("workspaceUpdates");
+    if (!host) return;
+    const updates = (((run && run.workspace_updates) || {}).updates) || [];
+    if (!updates.length) {
+      host.innerHTML = '<div class="empty">No selected workspace updates yet. Choose update requests above and submit them.</div>';
+      return;
+    }
+    host.innerHTML = '<div class="update-grid">' + updates.map((item) =>
+      '<article class="update-card">' +
+        '<div class="update-meta" style="margin:0"><strong>' + esc(item.title || "Update") + '</strong>' +
+        '<span class="badge">k' + esc(item.k || 0) + '</span>' +
+        '<button class="icon-btn" type="button" data-remove-update="' + esc(item.id) + '">Delete</button></div>' +
+        '<p style="margin:6px 0 0;color:var(--muted)">' + esc(item.summary || "") + '</p>' +
+        (item.details ? '<details class="update-body"><summary>Detailed parts</summary><p>' + esc(item.details) + '</p></details>' : '') +
+      '</article>'
+    ).join("") + '</div>';
+    host.querySelectorAll("button[data-remove-update]").forEach((button) => {
+      button.addEventListener("click", () => removeWorkspaceUpdate(button.getAttribute("data-remove-update")));
+    });
   }
 
   function judgePanel(run) {
@@ -623,6 +728,7 @@
     capabilityMatrix(run);
     agentTrace(run);
     harnessUpdates(run);
+    workspaceUpdates(run);
   }
 
   function flagScorecard(run) {
@@ -756,18 +862,21 @@
     const rows = [];
     runs.forEach((run) => {
       const label = String(run.domain || "run").split(" ")[0] + " " + String(run.id || "").slice(-6);
+      const provisional = String((run.overall || {}).score_state || "") === "provisional";
+      const capability = provisional ? "pending" : fmt((run.overall || {}).capability_score, 1);
       (run.overall && run.overall.per_k || []).forEach((row) => {
-        rows.push({ label, row });
+        rows.push({ label, row, capability });
       });
     });
     if (!rows.length) {
       table.innerHTML = '<tbody><tr><td class="empty">No k rounds yet.</td></tr></tbody>';
       return;
     }
-    table.innerHTML = "<thead><tr><th>Run</th><th>k</th><th>Score</th><th>Time</th><th>Tokens</th><th>Flags</th><th>New findings</th><th>Status</th></tr></thead><tbody>" +
-      rows.map(({ label, row }) =>
+    table.innerHTML = "<thead><tr><th>Run</th><th>k</th><th>Capability</th><th>Score</th><th>Time</th><th>Tokens</th><th>Flags</th><th>New findings</th><th>Status</th></tr></thead><tbody>" +
+      rows.map(({ label, row, capability }) =>
         "<tr><td><strong>" + esc(label) + "</strong></td>" +
         '<td class="num">k' + fmt(row.k, 0) + "</td>" +
+        '<td class="num">' + (capability === "pending" ? '<span class="badge warn">pending</span>' : capability) + "</td>" +
         '<td class="num">' + fmt(row.score, 1) + "</td>" +
         '<td class="num">' + duration(row.time_s) + "</td>" +
         '<td class="num">' + fmt(row.tokens || 0, 0) + "</td>" +
@@ -792,8 +901,8 @@
         label: label,
         speed: achieved > 0 ? time / achieved : 0,
         efficiency: Number(efficiency.score_per_1k_tokens || 0),
-        flags: Number(overall.flag_count || 0),
-        findings: Number(overall.finding_count || 0)
+        completed: achieved,
+        points: Number(overall.improved_total || 0)
       };
     });
     const svgs = ["runSpeedChart", "runEfficiencyChart", "runFlagsChart", "runFindingsChart"];
@@ -803,8 +912,8 @@
     }
     const speedMax = Math.max(1, ...rows.map((row) => row.speed));
     const efficiencyMax = Math.max(0.1, ...rows.map((row) => row.efficiency));
-    const flagsMax = Math.max(1, ...rows.map((row) => row.flags));
-    const findingsMax = Math.max(1, ...rows.map((row) => row.findings));
+    const completedMax = Math.max(1, ...rows.map((row) => row.completed));
+    const pointsMax = Math.max(1, ...rows.map((row) => row.points));
     barChart(document.getElementById("runSpeedChart"), rows,
       [{ key: "speed", label: "Seconds", color: "var(--accent-3)" }],
       { unit: "time", yMax: speedMax, empty: "No runs yet" });
@@ -812,11 +921,11 @@
       [{ key: "efficiency", label: "Score per 1k", color: "var(--accent)" }],
       { yMax: efficiencyMax, empty: "No runs yet" });
     barChart(document.getElementById("runFlagsChart"), rows,
-      [{ key: "flags", label: "Flags", color: "var(--accent-2)" }],
-      { integer: true, yMax: flagsMax, empty: "No runs yet" });
+      [{ key: "completed", label: "Tasks", color: "var(--accent-2)" }],
+      { integer: true, yMax: completedMax, empty: "No runs yet" });
     barChart(document.getElementById("runFindingsChart"), rows,
-      [{ key: "findings", label: "Findings", color: "var(--accent-3)" }],
-      { integer: true, yMax: findingsMax, empty: "No runs yet" });
+      [{ key: "points", label: "Points", color: "var(--accent-3)" }],
+      { integer: true, yMax: pointsMax, empty: "No runs yet" });
   }
 
   function runBarChart(svg, rows, value, opts) {
@@ -1552,6 +1661,14 @@
     setupTabs();
     setupTheme();
     setupLiveToggle();
+    const selectAllUpdates = document.getElementById("selectAllUpdates");
+    if (selectAllUpdates) {
+      selectAllUpdates.addEventListener("click", () => {
+        document.querySelectorAll("#harnessUpdates input[data-update-id]").forEach((item) => { item.checked = true; });
+      });
+    }
+    const submitUpdates = document.getElementById("submitUpdates");
+    if (submitUpdates) submitUpdates.addEventListener("click", submitSelectedUpdates);
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) refreshNow();
     });

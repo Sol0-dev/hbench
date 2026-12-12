@@ -580,6 +580,7 @@ def _run_from_args(args, intent: str) -> int:
     spec = {
         "domain": domain.name,
         "domain_id": domain.id,
+        "project": str(project_root),
         "target": target,
         "model": model,
         "model_source": model_choice.source,

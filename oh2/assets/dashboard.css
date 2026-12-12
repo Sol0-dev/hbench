@@ -291,3 +291,10 @@ details.file pre { margin: 8px 0 0; max-height: 260px; overflow: auto; font-size
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
 }
+
+.update-notice { margin: 8px 0; color: var(--muted); font-size: 14px; }
+.update-grid { display: grid; gap: 10px; }
+.update-card { border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg-soft); padding: 10px 12px; }
+.update-card summary { cursor: pointer; }
+.update-card .update-meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; color: var(--muted); font-size: 13px; }
+.update-card .update-body { margin-top: 8px; color: var(--muted); font-size: 14px; line-height: 1.5; }

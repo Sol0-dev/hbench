@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import config, control, standards
+from . import config, control, standards, workspace_updates
 from .store import RunStore, aggregate, apply_capability_matrix, atomic_write, finding_flags, intent_goal, now_iso, prompt_scorecard
 
 
@@ -102,6 +102,14 @@ def build_data(store: RunStore, current: str | None = None) -> dict:
             continue
         meta = dict(meta)
         meta["id"] = str(meta.get("id") or path.parent.name)
+        project = str(meta.get("project") or "")
+        if project:
+            try:
+                meta["workspace_updates"] = workspace_updates.load(Path(project))
+            except Exception:
+                meta["workspace_updates"] = {"updates": []}
+        else:
+            meta["workspace_updates"] = {"updates": []}
         if not meta["id"]:
             continue
         if not meta.get("goal_hint"):
@@ -459,6 +467,35 @@ def delete_completed(store: RunStore) -> dict:
     return {"deleted": removed}
 
 
+def _project_root(doc: dict) -> Path | None:
+    run = doc.get("run") or {}
+    project = str(run.get("project") or "")
+    if project:
+        return Path(project).expanduser()
+    for path in (doc.get("adoption") or {}).get("paths", []) or []:
+        candidate = Path(str(path))
+        if candidate.name == "AGENTS.md":
+            return candidate.parent
+    return None
+
+
+def workspace_update(store: RunStore, body: dict) -> dict:
+    run_id = str(body.get("run_id", ""))
+    doc = store.load(run_id)
+    root = _project_root(doc)
+    if root is None:
+        raise RuntimeError("run has no project path")
+    action = str(body.get("action") or "select")
+    if action == "remove":
+        result = workspace_updates.remove(root, str(body.get("update_id") or ""))
+    else:
+        updates = body.get("updates")
+        if not isinstance(updates, list):
+            raise ValueError("updates must be a list")
+        result = workspace_updates.apply(root, updates)
+    return {"run_id": run_id, "workspace_updates": result}
+
+
 class DashboardHandler(BaseHTTPRequestHandler):
     def __init__(self, *args, store: RunStore | None = None, admin_token: str = "", **kwargs):
         self.store = store
@@ -521,7 +558,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
-        if path not in ("/api/delete-run", "/api/control-run", "/api/stop-all"):
+        if path not in ("/api/delete-run", "/api/control-run", "/api/stop-all", "/api/workspace-update"):
             self.send_error(404)
             return
         if not self._is_local() or self._admin_cookie() != self.admin_token:
@@ -540,6 +577,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 raise ValueError("request body must be an object")
             if path == "/api/stop-all":
                 result = stop_all_runs(self.store)
+            elif path == "/api/workspace-update":
+                result = workspace_update(self.store, body)
             elif path == "/api/control-run":
                 result = control_run(self.store, str(body.get("run_id", "")), str(body.get("action", "")))
             elif body.get("all_completed"):
