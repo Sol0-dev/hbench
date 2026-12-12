@@ -140,9 +140,9 @@ round it merges sanitized guidance into the current project OpenCode harness:
 `.opencode/agent-harness/harness.json` stores the sanitized harness.
 
 The next `/hbench` run in that project loads those lessons before proposing.
-Update requests appear once per completed k, not per task or flag; a submitted
-request is never offered again. Global OpenCode config and the OpenCode root are
-not changed, and existing user files are not overwritten or deleted. The solver
+Update requests appear once per completed k, not per task or flag; submitting
+locks that k, clears the cards, and keeps accepted updates in the workspace panel.
+Global OpenCode config and the OpenCode root are not changed, and existing user files are not overwritten or deleted. The solver
 sees only the goal, target, evidence contract, prior method steps, and its
 workspace. It does not see benchmark hints, run ids, task ids, k values, candidate labels, scores, judge output, domains, standards, or flags.
 

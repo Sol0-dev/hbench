@@ -556,21 +556,34 @@
     state.updates = {};
     openRows.forEach((row) => { state.updates[row.id] = row; });
     const continueButton = document.getElementById("continueK");
+    const pausedNow = ["paused", "pausing"].includes(String(run.status || ""));
     if (continueButton) {
-      const paused = ["paused", "pausing"].includes(String(run.status || ""));
-      continueButton.hidden = !paused;
-      continueButton.style.display = paused ? "" : "none";
+      continueButton.hidden = !pausedNow;
+      continueButton.style.display = pausedNow ? "" : "none";
     }
+    const submitButton = document.getElementById("submitUpdates");
+    const selectAllButton = document.getElementById("selectAllUpdates");
+    const locked = pausedNow && !openRows.length && selected.size > 0;
+    if (submitButton) submitButton.disabled = !openRows.length || !pausedNow;
+    if (selectAllButton) selectAllButton.disabled = !openRows.length || !pausedNow;
     if (notice) {
       const latest = rows.length ? Math.max(...rows.map((row) => Number(row.k || 0))) : 0;
-      notice.textContent = latest
-        ? "k" + latest + " complete | " + openRows.length + " new update request(s)"
+      const liveK = Number(((run.live || {}).k) || 0);
+      const stageK = pausedNow && liveK ? liveK : latest;
+      notice.textContent = stageK
+        ? "k" + stageK + " complete | " + openRows.length + " new update request(s)"
         : "No harness update requests yet.";
       if (selected.size) {
-        notice.textContent += " | " + selected.size + " already submitted";
+        notice.textContent += " | " + selected.size + " accepted below";
       }
-      if (["paused", "pausing"].includes(String(run.status || ""))) {
+      if (locked) {
+        notice.textContent += " | submission locked for this k";
+      } else if (pausedNow && !openRows.length) {
+        notice.textContent += " | no update requests for this k | Continue";
+      } else if (pausedNow) {
         notice.textContent += " | select updates, then Continue";
+      } else if (openRows.length) {
+        notice.textContent += " | waiting for the next k pause";
       }
     }
     if (!openRows.length) {
@@ -605,6 +618,11 @@
       return;
     }
     const updates = ids.map((id) => state.updates[id]).filter(Boolean);
+    const button = document.getElementById("submitUpdates");
+    if (button) {
+      button.disabled = true;
+      button.textContent = "Submitting...";
+    }
     try {
       const response = await fetch("/api/workspace-update", {
         method: "POST",
@@ -617,6 +635,10 @@
       window.location.reload();
     } catch (err) {
       window.alert("Submit failed: " + err.message);
+      if (button) {
+        button.disabled = false;
+        button.textContent = "Submit selected";
+      }
     }
   }
 
