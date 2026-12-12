@@ -2,6 +2,7 @@ __pycache__/
 *.py[cod]
 .venv/
 runs/
+.hbench/
 *.log
 
 hbench-run-*-summary.md

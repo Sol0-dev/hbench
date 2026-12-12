@@ -414,6 +414,11 @@ def _mock_target(target: str) -> TargetInfo:
     )
 
 
+def _project_work_root(project_root: Path) -> Path:
+    """Rollout workspaces live inside the project that launched /hbench."""
+    return Path(project_root) / ".hbench" / "work"
+
+
 def _print_plan(domain: DomainPack, tasks: list[Task], k: int, probes: int, model: str, target: str, engine: str, standard: standards.Standard | None = None, selection: str = "auto", harness: str = "project") -> int:
     runs = len(tasks) * (1 + k * (probes + 1))
     print(f"domain:  {domain.name}")
@@ -949,7 +954,7 @@ def _run_from_args(args, intent: str) -> int:
                 mode=mode,
                 max_probes=probes,
                 workspaces=task_dir,
-                work_root=config.WORKSPACE_ROOT,
+                work_root=_project_work_root(project_root),
                 model=model,
                 agent=agent,
                 engine=engine,
@@ -1020,7 +1025,7 @@ def _run_from_args(args, intent: str) -> int:
                         mode=mode,
                         max_probes=probes,
                         workspaces=task_dirs[task.id],
-                        work_root=config.WORKSPACE_ROOT,
+                        work_root=_project_work_root(project_root),
                         model=model,
                         agent=agent,
                         engine=engine,
