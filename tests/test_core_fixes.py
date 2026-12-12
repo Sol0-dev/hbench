@@ -354,6 +354,53 @@ class CoreFixTests(unittest.TestCase):
         self.assertEqual(overall["per_k"][1]["flags"], 3)
 
 
+    def test_per_k_token_efficiency_metrics(self) -> None:
+        from oh2.store import aggregate
+
+        task = {
+            "task_id": "flag-1",
+            "title": "Flag 1",
+            "status": "complete",
+            "best_score": 80,
+            "achieved": True,
+            "flag_target": 1,
+            "per_k": [
+                {
+                    "k": 0,
+                    "score": 19,
+                    "achieved": False,
+                    "time_s": 10,
+                    "flags": [],
+                    "extra_flags": [],
+                },
+                {
+                    "k": 1,
+                    "score": 80,
+                    "achieved": True,
+                    "time_s": 10,
+                    "flags": ["FLAG{one}"],
+                    "extra_flags": [],
+                },
+            ],
+            "attempts": [
+                {"k": 0, "tokens": {"input": 1000, "output": 500}, "judge": {}},
+                {"k": 1, "tokens": {"input": 2000, "output": 1000}, "judge": {}},
+            ],
+        }
+        overall = aggregate([task], requested_flags=1)
+        k0 = overall["per_k"][0]
+        k1 = overall["per_k"][1]
+        self.assertEqual(k0["tokens"], 1500)
+        self.assertEqual(k0["tokens_per_task"], 1500.0)
+        self.assertEqual(k0["tokens_per_achieved_task"], 0)
+        self.assertEqual(k0["token_efficiency"], 0)
+        self.assertEqual(k1["tokens"], 3000)
+        self.assertEqual(k1["tokens_per_task"], 3000.0)
+        self.assertEqual(k1["tokens_per_flag"], 3000.0)
+        self.assertEqual(k1["tokens_per_achieved_task"], 3000.0)
+        self.assertEqual(k1["token_efficiency"], 100.0)
+        self.assertEqual(task["tokens_per_flag"], 4500.0)
+
     def test_unique_flags_exclude_flags_from_earlier_k_runs(self) -> None:
         from oh2.recursion import _fresh_flags, _split_flags
 

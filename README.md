@@ -99,7 +99,7 @@ can ask for flags, a report, or a specific security objective.
 - Task accuracy, flag accuracy, report accuracy, and report quality.
 - Unique findings, merged finding rows, and unique flags.
 - Token efficiency: total tokens, tokens per attempt, tokens per passed task,
-  tokens per finding, tokens per flag, score per 1k tokens, and a grade.
+  tokens per finding/flag, and per-k tokens per task, per flag, and efficiency.
 - Time per round and total agent time.
 - OWASP distribution for the selected security standard.
 

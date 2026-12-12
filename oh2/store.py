@@ -621,6 +621,17 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
             k = int(attempt.get("k", 0) or 0)
             k_tokens[k] = k_tokens.get(k, 0) + tokens["total"]
         task["tokens_total"] = task_tokens
+        task_flag_values = {
+            str(flag)
+            for row in task.get("per_k", [])
+            if isinstance(row.get("flags"), list)
+            for flag in row.get("flags", [])
+            if flag
+        }
+        task_flag_count = len(task_flag_values) or int(task.get("flag_count") or 0)
+        task["tokens_per_flag"] = (
+            round(task_tokens / task_flag_count, 1) if task_flag_count else 0
+        )
 
     scorecards = []
     for task in tasks:
@@ -668,6 +679,10 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
         row_score = round(sum(int(r.get("score", 0)) for r in rows) / len(rows), 1)
         row_tokens = k_tokens.get(k, 0)
         row_completed = sum(1 for r in rows if r.get("achieved"))
+        tokens_per_task = round(row_tokens / len(rows), 1) if rows else 0
+        tokens_per_achieved_task = (
+            round(row_tokens / row_completed, 1) if row_completed else 0
+        )
         has_flag_data = any(
             isinstance(r.get("flags"), list) or isinstance(r.get("extra_flags"), list)
             for r in rows
@@ -689,6 +704,16 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
             }
         )
         k_new = sorted(set(k_flags) | set(k_extra))
+        tokens_per_flag = round(row_tokens / len(k_flags), 1) if k_flags else 0
+        tokens_per_new_flag = round(row_tokens / len(k_new), 1) if k_new else 0
+        token_efficiency = (
+            round(
+                min(100.0, (TOKEN_EFFICIENCY_REFERENCE / tokens_per_achieved_task) * 100.0),
+                1,
+            )
+            if tokens_per_achieved_task
+            else 0.0
+        )
         per_k.append(
             {
                 "k": k,
@@ -698,7 +723,11 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
                 "total": len(rows),
                 "time_s": round(sum(float(r.get("time_s", 0.0)) for r in rows), 1),
                 "tokens": row_tokens,
-                "tokens_per_task": round(row_tokens / len(rows), 1) if rows else 0,
+                "tokens_per_task": tokens_per_task,
+                "tokens_per_achieved_task": tokens_per_achieved_task,
+                "tokens_per_flag": tokens_per_flag,
+                "tokens_per_new_flag": tokens_per_new_flag,
+                "token_efficiency": token_efficiency,
                 "score_per_1k_tokens": round(row_score / (row_tokens / 1000), 2) if row_tokens else 0,
                 "improved": sum(int(r.get("improved", 0)) for r in rows),
                 "new": len(k_new) if has_flag_data else first_seen.get(k, 0),

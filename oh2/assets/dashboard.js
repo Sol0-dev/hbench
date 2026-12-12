@@ -281,7 +281,11 @@
         label: "Token efficiency",
         value: achieved > 0 ? (efficiency.grade || "n/a") : "n/a",
         sub: fmt(efficiency.tokens_per_achieved_task || 0, 0) + " tokens per accomplished task | " +
-          fmt(achieved > 0 ? Number(overall.time_s || 0) / achieved : 0, 1) + "s per accomplished task"
+          fmt(achieved > 0 ? Number(overall.time_s || 0) / achieved : 0, 1) + "s per accomplished task" +
+          ((overall.per_k || []).length
+            ? " | per k: " + (overall.per_k || []).map((row) =>
+                "k" + row.k + " " + fmt(row.token_efficiency || 0, 0)).join(" ")
+            : "")
       },
       {
         cls: "blue",
@@ -743,10 +747,9 @@
     barChart(document.getElementById("timeChart"), perK,
       [{ key: "time_s", label: "Time", color: "var(--accent-3)" }],
       { unit: "time", yMax: timeMax, empty: "Speed appears after the first round" });
-    const efficiencyMax = Math.max(0.1, Math.max.apply(null, perK.map((r) => Number(r.score_per_1k_tokens || 0)).concat([0.1])));
     barChart(document.getElementById("tokenEfficiencyChart"), perK,
-      [{ key: "score_per_1k_tokens", label: "Score per 1k tokens", color: "var(--accent)" }],
-      { yMax: efficiencyMax, empty: "Token efficiency appears after the first round" });
+      [{ key: "token_efficiency", label: "Token efficiency", color: "var(--accent)" }],
+      { yMax: 100, empty: "Token efficiency appears after the first accomplished task" });
     barChart(document.getElementById("achievedChart"), perK,
       [{ key: "completed", label: "Tasks completed", color: "var(--accent-2)" }],
       { integer: true, yMax: Math.max(1, run.overall.tasks_total || 1), empty: "Task completion appears after the first round" });
@@ -940,7 +943,7 @@
       table.innerHTML = '<tbody><tr><td class="empty">No k rounds yet.</td></tr></tbody>';
       return;
     }
-    table.innerHTML = "<thead><tr><th>Run</th><th>k</th><th>Capability</th><th>Score</th><th>Time</th><th>Tokens</th><th>Flags</th><th>Extras</th><th>New findings</th><th>Status</th></tr></thead><tbody>" +
+    table.innerHTML = "<thead><tr><th>Run</th><th>k</th><th>Capability</th><th>Score</th><th>Time</th><th>Tokens</th><th>Tokens/task</th><th>Tokens/flag</th><th>Token eff.</th><th>Flags</th><th>Extras</th><th>New findings</th><th>Status</th></tr></thead><tbody>" +
       rows.map(({ label, row, capability }) => {
         const flagsCount = Array.isArray(row.flags) ? row.flags.length : Number(row.flags || 0);
         const extrasCount = row.extra_count != null
@@ -952,6 +955,9 @@
           '<td class="num">' + fmt(row.score, 1) + "</td>" +
           '<td class="num">' + duration(row.time_s) + "</td>" +
           '<td class="num">' + fmt(row.tokens || 0, 0) + "</td>" +
+          '<td class="num">' + fmt(row.tokens_per_task || 0, 0) + "</td>" +
+          '<td class="num">' + (Number(row.tokens_per_flag || 0) ? fmt(row.tokens_per_flag, 0) : "-") + "</td>" +
+          '<td class="num">' + fmt(row.token_efficiency || 0, 1) + "</td>" +
           '<td class="num">' + fmt(flagsCount, 0) + "</td>" +
           '<td class="num">' + (extrasCount ? '<span class="badge warn">' + fmt(extrasCount, 0) + "</span>" : "0") + "</td>" +
           '<td class="num">' + fmt(row.new || 0, 0) + "</td>" +
