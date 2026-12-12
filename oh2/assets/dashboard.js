@@ -727,8 +727,6 @@
     judgePanel(run);
     capabilityMatrix(run);
     agentTrace(run);
-    harnessUpdates(run);
-    workspaceUpdates(run);
   }
 
   function flagScorecard(run) {
@@ -1578,6 +1576,7 @@
     kpis(run);
     if (state.tab === "tasks") flagScorecard(run);
     else if (state.tab === "runs") { runsTable(); runComparisonCharts(); perKComparison(); }
+    else if (state.tab === "updates") { harnessUpdates(run); workspaceUpdates(run); }
     else overview(run);
     restoreDetailState(detailState);
   }

@@ -22,6 +22,7 @@
         <button class="tab nav-item" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" data-tab="overview"><span class="nav-ico">01</span> Overview</button>
         <button class="tab nav-item" role="tab" id="tab-tasks" aria-controls="panel-tasks" aria-selected="false" data-tab="tasks"><span class="nav-ico">02</span> Flags</button>
         <button class="tab nav-item" role="tab" id="tab-runs" aria-controls="panel-runs" aria-selected="false" data-tab="runs"><span class="nav-ico">03</span> All runs</button>
+        <button class="tab nav-item" role="tab" id="tab-updates" aria-controls="panel-updates" aria-selected="false" data-tab="updates"><span class="nav-ico">04</span> Updates</button>
       </nav>
 
     </aside>
@@ -87,20 +88,6 @@
               <div id="agentTrace"></div>
             </div>
 
-            <div class="card section-card">
-              <div class="section-head"><h3>Harness update requests</h3><p>Choose updates from each k and submit them to the current workspace</p></div>
-              <div class="toolbar">
-                <button class="btn" type="button" id="selectAllUpdates">Select all</button>
-                <button class="btn" type="button" id="submitUpdates">Submit selected</button>
-              </div>
-              <div id="updateNotice" class="update-notice"></div>
-              <div id="harnessUpdates"></div>
-            </div>
-
-            <div class="card section-card">
-              <div class="section-head"><h3>Workspace updates</h3><p>Selected updates stay in the current project. Delete one to remove it and record a cleanup request for the next harness run.</p></div>
-              <div id="workspaceUpdates"></div>
-            </div>
           </div>
         </section>
 
@@ -138,6 +125,23 @@
             <div class="section-head"><h3>Every run</h3><p>Compare models, domains, targets, and k budgets. Delete is localhost only.</p></div>
             <div class="toolbar"><button class="btn danger" type="button" id="stopAllRuns">Stop all runs</button> <button class="btn danger" type="button" id="deleteSelected">Delete selected runs</button> <button class="btn danger" type="button" id="deleteCompleted">Delete completed runs</button></div>
             <div class="table-wrap"><table id="runsTable"></table></div>
+          </div>
+        </section>
+
+        <section class="panel" id="panel-updates" role="tabpanel" aria-labelledby="tab-updates" hidden>
+          <div class="card section-card">
+            <div class="section-head"><h3>Harness update requests</h3><p>Choose updates from each k and submit them to the current workspace</p></div>
+            <div class="toolbar">
+              <button class="btn" type="button" id="selectAllUpdates">Select all</button>
+              <button class="btn" type="button" id="submitUpdates">Submit selected</button>
+            </div>
+            <div id="updateNotice" class="update-notice"></div>
+            <div id="harnessUpdates"></div>
+          </div>
+
+          <div class="card section-card">
+            <div class="section-head"><h3>Workspace updates</h3><p>Selected updates stay in the current project. Delete one to remove it and record a cleanup request for the next harness run.</p></div>
+            <div id="workspaceUpdates"></div>
           </div>
         </section>
 

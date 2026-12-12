@@ -19,6 +19,8 @@ class DashboardTests(unittest.TestCase):
             path = dashboard.render(store, "run-empty")
             html = path.read_text(encoding="utf-8")
             self.assertIn("Agent trace", html)
+            self.assertIn("04</span> Updates", html)
+            self.assertIn("panel-updates", html)
             self.assertIn("Harness update requests", html)
             self.assertIn("Workspace updates", html)
             self.assertIn("selectAllUpdates", html)
