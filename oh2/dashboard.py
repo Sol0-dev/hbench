@@ -551,7 +551,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        if path in ("/", "/index.html") and self._is_local():
+        if path in ("/", "/index.html"):
+            # The admin token is delivered as a SameSite=Strict, HttpOnly
+            # cookie so the dashboard works from the LAN as well as localhost.
+            # Cross-site POSTs do not carry the cookie, so this still blocks CSRF.
             self.send_header(
                 "Set-Cookie",
                 f"hbench_admin={self.admin_token}; HttpOnly; SameSite=Strict; Path=/",
@@ -564,8 +567,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if path not in ("/api/delete-run", "/api/control-run", "/api/stop-all", "/api/workspace-update"):
             self.send_error(404)
             return
-        if not self._is_local() or self._admin_cookie() != self.admin_token:
-            self._json(403, {"error": "admin control is allowed from the local dashboard only"})
+        if self._admin_cookie() != self.admin_token:
+            self._json(403, {"error": "admin control requires the dashboard session cookie"})
             return
         content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
         if content_type != "application/json":
