@@ -590,7 +590,7 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
 
     first_seen: dict[int, int] = {}
     flag_first: dict[str, int] = {}
-    for finding in findings:
+    for finding in raw_findings:
         first_seen[finding["first_k"]] = first_seen.get(finding["first_k"], 0) + 1
         for flag in finding.get("flags") or []:
             flag_first[flag] = min(flag_first.get(flag, finding["first_k"]), finding["first_k"])

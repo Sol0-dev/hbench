@@ -60,8 +60,9 @@ class IsolationTests(unittest.TestCase):
             self.assertGreaterEqual(len(workspaces), 3)
             for workspace in workspaces:
                 self.assertTrue(workspace.is_dir())
+                self.assertTrue(workspace.name.startswith("agent-"))
                 self.assertNotIn("authz", workspace.name)
-                self.assertNotIn("k0", workspace.name)
+                self.assertNotIn("/tasks/", str(workspace))
                 agents = (workspace / "AGENTS.md").read_text(encoding="utf-8")
                 self.assertNotIn("authz-001", agents)
                 self.assertNotRegex(agents, r"(?i)\bscore\s+\d+")

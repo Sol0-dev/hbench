@@ -251,7 +251,9 @@
     const efficiency = overall.efficiency || {};
     const requestedTasks = Number(prompt.requested_tasks || total || 0);
     const requestedFlags = Number(prompt.requested_flags || 0);
-    const deliveredFlags = Number(prompt.delivered_flags != null ? prompt.delivered_flags : (overall.flag_count || 0));
+    const foundFlags = Number(overall.flag_count_found != null ? overall.flag_count_found : (overall.flag_count || 0));
+    const acceptedFlags = Number(overall.flag_count || 0);
+    const extraFlags = Math.max(0, foundFlags - acceptedFlags);
     const useFlags = requestedFlags > 0;
 
     const scorecard = overall.scorecard || {};
@@ -266,12 +268,12 @@
       },
       {
         cls: "blue",
-        label: useFlags ? "Flags passed" : "Tasks passed",
+        label: "Tasks passed",
         value: useFlags
-          ? fmt(deliveredFlags, 0) + "/" + fmt(requestedFlags, 0)
+          ? fmt(acceptedFlags, 0) + "/" + fmt(requestedTasks, 0)
           : fmt(prompt.delivered_tasks != null ? prompt.delivered_tasks : achieved, 0) + "/" + fmt(requestedTasks, 0),
         sub: useFlags
-          ? (prompt.flag_accuracy != null ? fmt(Number(prompt.flag_accuracy) * 100, 0) + "% flag accuracy" : "Flags accepted from the prompt")
+          ? fmt(foundFlags, 0) + " found | " + fmt(extraFlags, 0) + " extra"
           : (prompt.task_accuracy != null ? fmt(Number(prompt.task_accuracy) * 100, 0) + "% task accuracy" : "Tasks that crossed their pass bar")
       },
       {
@@ -284,8 +286,8 @@
       {
         cls: "blue",
         label: "New findings",
-        value: fmt(overall.finding_count != null ? overall.finding_count : overall.new_total, 0),
-        sub: (overall.per_k || []).map((row) => "k" + row.k + " +" + fmt(row.new || 0, 0)).join(" | ") ||
+        value: fmt(foundFlags, 0),
+        sub: (overall.per_k || []).map((row) => "k" + row.k + " +" + fmt(row.flags || 0, 0)).join(" | ") ||
           "No k rounds yet"
       }
     ];
@@ -1328,7 +1330,7 @@
       runs.map((run) => {
         const overall = run.overall || {};
         const status = String(run.status || "");
-        const active = ["running", "preparing", "queued", "resuming", "paused", "pausing", "stopping"].includes(status);
+        const active = ["running", "preparing", "ready", "planned", "queued", "resuming", "paused", "pausing", "stopping"].includes(status);
         const paused = ["paused", "pausing"].includes(status);
         let actions = '<button class="icon-btn" type="button" data-run="' + esc(run.id) + '">View</button>';
         if (active) {
@@ -1412,45 +1414,52 @@
     }
   }
 
+  function dataSignature(data) {
+    return (data.runs || []).map((item) => [
+      item.id,
+      item.status,
+      item.updated_at,
+      (item.overall || {}).tasks_achieved,
+      (item.overall || {}).tasks_total,
+      (item.overall || {}).flag_count,
+      (item.overall || {}).flag_count_found,
+      (item.overall || {}).finding_count,
+      (item.overall || {}).time_s,
+      (item.live || {}).k,
+      (item.live || {}).status,
+      (item.overall || {}).score_state
+    ].join("|")).join("~");
+  }
+
+  async function refreshNow() {
+    if (state.livePaused) return;
+    try {
+      const response = await fetch("dashboard.json?ts=" + Date.now(), { cache: "no-store" });
+      if (!response.ok) throw new Error("no live json");
+      const data = await response.json();
+      const keep = state.currentId;
+      const signature = dataSignature(data);
+      if (signature === state.signature && runById(keep)) return;
+      state.signature = signature;
+      state.data = data;
+      if (!runById(keep)) {
+        state.currentId = data.currentRunId || ((data.runs || [])[0] || {}).id || "";
+      }
+      render();
+    } catch (err) {
+      // Keep the last good snapshot. A transient write must not reload the page.
+    }
+  }
+
   function startLive() {
     stopLive();
     if (state.livePaused) return;
     const anyLive = (state.data.runs || []).some((run) => isLive(run));
-    const delay = anyLive ? 1500 : 4000;
+    const delay = anyLive ? 1500 : 3000;
     state.timer = setInterval(async () => {
       if (document.hidden) return;
-      try {
-        const response = await fetch("dashboard.json?ts=" + Date.now(), { cache: "no-store" });
-        if (!response.ok) throw new Error("no live json");
-        const data = await response.json();
-        const keep = state.currentId;
-        const signature = (data.runs || []).map((item) => [
-          item.id,
-          item.status,
-          item.updated_at,
-          (item.overall || {}).tasks_achieved,
-          (item.overall || {}).tasks_total,
-          (item.overall || {}).flag_count,
-          (item.overall || {}).finding_count,
-          (item.overall || {}).time_s,
-          (item.live || {}).k,
-          (item.live || {}).status,
-          (item.overall || {}).score_state
-        ].join("|")).join("~");
-        if (signature === state.signature && runById(keep)) {
-          startLive();
-          return;
-        }
-        state.signature = signature;
-        state.data = data;
-        if (!runById(keep)) {
-          state.currentId = data.currentRunId || ((data.runs || [])[0] || {}).id || "";
-        }
-        render();
-        startLive();
-      } catch (err) {
-        // Keep the last good snapshot. A transient write must not reload the page.
-      }
+      await refreshNow();
+      startLive();
     }, delay);
   }
 
@@ -1562,6 +1571,10 @@
     setupTabs();
     setupTheme();
     setupLiveToggle();
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) refreshNow();
+    });
+    window.addEventListener("focus", () => { refreshNow(); });
     render();
     startLive();
   }

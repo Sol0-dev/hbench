@@ -640,6 +640,10 @@ def _run_from_args(args, intent: str) -> int:
         target_info = _mock_target(target)
     else:
         print("preparing target ...")
+        doc = store.load(run_id)
+        doc["status"] = "preparing"
+        store.save(run_id, doc)
+        dash.render(store, run_id)
         target_info = resolve_target(
             target,
             store.dir(run_id),
@@ -674,6 +678,10 @@ def _run_from_args(args, intent: str) -> int:
             dash.render(store, run_id)
             return 0
 
+    doc = store.load(run_id)
+    doc["status"] = "running"
+    store.save(run_id, doc)
+    dash.render(store, run_id)
     failures = 0
     started_at = time.time()
     completed_runs: list[dict] = []

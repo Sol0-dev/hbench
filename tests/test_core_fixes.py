@@ -228,7 +228,7 @@ class CoreFixTests(unittest.TestCase):
                 "owasp": "A01",
                 "flags": [f"FLAG{{flag{index}}}"],
                 "tasks": ["task"],
-                "first_k": 1,
+                "first_k": 0 if index < 3 else 1,
                 "quality": 90,
                 "verified": True,
                 "cross_standard": {},
@@ -242,8 +242,14 @@ class CoreFixTests(unittest.TestCase):
             "best_score": 90,
             "achieved": True,
             "flag_target": 5,
-            "per_k": [],
-            "attempts": [{"k": 0, "tokens": {"input": 1, "output": 1}, "judge": {"findings": findings}}],
+            "per_k": [
+                {"k": 0, "score": 19, "achieved": False, "time_s": 10, "new": 3, "flags": 3},
+                {"k": 1, "score": 90, "achieved": True, "time_s": 10, "new": 3, "flags": 3},
+            ],
+            "attempts": [
+                {"k": 0, "tokens": {"input": 1, "output": 1}, "judge": {"findings": findings[:3]}},
+                {"k": 1, "tokens": {"input": 1, "output": 1}, "judge": {"findings": findings[3:]}},
+            ],
         }
         overall = aggregate([task], requested_flags=5)
         self.assertEqual(overall["flag_count"], 5)
@@ -251,6 +257,8 @@ class CoreFixTests(unittest.TestCase):
         self.assertEqual(len(overall["flags"]), 5)
         self.assertEqual(len(overall["found_flags"]), 6)
         self.assertEqual(overall["finding_count"], 6)
+        self.assertEqual(overall["per_k"][0]["flags"], 3)
+        self.assertEqual(overall["per_k"][1]["flags"], 3)
 
     def test_single_run_lock_blocks_the_same_request(self) -> None:
         from oh2 import runlock
