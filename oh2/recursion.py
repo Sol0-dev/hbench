@@ -22,7 +22,7 @@ from . import history as history_mod
 from . import improvement, standards, workspace_updates
 from .domains import DomainPack, Task
 from .executor import AttemptOutput, AttemptRequest, run_attempt
-from .judge import JudgeResult, judge_workspace, weakest_dimension
+from .judge import JudgeResult, judge_workspace, review_flags, weakest_dimension
 from .store import finding_flags, now_iso
 
 
@@ -303,6 +303,19 @@ def _split_flags(flags: list[str], flag_target: int) -> tuple[list[str], list[st
     return [], unique
 
 
+def _split_flags_prioritized(
+    flags: list[str], flag_target: int, known: set[str]
+) -> tuple[list[str], list[str]]:
+    """Fill the target with repeats first, then new flags; the rest are extra."""
+    unique = sorted({str(flag) for flag in flags if flag})
+    repeats = [flag for flag in unique if flag in known]
+    new = [flag for flag in unique if flag not in known]
+    ordered = repeats + new
+    if flag_target > 0:
+        return ordered[:flag_target], ordered[flag_target:]
+    return [], ordered
+
+
 def _stop_text(flag_target: int) -> str:
     if flag_target > 0:
         return (
@@ -395,9 +408,11 @@ def start_task(
     run.cumulative_s += duration
     seen_ids = set(judged.finding_ids)
     baseline_flags = _flags_for_records([record])
-    accepted_flags, extra_flags = _split_flags(baseline_flags, flag_target)
+    review = review_flags(baseline_flags, flag_target, set())
+    accepted_flags = review.accepted
+    extra_flags = review.extra
     stage_achieved = (
-        len(accepted_flags) >= flag_target if flag_target > 0 else bool(judged.achieved)
+        review.achieved if flag_target > 0 else bool(judged.achieved)
     )
     run.finding_ids = sorted(seen_ids)
     run.new_total = len(seen_ids)
@@ -440,7 +455,8 @@ def start_task(
             "repeat_flags": [],
             "unique_new": len(baseline_flags),
             "repeat_count": 0,
-        }
+            "new_extra_flags": [],
+            "new_extra_count": 0,        }
     )
     run.harness_history.append(
         {
@@ -707,14 +723,19 @@ def refine_round(
     if confirm_rec is not None:
         all_results.append((confirm_rec, confirm_judged, confirm_harness, confirm_duration))
     round_flags = _flags_for_records([item[0] for item in all_results])
-    # Each k is an independent flag run: acceptance resets, so the same flag
-    # can count in another k if the agent rediscovers it. The known set is only
-    # used to tell admin which flags are new versus repeats for this k.
-    accepted_flags, extra_flags = _split_flags(round_flags, flag_target)
-    new_flags = _fresh_flags(round_flags, session.known_flags)
-    repeat_flags = sorted(set(round_flags) & session.known_flags)
+    # Reviewer subagents decide acceptance and uniqueness. The solver only
+    # submitted flags. Each k resets its target; repeats fill it first and a
+    # different flag beyond the target is a new extra finding.
+    review = review_flags(round_flags, flag_target, session.known_flags)
+    accepted_flags = review.accepted
+    extra_flags = review.extra
+    new_flags = review.new_flags
+    repeat_flags = review.repeat_flags
+    new_extra_flags = review.new_extra_flags
+    accepted_new_flags = review.accepted_new_flags
+    accepted_repeat_flags = review.accepted_repeat_flags
     stage_achieved = (
-        len(accepted_flags) >= flag_target
+        review.achieved
         if flag_target > 0
         else any(item[0].achieved for item in all_results)
     )
@@ -778,6 +799,10 @@ def refine_round(
             "repeat_flags": repeat_flags,
             "unique_new": len(new_flags),
             "repeat_count": len(repeat_flags),
+            "new_extra_flags": new_extra_flags,
+            "new_extra_count": len(new_extra_flags),
+            "accepted_new_flags": accepted_new_flags,
+            "accepted_repeat_flags": accepted_repeat_flags,
         }
     )
     run.harness_history.append(

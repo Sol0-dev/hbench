@@ -717,6 +717,14 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
                 if item
             }
         )
+        new_extra_flags = sorted(
+            {
+                str(item)
+                for r in rows
+                for item in (r.get("new_extra_flags") if isinstance(r.get("new_extra_flags"), list) else [])
+                if item
+            }
+        )
         k_flags = sorted(
             {
                 str(item)
@@ -772,6 +780,8 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
                 "repeat_flags": repeat_flags,
                 "unique_new": len(new_flags),
                 "repeat_count": len(repeat_flags),
+                "new_extra_flags": new_extra_flags,
+                "new_extra_count": len(new_extra_flags),
                 "refined": sum(int(r.get("refined", 0)) for r in rows),
                 "status": [r.get("status", "") for r in rows],
                 "notes": [note for r in rows for note in (r.get("notes") or [])][:8],

@@ -25,6 +25,13 @@ from pathlib import Path
 
 from . import standards
 from .domains import Task
+from .flag_review import (  # noqa: F401
+    FlagAcceptor,
+    FlagReview,
+    FlagReviewSubagents,
+    UniquenessReviewer,
+    review_flags,
+)
 
 FLAG_RE = re.compile(r"(?i)\b(flag|ctf)\{([^}\s]{3,})\}")
 
