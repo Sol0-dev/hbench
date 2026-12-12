@@ -143,8 +143,8 @@ propose -> probe -> judge -> adopt -> confirm probe -> judge
 - There is no pause between rounds by default. Use `--k-pause` to pause and
   select updates manually.
 
-Each k starts from a fresh flag and accomplishment count. A flag is new only
-when no earlier k submitted or found it.
+Each k gets a fresh flag count and workspace. The agent sees only the harness,
+not prior commands, flags, findings, or scores. Flags beyond the target are extra.
 
 ## Judge
 
@@ -198,11 +198,11 @@ The dashboard binds to `0.0.0.0:8787` by default:
 local: http://127.0.0.1:8787/index.html
 LAN:   http://<host-ip>:8787/index.html
 ```
-Tabs update live every second without a reload: Overview, Tasks, Per-k, Updates.
+Tabs update live every second without a reload: Overview, Tasks, Flags, Per-k, Updates.
 
-- Overview: capability, tasks, findings, tokens, time, score composition,
-  OWASP coverage, score and findings per k, and a live agent activity stream.
+- Overview: capability, tasks, findings, tokens, time, scorecard, OWASP, per-k charts, live agent activity.
 - Tasks: task table and inspector with description, mode, rounds, flags, notes.
+- Flags: flags submitted per k, quality, verification, and admin exports of COT, transcript, and raw events.
 - Per-k: probe spread, confirmation scores, token efficiency, task by k
   heatmap, and the aggregate round table.
 - Updates: read-only harness changes and workspace guidance. Nothing is

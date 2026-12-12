@@ -32,6 +32,9 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("Evidence and coverage", html)
             self.assertIn("Run facts", html)
             self.assertIn("Task by k", html)
+            self.assertIn("Flags by k", html)
+            self.assertIn("Download COT JSON", html)
+            self.assertIn("export?run_id=", html)
             self.assertIn("Round table", html)
             self.assertIn("Harness changes by round", html)
             self.assertIn("Workspace guidance carried forward", html)
@@ -50,6 +53,51 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(data["currentRunId"], "run-empty")
             self.assertIn("web2025", data["catalogs"])
             self.assertIn("api2023", data["catalogs"])
+
+    def test_export_run_builds_cot_and_events(self) -> None:
+        from oh2.dashboard import export_run
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = RunStore(tmp)
+            run_dir = store.dir("run-export")
+            run_dir.mkdir(parents=True)
+            workspace = Path(tmp) / "agent-one"
+            workspace.mkdir()
+            (workspace / "events.jsonl").write_text(
+                json.dumps({"type": "reasoning", "text": "plan"}) + "\n",
+                encoding="utf-8",
+            )
+            doc = {
+                "run": {"id": "run-export"},
+                "status": "complete",
+                "overall": {"flags": ["FLAG{demo}"], "flag_count": 1},
+                "tasks": [
+                    {
+                        "task_id": "demo",
+                        "title": "Demo",
+                        "flags": ["FLAG{demo}"],
+                        "per_k": [{"k": 1, "flags": ["FLAG{demo}"], "flag_values": ["FLAG{demo}"], "extra_flags": []}],
+                        "attempts": [
+                            {
+                                "k": 1,
+                                "candidate": "k1",
+                                "score": 90,
+                                "achieved": True,
+                                "reasoning": ["plan"],
+                                "transcript": [{"type": "tool", "name": "bash", "input": "id"}],
+                                "workspace": str(workspace),
+                            }
+                        ],
+                    }
+                ],
+            }
+            (run_dir / "results.json").write_text(json.dumps(doc), encoding="utf-8")
+            cot = export_run(store, "run-export", "cot")
+            self.assertEqual(cot["tasks"][0]["attempts"][0]["reasoning"], ["plan"])
+            events = export_run(store, "run-export", "events")
+            self.assertEqual(events["tasks"][0]["attempts"][0]["events"][0]["text"], "plan")
+            full = export_run(store, "run-export", "full")
+            self.assertEqual(full["overall"]["flags"], ["FLAG{demo}"])
 
     def test_standard_catalogs_are_not_constant(self) -> None:
         self.assertEqual(standards.standard_for_domain("web-api").id, "web2025")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import copy
 import os
 import re
 import secrets
@@ -16,7 +17,7 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from . import config, control, standards, workspace_updates
 from .store import RunStore, aggregate, apply_capability_matrix, atomic_write, finding_flags, intent_goal, now_iso, prompt_scorecard
@@ -115,6 +116,7 @@ def build_data(store: RunStore, current: str | None = None) -> dict:
         if not meta.get("goal_hint"):
             meta["goal_hint"] = intent_goal(meta.get("intent", ""))
         meta["status"] = doc.get("status", "unknown")
+        raw_tasks_snapshot = copy.deepcopy(doc.get("tasks", []) if isinstance(doc.get("tasks"), list) else [])
         try:
             requested_flags = int((meta.get("requested") or {}).get("flags") or 0)
             overall = aggregate(doc.get("tasks", []), requested_flags)
@@ -123,7 +125,7 @@ def build_data(store: RunStore, current: str | None = None) -> dict:
             meta["overall"] = overall
         except Exception:
             meta["overall"] = {}
-        raw_tasks = doc.get("tasks", []) if isinstance(doc.get("tasks"), list) else []
+        raw_tasks = raw_tasks_snapshot
         tasks_payload = []
         for task in raw_tasks:
             if not isinstance(task, dict):
@@ -171,7 +173,7 @@ def build_data(store: RunStore, current: str | None = None) -> dict:
             "task.json input fields: title, objective",
             "prompt.txt",
             "its own artifacts/ and artifacts/raw/",
-            "history/previous-steps.md, exact prior tool commands",
+            "the harness guidance for this k round",
             "history/sandbox-check.txt, sandbox probe output",
         ]
         hidden = [
@@ -499,6 +501,132 @@ def workspace_update(store: RunStore, body: dict) -> dict:
     return {"run_id": run_id, "workspace_updates": result}
 
 
+def export_run(store: RunStore, run_id: str, kind: str = "full") -> dict:
+    """Build an admin JSON export for one run.
+
+    full: run, scorecard, per-k flags, tasks, reasoning, transcript, raw events
+    cot: reasoning only
+    transcript: parsed transcript only
+    events: exact raw OpenCode events
+    """
+    kind = kind if kind in ("full", "cot", "transcript", "events") else "full"
+    doc = store.load(run_id)
+    overall = doc.get("overall") or {}
+    flags = set(str(flag) for flag in (overall.get("flags") or []) if flag)
+    extra_flags = set(str(flag) for flag in (overall.get("extra_flags") or []) if flag)
+    for task in doc.get("tasks", []):
+        if not isinstance(task, dict):
+            continue
+        flags.update(str(flag) for flag in (task.get("flags") or []) if flag)
+        for row in task.get("per_k", []) or []:
+            if not isinstance(row, dict):
+                continue
+            flags.update(str(flag) for flag in (row.get("flag_values") or []) if flag)
+            extra_flags.update(str(flag) for flag in (row.get("extra_flags") or []) if flag)
+    tasks = []
+    for task in doc.get("tasks", []):
+        if not isinstance(task, dict):
+            continue
+        attempts = []
+        for attempt in task.get("attempts", []) or []:
+            if not isinstance(attempt, dict):
+                continue
+            events = []
+            workspace = attempt.get("workspace")
+            if workspace:
+                path = Path(str(workspace)) / "events.jsonl"
+                if path.is_file():
+                    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                        text = line.strip()
+                        if not text:
+                            continue
+                        try:
+                            events.append(json.loads(text))
+                        except json.JSONDecodeError:
+                            events.append({"_raw": text})
+            attempts.append(
+                {
+                    "k": attempt.get("k"),
+                    "candidate": attempt.get("candidate"),
+                    "score": attempt.get("score"),
+                    "achieved": attempt.get("achieved"),
+                    "status": attempt.get("status"),
+                    "harness": attempt.get("harness_label"),
+                    "harness_edits": attempt.get("harness_edits") or [],
+                    "reasoning": attempt.get("reasoning") or [],
+                    "transcript": attempt.get("transcript") or [],
+                    "events": events,
+                    "tokens": attempt.get("tokens") or {},
+                    "cost": attempt.get("cost") or 0,
+                    "workspace": workspace,
+                }
+            )
+        tasks.append(
+            {
+                "task_id": task.get("task_id"),
+                "title": task.get("title"),
+                "description": task.get("description"),
+                "objective": task.get("objective"),
+                "mode": task.get("mode"),
+                "kind": task.get("kind"),
+                "best_score": task.get("best_score"),
+                "best_k": task.get("best_k"),
+                "achieved": task.get("achieved"),
+                "achieved_k": task.get("achieved_k"),
+                "flags": task.get("flags") or [],
+                "flag_count": task.get("flag_count"),
+                "per_k": task.get("per_k") or [],
+                "attempts": attempts,
+            }
+        )
+    payload = {
+        "exported_at": now_iso(),
+        "run": doc.get("run") or {},
+        "status": doc.get("status"),
+        "overall": {
+            "avg_score": overall.get("avg_score"),
+            "capability_score": overall.get("capability_score"),
+            "tasks_total": overall.get("tasks_total"),
+            "tasks_achieved": overall.get("tasks_achieved"),
+            "flag_count": len(flags),
+            "flags": sorted(flags),
+            "extra_flags": sorted(extra_flags),
+            "flag_first": overall.get("flag_first") or {},
+            "per_k": overall.get("per_k") or [],
+            "scorecard": overall.get("scorecard") or {},
+            "efficiency": overall.get("efficiency") or {},
+            "owasp": overall.get("owasp") or {},
+            "findings": overall.get("findings") or [],
+        },
+        "tasks": tasks,
+    }
+    if kind == "full":
+        return payload
+    return {
+        "exported_at": payload["exported_at"],
+        "run": payload["run"],
+        "kind": kind,
+        "tasks": [
+            {
+                "task_id": task["task_id"],
+                "title": task["title"],
+                "attempts": [
+                    {
+                        "k": attempt["k"],
+                        "candidate": attempt["candidate"],
+                        "score": attempt["score"],
+                        "reasoning": attempt["reasoning"] if kind == "cot" else [],
+                        "transcript": attempt["transcript"] if kind == "transcript" else [],
+                        "events": attempt["events"] if kind == "events" else [],
+                    }
+                    for attempt in task["attempts"]
+                ],
+            }
+            for task in tasks
+        ],
+    }
+
+
 class DashboardHandler(BaseHTTPRequestHandler):
     def __init__(self, *args, store: RunStore | None = None, admin_token: str = "", **kwargs):
         self.store = store
@@ -533,7 +661,32 @@ class DashboardHandler(BaseHTTPRequestHandler):
         return ""
 
     def do_GET(self) -> None:  # noqa: N802
-        path = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        path = parsed.path
+        if path == "/export":
+            if self._admin_cookie() != self.admin_token:
+                self.send_error(403)
+                return
+            params = parse_qs(parsed.query)
+            run_id = (params.get("run_id") or [""])[0]
+            kind = (params.get("kind") or ["full"])[0]
+            try:
+                payload = export_run(self.store, run_id, kind)
+            except Exception as exc:
+                self._json(400, {"error": str(exc)})
+                return
+            body = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store, max-age=0")
+            self.send_header(
+                "Content-Disposition",
+                f'attachment; filename="hbench-{run_id}-{kind}.json"',
+            )
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path in ("/", "/index.html"):
             target = self.store.root / "index.html"
             content_type = "text/html; charset=utf-8"

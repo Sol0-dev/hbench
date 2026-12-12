@@ -207,6 +207,9 @@ tbody tr:hover{background:var(--surface-2)}
 .task-id{font-family:var(--mono);font-size:9.5px;color:var(--faint);margin-top:1px}
 .linkbtn{background:none;border:0;padding:0;font:inherit;font-weight:650;color:var(--ink);text-align:left;border-bottom:1px dashed transparent;line-height:1.35}
 .linkbtn:hover{color:var(--accent);border-bottom-color:var(--accent-line)}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 12px}
+.btn{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:7px;padding:7px 10px;font-size:10.5px;font-weight:650}
+.btn:hover{border-color:var(--accent-line);color:var(--accent)}
 tr.is-selected td{background:var(--accent-soft)}
 tr.is-selected td:first-child{box-shadow:inset 2px 0 0 var(--accent)}
 tr.is-focus td{background:var(--accent-soft)}

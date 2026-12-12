@@ -274,8 +274,8 @@ def _requested_scope(intent: str, goal_hint: str, task_count: int) -> dict:
         kind = "tasks"
     return {
         "tasks": int(task_count),
-        # One prompted task is equivalent to one requested flag. Never accept
-        # more flags than the prompted task count.
+        # One prompted task is one flag slot. Extra flags in that k are
+        # recorded separately as extra findings.
         "flags": int(task_count),
         "reports": 1 if report else 0,
         "kind": kind,
@@ -814,9 +814,11 @@ def _run_from_args(args, intent: str) -> int:
     requested_flags = int(requested.get("flags") or 0)
     flag_tasks = [item for item in tasks if item.kind == "flag"]
     flag_targets: dict[str, int] = {}
-    if requested_flags and flag_tasks:
-        base_target, remainder = divmod(requested_flags, len(flag_tasks))
-        for flag_index, flag_task in enumerate(flag_tasks):
+    wants_flags = str(requested.get("kind") or "") == "flags" or bool(flag_tasks)
+    targets = flag_tasks or tasks
+    if requested_flags and wants_flags and targets:
+        base_target, remainder = divmod(requested_flags, len(targets))
+        for flag_index, flag_task in enumerate(targets):
             flag_targets[flag_task.id] = base_target + (1 if flag_index < remainder else 0)
 
     task_dirs: dict[str, Path] = {}

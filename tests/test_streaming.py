@@ -10,6 +10,7 @@ from unittest import mock
 from oh2.domains import make_custom_task, resolve_domain
 from oh2.executor import AttemptRequest, _live_summary, run_attempt
 from oh2.harness import build_base
+from oh2.recursion import _split_flags
 
 
 class LiveStreamingTests(unittest.TestCase):
@@ -29,6 +30,11 @@ class LiveStreamingTests(unittest.TestCase):
         self.assertEqual(tool["name"], "bash")
         self.assertIn("id", tool["input"])
         self.assertIsNone(_live_summary({"type": "step-start"}))
+
+    def test_flags_beyond_target_are_extra(self) -> None:
+        accepted, extra = _split_flags(["FLAG{a}", "FLAG{b}"], 1)
+        self.assertEqual(accepted, ["FLAG{a}"])
+        self.assertEqual(extra, ["FLAG{b}"])
 
     def test_opencode_stdout_is_streamed_before_return(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

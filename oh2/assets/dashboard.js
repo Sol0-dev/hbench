@@ -346,7 +346,7 @@ function renderHead() {
       '<div class="hero-line"><span class="hero-value">' + score(overall.avg_score) + '</span><span class="hero-den">/100</span></div>' +
       '<div class="hero-sub">weighted ' + score((overall.scorecard || {}).total_score) + " | " + (provisional ? "provisional" : "final") + "</div>" +
     "</div>";
-  const tabs = {overview: "overview", tasks: "tasks", perk: "perk", updates: "updates"};
+  const tabs = {overview: "overview", tasks: "tasks", flags: "flags", perk: "perk", updates: "updates"};
   Object.keys(tabs).forEach((key) => {
     const tab = $("#tab-" + key);
     const active = key === state.tab;
@@ -354,6 +354,13 @@ function renderHead() {
     tab.setAttribute("tabindex", active ? "0" : "-1");
   });
   $("#count-tasks").textContent = (run.tasks || []).length;
+  let flagCount = Number((run.overall || {}).flag_count || 0);
+  if (!flagCount) {
+    const seenFlags = new Set();
+    (run.tasks || []).forEach((task) => (task.flags || []).forEach((flag) => seenFlags.add(flag)));
+    flagCount = seenFlags.size;
+  }
+  $("#count-flags").textContent = flagCount;
   $("#count-perk").textContent = perK.length;
   $("#count-updates").textContent = updateItems(run);
 }
@@ -552,6 +559,80 @@ function tasksHTML(run) {
     taskInspector(run, task) + "</div>";
 }
 
+function flagsHTML(run) {
+  const overall = run.overall || {};
+  const findings = overall.findings || [];
+  const byFlag = {};
+  findings.forEach((finding) => {
+    (finding.flags || []).forEach((flag) => { byFlag[flag] = finding; });
+  });
+  const rows = [];
+  const seen = new Set();
+  const add = (k, flag, status) => {
+    if (!flag || seen.has(flag + "|" + k + "|" + status)) return;
+    seen.add(flag + "|" + k + "|" + status);
+    rows.push({k: k, flag: flag, status: status, finding: byFlag[flag] || {}});
+  };
+  (overall.per_k || []).forEach((row) => {
+    (row.flag_values || []).forEach((flag) => add(row.k, flag, "accepted"));
+    (row.extra_flags || []).forEach((flag) => add(row.k, flag, "extra"));
+  });
+  (run.tasks || []).forEach((task) => {
+    (task.per_k || []).forEach((row) => {
+      if (Array.isArray(row.flags)) row.flags.forEach((flag) => add(row.k, flag, "accepted"));
+      if (Array.isArray(row.extra_flags)) row.extra_flags.forEach((flag) => add(row.k, flag, "extra"));
+    });
+    (task.flags || []).forEach((flag) => add(task.achieved_k != null ? task.achieved_k : (task.best_k || 0), flag, "accepted"));
+  });
+  (overall.flags || []).forEach((flag) => {
+    if (!rows.some((row) => row.flag === flag)) add(overall.flag_first && overall.flag_first[flag] != null ? overall.flag_first[flag] : 0, flag, "accepted");
+  });
+  if (!rows.length) {
+    return '<div class="card"><div class="card-head"><h2>Flags by k</h2></div><div class="empty"><strong>No flags submitted yet.</strong>The flag table fills as each k round is judged.</div></div>';
+  }
+  rows.sort((a, b) => Number(a.k) - Number(b.k) || String(a.flag).localeCompare(String(b.flag)));
+  const table = '<div class="table-wrap"><table class="task-table"><caption class="sr-only">Flags submitted by k</caption><thead><tr>' +
+    '<th>k</th><th>Flag</th><th>Status</th><th>Task</th><th>Finding</th><th class="num">Quality</th><th>Verified</th><th>Endpoint</th>' +
+    '</tr></thead><tbody>' + rows.map((row) => {
+      const finding = row.finding || {};
+      return '<tr><td class="mono">k' + esc(row.k) + '</td><td><code class="flag">' + esc(row.flag) + '</code></td>' +
+        '<td><span class="badge ' + (row.status === "accepted" ? "good" : "warn") + '">' + esc(row.status) + '</span></td>' +
+        '<td>' + esc((finding.tasks || []).join(", ") || "-") + '</td>' +
+        '<td>' + esc(finding.title || "-") + '</td>' +
+        '<td class="num">' + (finding.quality != null ? score(finding.quality) : "-") + '</td>' +
+        '<td>' + (finding.verified ? '<span class="badge good">verified</span>' : '<span class="badge">no</span>') + '</td>' +
+        '<td><code>' + esc(finding.endpoint || "-") + '</code></td></tr>';
+    }).join("") + '</tbody></table></div>';
+  return '<div class="notice"><strong>Admin export.</strong><span>Flags beyond the task target for that k are marked extra. Downloads include COT, transcript, and exact raw events. The admin session cookie is required.</span></div>' +
+    '<div class="card"><div class="card-head"><h2>Flags by k</h2><p>' + rows.length + ' submitted flag(s)</p></div>' +
+    '<div class="toolbar"><button class="btn" type="button" data-export="full">Download full JSON</button>' +
+    '<button class="btn" type="button" data-export="cot">Download COT JSON</button>' +
+    '<button class="btn" type="button" data-export="transcript">Download exact outputs JSON</button>' +
+    '<button class="btn" type="button" data-export="events">Download raw events JSON</button></div>' + table + '</div>';
+}
+
+async function downloadExport(kind) {
+  const run = currentRun();
+  if (!run) return;
+  try {
+    const response = await fetch("export?run_id=" + encodeURIComponent(run.id) + "&kind=" + encodeURIComponent(kind), {credentials: "same-origin", cache: "no-store"});
+    if (!response.ok) {
+      window.alert("Export failed. Open the dashboard over HTTP with the admin session.");
+      return;
+    }
+    const blob = await response.blob();
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "hbench-" + run.id + "-" + kind + ".json";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  } catch (err) {
+    window.alert("Export failed. Open the dashboard over HTTP with the admin session.");
+  }
+}
+
 function perkHTML(run) {
   const perK = (run.overall && run.overall.per_k) || [];
   if (!perK.length) {
@@ -657,9 +738,10 @@ function renderPanels() {
   const run = currentRun();
   $("#panel-overview").innerHTML = overviewHTML(run);
   $("#panel-tasks").innerHTML = tasksHTML(run);
+  $("#panel-flags").innerHTML = flagsHTML(run);
   $("#panel-perk").innerHTML = perkHTML(run);
   $("#panel-updates").innerHTML = updatesHTML(run);
-  const panels = {overview: "panel-overview", tasks: "panel-tasks", perk: "panel-perk", updates: "panel-updates"};
+  const panels = {overview: "panel-overview", tasks: "panel-tasks", flags: "panel-flags", perk: "panel-perk", updates: "panel-updates"};
   Object.keys(panels).forEach((key) => {
     $("#" + panels[key]).hidden = key !== state.tab;
   });
@@ -781,6 +863,11 @@ $("#tabs").addEventListener("keydown", (event) => {
 });
 
 $("#main").addEventListener("click", (event) => {
+  const exportButton = event.target.closest("[data-export]");
+  if (exportButton) {
+    downloadExport(exportButton.getAttribute("data-export"));
+    return;
+  }
   const heat = event.target.closest("[data-heat-task]");
   if (heat) {
     selectTask(heat.getAttribute("data-heat-task"), heat.getAttribute("data-heat-k"));
