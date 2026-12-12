@@ -113,8 +113,8 @@ The capability score is the weighted result of five strict judge profiles:
 
 k0 is always the unrefined baseline. k1 through the prompted k run even when a
 task already passed. Each k starts with a fresh flag and accomplishment count,
-carries only user-selected harness updates, caps accepted flags at the prompted
-count, and lists extra unique flags per k in New findings and the flag scorecard.
+carries only user-selected harness updates, and caps accepted flags at the
+prompted count. A flag is new only when no earlier k submitted or found it.
 
 Capability is strict: token efficiency reaches 100 only at 15k tokens per
 accomplished task, speed only at 60s, and judge panel failures multiply the

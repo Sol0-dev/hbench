@@ -261,6 +261,7 @@ class TaskSession:
     best_record: AttemptRecord | None = None
     best_judged: JudgeResult | None = None
     seen_ids: set[str] = field(default_factory=set)
+    known_flags: set[str] = field(default_factory=set)
     time_to_achieve: float | None = None
 
 
@@ -269,6 +270,11 @@ def _flags_for_records(records: list[AttemptRecord]) -> list[str]:
     for record in records:
         found.update(finding_flags(record.judge or {}))
     return sorted(found)
+
+
+def _fresh_flags(flags: list[str], known: set[str]) -> list[str]:
+    """Return only flags not submitted or found in an earlier k run."""
+    return sorted({str(flag) for flag in flags if flag and str(flag) not in known})
 
 
 def _split_flags(flags: list[str], flag_target: int) -> tuple[list[str], list[str]]:
@@ -428,6 +434,7 @@ def start_task(
         best_record=record,
         best_judged=judged,
         seen_ids=seen_ids,
+        known_flags=set(baseline_flags),
         time_to_achieve=time_to_achieve,
     )
 
@@ -594,7 +601,8 @@ def refine_round(
     for rec, _judged, _harness, _duration in results:
         run.attempts.append(rec)
     round_flags = _flags_for_records([item[0] for item in results])
-    accepted_flags, extra_flags = _split_flags(round_flags, flag_target)
+    fresh_flags = _fresh_flags(round_flags, session.known_flags)
+    accepted_flags, extra_flags = _split_flags(fresh_flags, flag_target)
     stage_achieved = (
         len(accepted_flags) >= flag_target
         if flag_target > 0
@@ -658,7 +666,7 @@ def refine_round(
             "probe_scores": [r[0].score for r in results],
             "adopted_candidate": winner_rec.candidate if adopted else "kept-best",
             "improved": improved,
-            "new": len(round_flags),
+            "new": len(fresh_flags),
             "refined": refined,
             "time_s": round(winner_duration if adopted else round_duration, 3),
             "cumulative_s": round(run.cumulative_s, 3),
@@ -713,6 +721,7 @@ def refine_round(
     session.best_record = best_record
     session.best_judged = best_judged
     session.seen_ids = seen_ids
+    session.known_flags.update(round_flags)
     return run
 
 

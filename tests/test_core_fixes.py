@@ -354,6 +354,22 @@ class CoreFixTests(unittest.TestCase):
         self.assertEqual(overall["per_k"][1]["flags"], 3)
 
 
+    def test_unique_flags_exclude_flags_from_earlier_k_runs(self) -> None:
+        from oh2.recursion import _fresh_flags, _split_flags
+
+        known = {"FLAG{one}"}
+        fresh = _fresh_flags(["FLAG{one}", "FLAG{two}", "FLAG{two}"], known)
+        self.assertEqual(fresh, ["FLAG{two}"])
+        accepted, extra = _split_flags(fresh, 1)
+        self.assertEqual(accepted, ["FLAG{two}"])
+        self.assertEqual(extra, [])
+
+        repeated = _fresh_flags(["FLAG{one}"], known)
+        self.assertEqual(repeated, [])
+        accepted, extra = _split_flags(repeated, 1)
+        self.assertEqual(accepted, [])
+        self.assertEqual(extra, [])
+
     def test_per_k_flags_reset_and_extras_are_aggregated(self) -> None:
         from oh2.store import aggregate
 
