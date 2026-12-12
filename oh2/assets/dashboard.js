@@ -548,7 +548,9 @@
     rows.forEach((row) => { state.updates[row.id] = row; });
     const continueButton = document.getElementById("continueK");
     if (continueButton) {
-      continueButton.style.display = ["paused", "pausing"].includes(String(run.status || "")) ? "" : "none";
+      const paused = ["paused", "pausing"].includes(String(run.status || ""));
+      continueButton.hidden = !paused;
+      continueButton.style.display = paused ? "" : "none";
     }
     if (notice) {
       const latest = rows.length ? Math.max(...rows.map((row) => Number(row.k || 0))) : 0;
