@@ -98,10 +98,11 @@ function sparkline(values, extra) {
     "</svg>";
 }
 
-function emptyChart(text) {
+function emptyChart(text, compact) {
   const W = chartWidth(520);
-  return '<svg viewBox="0 0 ' + W + ' 200" role="img" aria-label="' + esc(text) + '">' +
-    '<text x="' + (W / 2) + '" y="101" text-anchor="middle" class="empty-text">' + esc(text) + "</text></svg>";
+  const H = compact ? 140 : 200;
+  return '<svg class="' + (compact ? "compact-chart" : "") + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(text) + '">' +
+    '<text x="' + (W / 2) + '" y="' + (H / 2 + 4) + '" text-anchor="middle" class="empty-text">' + esc(text) + "</text></svg>";
 }
 
 function chartWidth(preferred) {
@@ -116,7 +117,7 @@ function chartWidth(preferred) {
 function trendChart(rows) {
   const data = (rows || []).filter(Boolean);
   if (!data.length) return emptyChart("No rounds recorded yet");
-  const W = chartWidth(720), H = 242, L = 42, R = 16, T = 20, B = 32;
+  const W = chartWidth(720), H = 300, L = 42, R = 16, T = 20, B = 32;
   const iw = W - L - R, ih = H - T - B;
   const x = (i) => data.length === 1 ? L + iw / 2 : L + (i * iw) / (data.length - 1);
   const y = (v) => T + ih - (clamp(v) / 100) * ih;
@@ -161,15 +162,15 @@ function trendChart(rows) {
 
 function findingsChart(rows) {
   const data = (rows || []).filter(Boolean);
-  if (!data.length) return emptyChart("No rounds recorded yet");
-  const W = chartWidth(520), H = 242, L = 34, R = 14, T = 18, B = 32;
+  if (!data.length) return emptyChart("No rounds recorded yet", true);
+  const W = chartWidth(520), H = 140, L = 34, R = 14, T = 18, B = 32;
   const iw = W - L - R, ih = H - T - B;
   const top = Math.max(1, Math.max.apply(null, data.map((r) => Number(r.new || 0) + Number(r.refined || 0))));
   const yMax = top <= 4 ? 4 : Math.ceil(top / 2) * 2;
   const y = (v) => T + ih - (Math.max(0, Number(v) || 0) / yMax) * ih;
   const slot = iw / data.length;
   const barW = Math.max(16, Math.min(88, slot * 0.64));
-  let out = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="New findings and refinements per k">' +
+  let out = '<svg class="compact-chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="New findings and refinements per k">' +
     "<title>New findings and refinements per k</title><desc>Stacked bars show new findings and refined findings for each round.</desc>";
   [0, yMax / 2, yMax].forEach((tick) => {
     const yy = y(tick).toFixed(1);
@@ -199,7 +200,7 @@ function probeChart(rows) {
   const data = (rows || []).filter(Boolean);
   const any = data.some((r) => (r.probe_scores || []).length || r.confirm_score != null);
   if (!data.length || !any) return emptyChart("No probe or confirmation data yet");
-  const W = chartWidth(720), H = 242, L = 42, R = 16, T = 20, B = 32;
+  const W = chartWidth(720), H = 300, L = 42, R = 16, T = 20, B = 32;
   const iw = W - L - R, ih = H - T - B;
   const x = (i) => data.length === 1 ? L + iw / 2 : L + (i * iw) / (data.length - 1);
   const y = (v) => T + ih - (clamp(v) / 100) * ih;
@@ -244,17 +245,17 @@ function probeChart(rows) {
 
 function efficiencyChart(rows) {
   const data = (rows || []).filter(Boolean);
-  if (!data.length) return emptyChart("No rounds recorded yet");
+  if (!data.length) return emptyChart("No rounds recorded yet", true);
   if (!data.some((r) => Number(r.token_efficiency || 0) > 0)) {
-    return emptyChart("No token efficiency recorded yet");
+    return emptyChart("No token efficiency recorded yet", true);
   }
-  const W = chartWidth(520), H = 242, L = 42, R = 16, T = 22, B = 32;
+  const W = chartWidth(520), H = 140, L = 42, R = 16, T = 22, B = 32;
   const iw = W - L - R, ih = H - T - B;
   const maxVal = Math.max(10, Math.min(100, Math.ceil(Math.max.apply(null, data.map((r) => Number(r.token_efficiency || 0))) / 10) * 10));
   const x = (i) => data.length === 1 ? L + iw / 2 : L + (i * iw) / (data.length - 1);
   const y = (v) => T + ih - (Math.max(0, Math.min(maxVal, Number(v) || 0)) / maxVal) * ih;
   const ticks = [0, maxVal / 2, maxVal];
-  let out = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Token efficiency per k">' +
+  let out = '<svg class="compact-chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Token efficiency per k">' +
     "<title>Token efficiency per k</title><desc>Token efficiency on a zero to " + Math.round(maxVal) + " scale. Higher means fewer tokens per accomplished task.</desc>";
   ticks.forEach((tick) => {
     const yy = y(tick).toFixed(1);
