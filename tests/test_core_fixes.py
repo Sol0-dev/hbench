@@ -184,7 +184,9 @@ class CoreFixTests(unittest.TestCase):
         }
         overall = aggregate([task], requested_flags=5)
         self.assertEqual(overall["flag_count"], 5)
+        self.assertEqual(overall["flag_count_found"], 6)
         self.assertEqual(len(overall["flags"]), 5)
+        self.assertEqual(len(overall["found_flags"]), 6)
         self.assertEqual(overall["finding_count"], 6)
 
     def test_single_run_lock_blocks_the_same_request(self) -> None:

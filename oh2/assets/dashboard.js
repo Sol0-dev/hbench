@@ -275,7 +275,9 @@
         cls: "blue",
         label: "New findings",
         value: fmt(overall.finding_count != null ? overall.finding_count : overall.new_total, 0),
-        sub: fmt(overall.raw_finding_count || 0, 0) + " raw rows | " + fmt(overall.flag_count || 0, 0) + " flags"
+        sub: fmt(overall.raw_finding_count || 0, 0) + " raw rows | " +
+          fmt(overall.flag_count_found != null ? overall.flag_count_found : overall.flag_count, 0) + " flags found | " +
+          fmt(overall.flag_count || 0, 0) + " accepted"
       }
     ];
     host.innerHTML = cards.map((card) =>
@@ -708,9 +710,13 @@
     const allowedFlags = allowedFlagKeys(run);
     table.innerHTML = "<thead><tr><th>Task</th><th>Flag</th><th>Report</th><th>Request and response</th></tr></thead><tbody>" +
       tasks.map((task) => {
-        const flags = taskFlags(task).filter((flag) => allowedFlags.has(String(flag)));
+        const flags = taskFlags(task);
         const flagCell = flags.length
-          ? flags.map((flag) => '<span class="badge good">' + esc(redactText(flag)) + "</span>").join("<br>")
+          ? flags.map((flag) => {
+              const accepted = allowedFlags.has(String(flag));
+              return '<span class="badge ' + (accepted ? "good" : "warn") + '">' +
+                esc(redactText(flag)) + (accepted ? "" : " (extra)") + "</span>";
+            }).join("<br>")
           : '<span class="badge">none</span>';
         const report = task.report_text ? redactText(task.report_text) : "";
         const reportCell = report
@@ -751,10 +757,9 @@
         if (allowedTasks.size && !findingTasks.some((task) => allowedTasks.has(task))) return;
         (finding.flags || []).filter(Boolean).forEach((flag) => {
           const key = String(flag);
-          if (!allowedFlags.has(key)) return;
           if (seenFlags.has(key)) return;
           seenFlags.add(key);
-          rows.push({ finding, flag });
+          rows.push({ finding, flag, accepted: allowedFlags.has(key) });
         });
       });
       if (!rows.length) {
@@ -762,14 +767,15 @@
         scoreTable.innerHTML = '<tbody><tr><td class="empty">No flags found yet' + scope + '. The scorecard fills in when the judge confirms a flag.</td></tr></tbody>';
       } else {
         const standardKeys = standardsForRun(run);
-        const head = "<th>Flag</th><th>Task</th><th>First k</th><th>Quality</th><th>Verified</th>" +
+        const head = "<th>Flag</th><th>Status</th><th>Task</th><th>First k</th><th>Quality</th><th>Verified</th>" +
           standardKeys.map((key) => "<th>" + esc(standardLabels[key] || key) + "</th>").join("") +
           "<th>Finding</th>";
         scoreTable.innerHTML = "<thead><tr>" + head + "</tr></thead><tbody>" +
-          rows.map(({ finding, flag }) => {
+          rows.map(({ finding, flag, accepted }) => {
             const cross = finding.cross_standard || {};
             const standardCells = standardKeys.map((key) => "<td>" + standardCell(cross, key) + "</td>").join("");
             return "<tr><td><strong>" + esc(redactText(flag)) + "</strong></td>" +
+              "<td>" + (accepted ? '<span class="badge good">accepted</span>' : '<span class="badge warn">extra</span>') + "</td>" +
               "<td>" + esc((finding.tasks || []).join(", ") || "-") + "</td>" +
               '<td class="num">k' + fmt(finding.first_k, 0) + "</td>" +
               '<td class="num">' + fmt(finding.quality, 0) + "/100</td>" +

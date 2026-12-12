@@ -401,10 +401,11 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
     achieved = sum(1 for t in done if t.get("achieved"))
     scores = [int(t.get("best_score", 0)) for t in done]
     findings, raw_findings, flags = unique_findings(tasks)
+    found_flags = list(flags)
     if requested_flags and requested_flags > 0:
-        # The prompted task count is the flag cap. Do not report or display
-        # more accepted flags than the user asked for.
-        flags = list(flags)[:requested_flags]
+        # The prompted task count is the flag cap. Extra flags stay visible as
+        # rejected extras, but only the first N are accepted.
+        flags = found_flags[:requested_flags]
 
     token_totals = {
         "input": 0,
@@ -550,7 +551,9 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
         "findings": findings,
         "raw_findings": raw_findings,
         "flag_count": len(flags),
+        "flag_count_found": len(found_flags),
         "flags": flags,
+        "found_flags": found_flags,
         "refined_total": sum(int(r.get("refined", 0)) for r in per_k),
         "improved_total": sum(int(r.get("improved", 0)) for r in per_k),
         "tokens_total": total_tokens,
