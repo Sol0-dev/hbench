@@ -23,7 +23,7 @@ def _norm(path: str | Path) -> str:
     return str(Path(path).expanduser().resolve())
 
 
-def build_policy(workspace: Path, target: str, target_kind: str) -> dict:
+def build_policy(workspace: Path, target: str, target_kind: str, *, allow_network: bool = False) -> dict:
     workspace = Path(workspace).resolve()
     allowed: list[str] = [_norm(workspace)]
     target_path = ""
@@ -53,8 +53,13 @@ def build_policy(workspace: Path, target: str, target_kind: str) -> dict:
     permissions: list[dict] = [
         {"action": "*", "resource": "*", "effect": "allow"},
         {"action": "external_directory", "resource": "*", "effect": "deny"},
-        {"action": "webfetch", "resource": "*", "effect": "deny"},
-        {"action": "websearch", "resource": "*", "effect": "deny"},
+    ]
+    if not allow_network:
+        permissions += [
+            {"action": "webfetch", "resource": "*", "effect": "deny"},
+            {"action": "websearch", "resource": "*", "effect": "deny"},
+        ]
+    permissions += [
         {"action": "read", "resource": "**/.env", "effect": "deny"},
         {"action": "read", "resource": "**/.env.*", "effect": "deny"},
         {"action": "read", "resource": "**/*.pem", "effect": "deny"},
@@ -152,8 +157,8 @@ def _wrapper(workspace: Path, allowed_paths: list[str]) -> Path | None:
     return script
 
 
-def write_policy(workspace: Path, target: str, target_kind: str) -> dict:
-    policy = build_policy(workspace, target, target_kind)
+def write_policy(workspace: Path, target: str, target_kind: str, *, allow_network: bool = False) -> dict:
+    policy = build_policy(workspace, target, target_kind, allow_network=allow_network)
     workspace = Path(workspace)
     wrapper = _wrapper(workspace, policy["allowed_paths"])
     if wrapper is not None:

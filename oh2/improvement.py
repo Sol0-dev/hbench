@@ -5,7 +5,7 @@ task the adopted harness and a short lesson are stored in a per-domain library.
 The next task's proposer can read that library and propose a better harness.
 
 This mirrors the two Harness2 loops:
-- task level: Propose, Probe, Compose on one task
+- task level: Propose, Probe, Compose, Confirm on one task
 - harnessing level: keep adopted harnesses and evidence backed lessons for later tasks
 """
 
@@ -290,8 +290,9 @@ Schema:
 }}
 
 Rules:
+- You may rewrite any harness component: systemprompt, guardrails, memory, tool_guidance, subagents, skills, scripts, plugins, strategy.
 - Produce two contrastive candidates: one invariant repair, one domain exploration.
-- Keep all base components and add only general, reusable lessons.
+- Preserve the output contract, scope guardrails, and general reuse; do not weaken safety boundaries.
 - Never copy raw findings, flags, scores, secrets, or judge text into the harness.
 - Do not include benchmark answers or verbatim evidence.
 - Keep each component under 12000 characters.
@@ -421,7 +422,6 @@ def _safe_harness(components: dict, assets: dict | None = None) -> bool:
     bad = (
         r"(?i)\bscore\s*[:=]?\s*\d{1,3}\b",
         r"(?i)\bflag\{[^}]+\}",
-        r"(?i)\bfindings?\.json\b",
     )
     return not any(re.search(pattern, blob) for pattern in bad)
 

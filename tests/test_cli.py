@@ -50,8 +50,8 @@ class CliTests(unittest.TestCase):
             dashboard = Path(tmp) / "index.html"
             self.assertTrue(dashboard.is_file())
             html = dashboard.read_text(encoding="utf-8")
-            self.assertIn("Agent trace", html)
-            self.assertIn("Harness update requests", html)
+            self.assertIn("analyst workbench", html)
+            self.assertIn("Harness changes by round", html)
             self.assertIn("Capability score", html)
             self.assertNotIn("\u2014", html)
             self.assertNotIn("\u2013", html)
@@ -101,7 +101,7 @@ class CliTests(unittest.TestCase):
                     sys.executable, str(ENTRY), "run", "--engine", "mock", "--no-scan",
                     "--domain", "Web Application and API Security Researcher",
                     "--target", "lab://pause", "--one", "--task", "recon",
-                    "-k", "2", "--probes", "1", "--no-serve", "--no-open-ended",
+                    "-k", "2", "--probes", "1", "--k-pause", "--no-serve", "--no-open-ended",
                     "--project", str(project), "--adopt", "project",
                     "--runs-dir", str(runs),
                 ],
@@ -164,7 +164,7 @@ class CliTests(unittest.TestCase):
                     sys.executable, str(ENTRY), "run", "--engine", "mock", "--no-scan",
                     "--domain", "Web Application and API Security Researcher",
                     "--target", "lab://stage", "--task", "recon", "--task", "authz",
-                    "-k", "2", "--probes", "1", "--no-serve", "--no-open-ended",
+                    "-k", "2", "--probes", "1", "--k-pause", "--no-serve", "--no-open-ended",
                     "--project", str(project), "--adopt", "project",
                     "--runs-dir", str(runs),
                 ],
@@ -274,11 +274,13 @@ class CliTests(unittest.TestCase):
             self.assertEqual(doc["run"]["max_minutes"], 0)
             self.assertEqual([row["k"] for row in task["per_k"]], [0, 1, 2, 3])
             self.assertNotIn("skipped 1 extra probe", " ".join(task.get("notes") or []))
-            self.assertEqual(len(task["per_k"][-1]["probe_scores"]), 2)
+            self.assertEqual(len(task["per_k"][-1]["probe_scores"]), 3)
+            self.assertIn("confirmed", task["per_k"][-1])
+            self.assertIsNotNone(task["per_k"][-1].get("confirm_score"))
             self.assertNotIn("requested task count reached", proc.stdout)
 
 
-    def test_prompted_task_count_creates_flag_goals(self) -> None:
+    def test_prompted_task_count_creates_description_tasks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc = self.run_cli(
                 "run", "--engine", "mock", "--no-scan", "--no-serve", "--dry-run",
@@ -289,10 +291,12 @@ class CliTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             doc = json.loads(next(Path(tmp).glob("*/results.json")).read_text())
             tasks = doc["tasks"]
-            self.assertEqual([task["task_id"] for task in tasks], [f"flag-{i}" for i in range(1, 6)])
-            self.assertTrue(all(task["kind"] == "flag" for task in tasks))
+            self.assertEqual(len(tasks), 5)
+            self.assertTrue(all(task["kind"] == "generic" for task in tasks))
+            self.assertTrue(all(task.get("description") for task in tasks))
+            self.assertEqual(len({task["task_id"] for task in tasks}), 5)
 
-    def test_all_selection_runs_every_task(self) -> None:
+    def test_all_selection_uses_description_tasks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc = self.run_cli(
                 "run", "--engine", "mock", "--no-scan", "--no-serve",
@@ -301,9 +305,10 @@ class CliTests(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             doc = json.loads(next(Path(tmp).glob("*/results.json")).read_text())
-            self.assertGreater(len(doc["tasks"]), 1)
+            self.assertEqual(len(doc["tasks"]), 1)
+            self.assertEqual(doc["tasks"][0]["kind"], "generic")
             self.assertEqual(doc["run"]["selection"], "all")
-            self.assertEqual(doc["run"]["goals"], [])
+            self.assertEqual(doc["run"]["goals"], [doc["tasks"][0]["task_id"]])
             self.assertEqual(doc["run"]["goal_count"], len(doc["tasks"]))
 
     def test_one_selection_and_specific_task(self) -> None:

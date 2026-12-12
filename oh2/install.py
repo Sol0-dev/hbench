@@ -26,7 +26,7 @@ Rules:
 - Before anything else, run `pwd` to confirm the current project directory. That exact directory is the OpenCode workspace to improve. Pass it with `--project "$PWD"`. Do not change directories.
 - This is the only trigger. The runner does not watch files, run on a timer, or refine in the background. It starts only when the user invokes /hbench.
 - Run this command exactly once. Do not retry it. The runner has a single-run lock. If the same request is already active, it reports the existing run instead of starting a second one. Do not start another benchmark by hand.
-- Inside this one run, the Propose, Probe, Compose recursion is automatic for each k. The first probe runs first; if it passes the task, the remaining probe for that round is skipped. A lower probe never replaces the best harness.
+- Inside this one run, the Propose, Probe, Compose, Confirm recursion is automatic for each k. Each round probes the candidates, adopts the stronger one, then runs one confirmation probe with the adopted harness. Adoption only stands when the follow-up does not regress. A lower probe never replaces the best harness.
 - Do not replace the runner with a manual benchmark or a different bench suite.
 - Do not ask for an LLM API key. The runner detects the model from this OpenCode session.
 - The benchmark is not fixed. Freeform goals become tasks for this run. Exact goal names reuse a domain task. Use --pack for a full custom suite.
@@ -34,7 +34,7 @@ Rules:
 - Open ended discovery runs only when the user asks for it. Use --open-ended or a goal that asks for new leads. Do not add extra tasks after the prompted goal is complete.
 - The judge is strict. It checks evidence, raw artifacts, reproduction, duplicates, and OWASP mapping. A high score without critical proof does not pass.
 - The command defaults to --adopt project, so the improved harness is merged into the current project OpenCode harness around `pwd`: AGENTS.md plus managed `.opencode` guidance. It does not write the global OpenCode config or the OpenCode root. It does not delete or replace existing project files. Say "keep it isolated" or "adopt none" to disable adoption.
-- The agent still runs in an isolated rollout sandbox. The improvement target is the current project directory, not the sandbox, not /tmp, and not another directory.
+- The agent runs in a rollout sandbox built from the current project harness. `AGENTS.md`, skills, agents, plugins, commands, tools, documentation, and MCP settings are copied into the rollout, never modified in place. k refinement works on the copy. The improvement target is the current project directory, not the sandbox, not /tmp, and not another directory.
 - Logs are written to hbench-ledger.jsonl for the read only hbench MCP. Do not use or modify the secops-mesh MCP.
 - Keep the run scoped to the target the user named.
 - The runner starts a local prototype dashboard server on 0.0.0.0:8787 by default. Report the LAN URL it prints, not only a file path. Use `hbench serve stop` when the user wants it stopped.

@@ -49,7 +49,7 @@ class IntentTests(unittest.TestCase):
                 [
                     sys.executable, str(ENTRY), "run", "--engine", "mock", "--no-scan",
                     "--target", "lab://x", "--intent",
-                    'domain "Web Application and API Security Researcher" goal: "find 5 flags" -k 1',
+                    'domain "Web Application and API Security Researcher" goal: "find 5 flags" task: 5 -k 1',
                     "--dry-run", "--no-serve", "--runs-dir", tmp,
                 ],
                 cwd=str(REPO), capture_output=True, text=True, timeout=60,

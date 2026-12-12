@@ -1,9 +1,10 @@
-"""Task level recursion: Propose, Probe, Compose.
+"""Task level recursion: Propose, Probe, Compose, Confirm.
 
 Round 0 is the base harness. Each later round proposes two contrastive
-candidates, probes them on the same task, and adopts the stronger evidence. A
-lower scoring probe is recorded but never replaces the best harness, so the
-benchmark cannot regress just because a round was unlucky.
+candidates, probes them on the same task, and adopts the stronger evidence.
+After adoption, one confirmation probe runs with the adopted harness. The
+adoption only stands when that follow-up does not regress, so the benchmark
+cannot improve on paper and regress in practice.
 """
 
 from __future__ import annotations
@@ -79,6 +80,8 @@ class TaskRun:
     title: str
     min_score: int
     objective: str = ""
+    description: str = ""
+    mode: str = "task"
     focus: str = ""
     kind: str = ""
     flag_target: int = 0
@@ -105,6 +108,8 @@ class TaskRun:
             "title": self.title,
             "min_score": self.min_score,
             "objective": self.objective,
+            "description": self.description,
+            "mode": self.mode,
             "focus": self.focus,
             "kind": self.kind,
             "flag_target": self.flag_target,
@@ -159,6 +164,8 @@ def _execute(
     stop_text: str = "",
     deadline: float | None = None,
     emit: Callable[[dict], None] | None = None,
+    project_root: Path | None = None,
+    harness_scope: str = "project",
 ) -> tuple[AttemptRecord, JudgeResult, H.Harness, float]:
     standard_hint = (
         f"{standard.name}. Use category codes {', '.join(c.code for c in standard.categories)} "
@@ -190,6 +197,8 @@ def _execute(
         scores_text=scores_text,
         other_runs_text=other_runs_text,
         stop_text=stop_text,
+        project_root=project_root,
+        harness_scope=harness_scope,
     )
     if emit:
         emit({"type": "attempt_start", "task": task.id, "k": k, "candidate": candidate, "harness": harness.id})
@@ -326,6 +335,7 @@ def start_task(
     deadline: float | None = None,
     run_dir: Path | None = None,
     project_root: Path | None = None,
+    harness_scope: str = "project",
 ) -> TaskSession:
     """Run the k0 baseline only and return the reusable task session."""
     run = TaskRun(
@@ -333,6 +343,8 @@ def start_task(
         title=task.title,
         min_score=task.min_score,
         objective=task.objective,
+        description=task.description,
+        mode=task.mode,
         focus=task.focus,
         kind=task.kind,
         flag_target=flag_target,
@@ -366,6 +378,8 @@ def start_task(
         stop_text=stop_text,
         deadline=deadline,
         emit=emit,
+        project_root=project_root,
+        harness_scope=harness_scope,
     )
     run.attempts.append(record)
     run.cumulative_s += duration
@@ -470,6 +484,7 @@ def refine_round(
     prior_lessons: list[str] | None = None,
     deadline: float | None = None,
     project_root: Path | None = None,
+    harness_scope: str = "project",
 ) -> TaskRun:
     """Run one k round for a task, starting from a fresh flag and score count."""
     run = session.run
@@ -588,6 +603,8 @@ def refine_round(
             stop_text=_stop_text(flag_target),
             deadline=deadline,
             emit=emit,
+            project_root=project_root,
+            harness_scope=harness_scope,
         )
 
     if mode == "sequential":
@@ -600,23 +617,6 @@ def refine_round(
     round_duration = max((item[3] for item in results), default=time.monotonic() - started)
     for rec, _judged, _harness, _duration in results:
         run.attempts.append(rec)
-    round_flags = _flags_for_records([item[0] for item in results])
-    fresh_flags = _fresh_flags(round_flags, session.known_flags)
-    accepted_flags, extra_flags = _split_flags(fresh_flags, flag_target)
-    stage_achieved = (
-        len(accepted_flags) >= flag_target
-        if flag_target > 0
-        else any(item[0].achieved for item in results)
-    )
-    for rec, judged_probe, _h, _d in results:
-        rec.new_ids = sorted(set(judged_probe.finding_ids) - seen_ids)
-    seen_ids.update(
-        flag_id
-        for rec, judged_probe, _h, _d in results
-        for flag_id in judged_probe.finding_ids
-    )
-    run.finding_ids = sorted(seen_ids)
-    run.new_total = len(seen_ids)
 
     winner_rec, winner_judged, winner_harness, winner_duration = max(
         results,
@@ -624,7 +624,21 @@ def refine_round(
     )
     previous_score = run.best_score
     previous_edits = len(best_harness.edits)
+    prior_state = (
+        best_harness,
+        best_record,
+        best_judged,
+        run.best_score,
+        run.best_k,
+        dict(run.owasp),
+        dict(run.best_harness),
+        dict(run.best_assets),
+    )
     adopted = winner_rec.score >= previous_score
+    confirmed = False
+    confirm_rec = None
+    confirm_judged = None
+    confirm_duration = 0.0
     if adopted:
         loser = next((r[2] for r in results if r[2] is not winner_harness), None)
         best_harness = H.compose(best_harness, winner_harness, loser, k)
@@ -636,25 +650,94 @@ def refine_round(
         run.best_harness = dict(best_harness.components)
         run.best_assets = dict(best_harness.assets)
         winner_rec.adopted = True
+
+        # Probe the adopted harness a second time. Adoption only stands when the
+        # follow-up run does not regress against the previous best score.
+        confirm_harness = H.Harness(
+            components=dict(best_harness.components),
+            label=f"k{k}-confirm",
+            edits=tuple(best_harness.edits),
+            assets=dict(best_harness.assets),
+        )
+        confirm_rec, confirm_judged, _confirm_harness, confirm_duration = probe(confirm_harness)
+        run.attempts.append(confirm_rec)
+        round_duration = max(round_duration, confirm_duration)
+        confirmed = confirm_rec.score >= previous_score
+        if confirmed:
+            confirm_rec.adopted = True
+            if confirm_rec.score > run.best_score:
+                run.best_score = confirm_rec.score
+                run.best_k = k
+                best_record = confirm_rec
+                best_judged = confirm_judged
+                run.owasp = dict(confirm_judged.owasp)
+            run.notes.append(
+                f"Round {k} adoption confirmed by follow-up probe ({confirm_rec.score})."
+            )
+        else:
+            (
+                best_harness,
+                best_record,
+                best_judged,
+                run.best_score,
+                run.best_k,
+                run.owasp,
+                run.best_harness,
+                run.best_assets,
+            ) = prior_state
+            winner_rec.adopted = False
+            run.notes.append(
+                f"Round {k} adoption rejected: confirmation probe scored "
+                f"{confirm_rec.score}, below {previous_score}."
+            )
     else:
         run.notes.append(
             f"Round {k} kept the prior harness because the best probe scored "
             f"{winner_rec.score}, below {previous_score}."
         )
 
-    for rec, _judged_probe, _h, _d in results:
-        persist(rec, best_harness if rec is winner_rec and adopted else session.base_harness)
+    all_results = list(results)
+    if confirm_rec is not None:
+        all_results.append((confirm_rec, confirm_judged, confirm_harness, confirm_duration))
+    round_flags = _flags_for_records([item[0] for item in all_results])
+    fresh_flags = _fresh_flags(round_flags, session.known_flags)
+    accepted_flags, extra_flags = _split_flags(fresh_flags, flag_target)
+    stage_achieved = (
+        len(accepted_flags) >= flag_target
+        if flag_target > 0
+        else any(item[0].achieved for item in all_results)
+    )
+    for rec, judged_probe, _h, _d in all_results:
+        rec.new_ids = sorted(set(judged_probe.finding_ids) - seen_ids)
+    seen_ids.update(
+        flag_id
+        for rec, judged_probe, _h, _d in all_results
+        for flag_id in judged_probe.finding_ids
+    )
+    run.finding_ids = sorted(seen_ids)
+    run.new_total = len(seen_ids)
+
+    adopted_ok = adopted and confirmed
+    for rec, _judged_probe, _h, _d in all_results:
+        persist(
+            rec,
+            best_harness
+            if adopted_ok and (rec is winner_rec or rec is confirm_rec)
+            else session.base_harness,
+        )
 
     run.cumulative_s += round_duration
     improved = run.best_score - previous_score
-    refined = max(0, len(best_harness.edits) - previous_edits) if adopted else 0
+    refined = max(0, len(best_harness.edits) - previous_edits) if adopted_ok else 0
     proposed_edits = [
-        edit for edit in (winner_rec.harness_edits if adopted else [])
+        edit for edit in (winner_rec.harness_edits if adopted_ok else [])
         if edit not in existing_edits
     ]
-    notes = list(winner_judged.notes)
-    if adopted and proposed_edits:
+    notes = list((confirm_judged if confirmed and confirm_judged else winner_judged).notes)
+    if adopted_ok and proposed_edits:
         notes.insert(0, "Adopted: " + proposed_edits[0])
+    if adopted and not confirmed and confirm_rec is not None:
+        notes.insert(0, "Confirmation rejected: prior best kept.")
     if not adopted:
         notes.insert(0, "No regression: prior best kept.")
     run.per_k.append(
@@ -663,16 +746,18 @@ def refine_round(
             "score": run.best_score,
             "best_score": run.best_score,
             "achieved": stage_achieved,
-            "probe_scores": [r[0].score for r in results],
-            "adopted_candidate": winner_rec.candidate if adopted else "kept-best",
+            "probe_scores": [r[0].score for r in all_results],
+            "confirm_score": confirm_rec.score if confirm_rec is not None else None,
+            "confirmed": bool(confirmed),
+            "adopted_candidate": winner_rec.candidate if adopted_ok else "kept-best",
             "improved": improved,
             "new": len(fresh_flags),
             "refined": refined,
-            "time_s": round(winner_duration if adopted else round_duration, 3),
+            "time_s": round(round_duration, 3),
             "cumulative_s": round(run.cumulative_s, 3),
             "notes": notes[:6],
             "edits": list(proposed_edits),
-            "status": "adopted" if adopted else "rejected",
+            "status": "adopted" if adopted_ok else "rejected",
             "flags": accepted_flags,
             "flag_count": len(accepted_flags),
             "submitted": len(accepted_flags),
@@ -686,7 +771,7 @@ def refine_round(
             "label": best_harness.label,
             "harness_id": best_harness.id,
             "edits": list(proposed_edits),
-            "adopted": adopted,
+            "adopted": adopted_ok,
             "score": run.best_score,
         }
     )
@@ -696,16 +781,18 @@ def refine_round(
                 "type": "round",
                 "task": task.id,
                 "k": k,
-                "adopted": adopted,
-                "winner": winner_rec.candidate if adopted else "kept-best",
+                "adopted": adopted_ok,
+                "confirmed": bool(confirmed),
+                "confirm_score": confirm_rec.score if confirm_rec is not None else None,
+                "winner": winner_rec.candidate if adopted_ok else "kept-best",
                 "score": run.best_score,
-                "probe_scores": [r[0].score for r in results],
+                "probe_scores": [r[0].score for r in all_results],
                 "improved": improved,
                 "new": len(round_flags),
                 "refined": refined,
                 "flags": accepted_flags,
                 "extra_flags": extra_flags,
-                "reasoning": winner_rec.reasoning,
+                "reasoning": (confirm_rec or winner_rec).reasoning,
             }
         )
     if stage_achieved:
@@ -794,7 +881,8 @@ def run_task(
     deadline: float | None = None,
     run_dir: Path | None = None,
     project_root: Path | None = None,
-    pause_for_updates: bool = True,
+    harness_scope: str = "project",
+    pause_for_updates: bool = False,
 ) -> TaskRun:
     """Compatibility wrapper that runs k0 and every later round for one task."""
     session = start_task(
@@ -807,6 +895,7 @@ def run_task(
         stop_when_achieved=stop_when_achieved, on_round=on_round, emit=emit,
         library=library, proposer_mode=proposer_mode, prior_lessons=prior_lessons,
         deadline=deadline, run_dir=run_dir, project_root=project_root,
+        harness_scope=harness_scope,
     )
     for k in range(1, k_budget + 1):
         if run_dir is not None:
@@ -839,7 +928,7 @@ def run_task(
             persist=persist, other_runs_text=other_runs_text, flag_target=flag_target,
             on_round=on_round, emit=emit, library=library,
             proposer_mode=proposer_mode, prior_lessons=prior_lessons, deadline=deadline,
-            project_root=project_root,
+            project_root=project_root, harness_scope=harness_scope,
         )
         if pause_for_updates and run_dir is not None and k >= 1 and k < k_budget:
             control.write(run_dir, "pause")

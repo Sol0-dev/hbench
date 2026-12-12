@@ -17,16 +17,16 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
-from . import adopt, config, control, dashboard as dash, discovery, executor, history, improvement, install as installer, mcp_install, runlock, standards, summary as run_summary, workspace_updates
+from . import adopt, config, control, dashboard as dash, discovery, executor, harness_source, history, improvement, install as installer, mcp_install, runlock, standards, summary as run_summary, workspace_updates
 from .domains import (
     DomainPack,
     Task,
     all_packs,
     load_pack,
     make_custom_task,
-    match_task,
     resolve_domain,
     select_tasks,
 )
@@ -126,8 +126,22 @@ def parse_intent(text: str) -> dict:
             out["k"] = max(0, min(12, int(match.group(1))))
             break
 
+    desc_block = re.search(
+        r"\b(?:descriptions?|desc|decsription|desciption)\s*(?::|=)?\s*(.+?)(?=\s+(?:-k|--|(?:target|domain|task|goals?|max[- ]?tasks?|probes?|timeout|adopt)\s*[:=])|$)",
+        raw,
+        re.I | re.S,
+    )
+    quoted_desc = (
+        re.findall(r"[\"']([^\"']+)[\"']", desc_block.group(1))
+        if desc_block
+        else []
+    )
+    description = quoted_desc[0] if quoted_desc else _section(raw, "descriptions?|desc|decsription|desciption")
+    if description:
+        out["description"] = description.strip().strip('"').strip("'").strip(" .,;")
+
     goal_block = re.search(
-        r"\bgoals?\s*(?::|=)?\s*(.+?)(?=\s+(?:-k|--|(?:target|domain|task|max[- ]?tasks?|probes?|timeout|adopt)\s*[:=])|$)",
+        r"\bgoals?\s*(?::|=)?\s*(.+?)(?=\s+(?:-k|--|(?:target|domain|task|descriptions?|desc|decsription|desciption|max[- ]?tasks?|probes?|timeout|adopt)\s*[:=])|$)",
         raw,
         re.I | re.S,
     )
@@ -137,42 +151,19 @@ def parse_intent(text: str) -> dict:
         else []
     )
     goals = ", ".join(quoted_goals) if quoted_goals else _section(raw, "goals?")
-    task_section = _section(raw, "tasks?")
-    if not goals and task_section and not task_section.strip().isdigit():
-        goals = task_section
     if goals:
-        parts = re.split(r"[,\n;]|\band\b|\+", goals)
-        cleaned = []
-        for part in parts:
-            value = re.sub(r"\s+-k\s*\d+\s*$", "", part.strip(), flags=re.I)
+        # Each quoted goal is one task description. Do not split a free-form
+        # goal on words like "and" or on commas: the goal is the task string.
+        items = [g.strip().strip('"').strip("'").strip(" .,;") for g in quoted_goals]
+        items = [g for g in items if g]
+        if not items:
+            value = re.sub(r"\s+-k\s*\d+\s*$", "", goals.strip(), flags=re.I)
             value = value.strip().strip('"').strip("'").strip(" .,;")
             if value and not value.isdigit():
-                cleaned.append(value)
-        if cleaned:
-            out["goals"] = cleaned
-    if out.get("goals"):
-        goal_items = out["goals"]
-        if len(goal_items) > 1:
-            out["goal_count"] = len(goal_items)
-        else:
-            goal_text = goal_items[0]
-            word_numbers = {
-                "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
-                "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
-                "eleven": 11, "twelve": 12,
-            }
-            digit = re.search(r"\b(\d+)\b", goal_text)
-            word = re.search(
-                r"\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b",
-                goal_text,
-                re.I,
-            )
-            if digit:
-                out["goal_count"] = max(1, min(20, int(digit.group(1))))
-            elif word:
-                out["goal_count"] = word_numbers[word.group(1).lower()]
-            else:
-                out["goal_count"] = 1
+                items = [value]
+        if items:
+            out["goals"] = items
+            out["goal_count"] = len(items)
 
     # A number inside a quoted goal is part of the task or goal count, not a
     # separate task-count phrase. Explicit task: N still wins.
@@ -331,70 +322,77 @@ def _resolve_tasks(args, parsed, domain: DomainPack, profile: discovery.ProjectP
     cap = _pick(args.max_tasks, parsed, "max_tasks", None)
     goal_count = int(parsed.get("goal_count") or 0)
 
+    explicit_description = str(parsed.get("description") or "").strip()
     raw_goals: list[str] = []
     for source in (args.goal or [], args.goals or [], parsed.get("goals", [])):
         if isinstance(source, str):
-            raw_goals.extend(g for g in re.split(r"[,\n;]|\band\b", source) if g.strip())
+            raw_goals.append(source)
         else:
             raw_goals.extend(str(g) for g in source if str(g).strip())
-    # Do not invent goals from the project scan. The user prompt or the
-    # selected domain task list defines the goal.
-    goal_text = raw_goals[0] if raw_goals else ""
 
-    base = list(domain.tasks)
-    if task_ids:
-        tasks = select_tasks(domain, task_ids=task_ids)
-    elif selection == "all":
-        tasks = base
-    elif selection in ("one", "specific"):
-        chosen = match_task(domain, goal_text) if goal_text else None
-        tasks = [chosen] if chosen else base[:1]
+    explicit_pack = bool(getattr(args, "pack", None))
+    task_id_descriptions = (
+        [] if explicit_pack else [str(item) for item in task_ids if str(item).strip()]
+    )
+
+    if explicit_description:
+        descriptions = [explicit_description]
+        task_mode = "task"
+    elif raw_goals:
+        descriptions = [g for g in raw_goals if g]
+        task_mode = "goal"
+    elif task_id_descriptions:
+        descriptions = task_id_descriptions
+        task_mode = "task"
     else:
-        explicit_count = args.max_tasks or parsed.get("max_tasks") or goal_count
-        if cap is None and goal_count > 0:
-            cap = goal_count
-        # A prompted task count means that many flag goals unless the prompt
-        # names a non flag goal. No explicit count means one domain task.
-        if explicit_count and int(explicit_count) > 0:
-            wants_flags = not goal_text or bool(re.search(r"\bflags?\b", goal_text, re.I))
-            if wants_flags:
-                return _flag_tasks(int(explicit_count), goal_text)
-        if cap is None:
-            cap = 1
-        if cap > 0 and goal_text:
-            chosen = match_task(domain, goal_text)
-            if chosen is not None:
-                base = [chosen] + [task for task in base if task.id != chosen.id]
-        tasks = base[:cap]
-        if len(tasks) < cap:
-            for index in range(len(tasks) + 1, cap + 1):
-                tasks.append(
-                    make_custom_task(f"{goal_text or domain.name} focus {index}", index)
-                )
+        descriptions = []
+        task_mode = "task"
 
-    if goal_text:
-        hinted = []
-        for focus in tasks:
-            hinted.append(
-                Task(
-                    id=focus.id,
-                    title=focus.title,
-                    objective=f"{goal_text}. {focus.objective}",
-                    focus=focus.focus,
-                    kind=focus.kind,
-                    min_findings=focus.min_findings,
-                    min_score=focus.min_score,
-                    coverage_min=focus.coverage_min,
-                    aliases=(goal_text.lower(), *focus.aliases),
-                    hint=f"User goal hint: {goal_text}",
-                )
+    primary = descriptions[0] if descriptions else domain.name
+    base = list(domain.tasks)
+
+    if descriptions:
+        count = cap or goal_count or len(descriptions) or 1
+        while len(descriptions) < count:
+            descriptions.append(primary)
+        descriptions = descriptions[:count]
+        tasks = [
+            make_custom_task(text, index, mode=task_mode)
+            for index, text in enumerate(descriptions, 1)
+        ]
+    elif explicit_pack and task_ids:
+        tasks = select_tasks(domain, task_ids=task_ids)
+    elif explicit_pack and selection == "all":
+        tasks = base
+    elif explicit_pack and selection in ("one", "specific"):
+        tasks = base[:1]
+    else:
+        count = cap or goal_count or 1
+        if selection in ("one", "specific"):
+            count = 1
+        tasks = [
+            make_custom_task(
+                f"Assess the target and produce evidence backed findings (task {index} of {count})",
+                index,
+                mode="task",
             )
-        tasks = hinted
+            for index in range(1, count + 1)
+        ]
 
     if selection in ("one", "specific"):
         tasks = tasks[:1]
     if cap is not None and cap > 0:
         tasks = tasks[:cap]
+
+    seen_ids: dict[str, int] = {}
+    unique_tasks: list[Task] = []
+    for task in tasks:
+        count_seen = seen_ids.get(task.id, 0) + 1
+        seen_ids[task.id] = count_seen
+        unique_tasks.append(
+            task if count_seen == 1 else replace(task, id=f"{task.id}-{count_seen}")
+        )
+    tasks = unique_tasks
 
     open_ended = bool(args.open_ended or parsed.get("open_ended"))
     if getattr(args, "no_open_ended", False):
@@ -416,15 +414,16 @@ def _mock_target(target: str) -> TargetInfo:
     )
 
 
-def _print_plan(domain: DomainPack, tasks: list[Task], k: int, probes: int, model: str, target: str, engine: str, standard: standards.Standard | None = None, selection: str = "auto") -> int:
-    runs = len(tasks) * (1 + k * probes)
+def _print_plan(domain: DomainPack, tasks: list[Task], k: int, probes: int, model: str, target: str, engine: str, standard: standards.Standard | None = None, selection: str = "auto", harness: str = "project") -> int:
+    runs = len(tasks) * (1 + k * (probes + 1))
     print(f"domain:  {domain.name}")
     print(f"target:  {target}")
     print(f"model:   {model or 'not detected'}")
     print(f"engine:  {engine}")
+    print(f"harness: {harness} (existing harness copied into each rollout)")
     print(f"standard:{' ' + standard.name if standard else ' auto'}")
-    print(f"k:       {k} (probes per round: {probes})")
-    print(f"refine:  {'off, baseline benchmark only' if k == 0 else 'automatic Propose, Probe, Compose'}")
+    print(f"k:       {k} (probes per round: {probes}, plus 1 confirmation probe)")
+    print(f"refine:  {'off, baseline benchmark only' if k == 0 else 'automatic Propose, Probe, Compose, Confirm'}")
     print(f"select:  {selection} ({len(tasks)} task(s))")
     if selection == "all":
         print(f"goals:   all domain tasks ({len(tasks)})")
@@ -433,7 +432,7 @@ def _print_plan(domain: DomainPack, tasks: list[Task], k: int, probes: int, mode
     for task in tasks:
         label = "custom" if task.id not in {p.id for p in domain.tasks} else "pack"
         print(f"  - {task.id}: {task.title} [{label}]")
-    print(f"plan:    {len(tasks)} task(s), about {runs} agent rollout(s)")
+    print(f"plan:    {len(tasks)} task(s), up to about {runs} agent rollout(s)")
     print("dashboard template is created before the first rollout")
     return runs
 
@@ -567,16 +566,18 @@ def _run_from_args(args, intent: str) -> int:
     store.dir(run_id).mkdir(parents=True, exist_ok=True)
     (store.dir(run_id) / "other-runs.md").write_text(other_runs_text, encoding="utf-8")
     library = improvement.ImprovementLibrary(store.dir(run_id) / "improvement", domain)
-    proposer_mode = getattr(args, "proposer", "auto") or "auto"
+    proposer_mode = getattr(args, "proposer", "model") or "model"
     if engine != "opencode":
         proposer_mode = "rules"
 
     goal_values = args.goal or args.goals or parsed.get("goals", [])
-    goal_hint = (
-        next((g for g in goal_values if g), "")
-        if isinstance(goal_values, list)
-        else str(goal_values or "")
-    )
+    goal_hint = str(parsed.get("description") or "").strip()
+    if not goal_hint:
+        goal_hint = (
+            next((g for g in goal_values if g), "")
+            if isinstance(goal_values, list)
+            else str(goal_values or "")
+        )
     spec = {
         "domain": domain.name,
         "domain_id": domain.id,
@@ -589,12 +590,13 @@ def _run_from_args(args, intent: str) -> int:
         "k": k,
         "probes": probes,
         "mode": mode,
-        "goals": [] if selection == "all" else [t.id for t in tasks],
+        "goals": [t.id for t in tasks],
         "goal_count": len(tasks),
         "task_titles": {t.id: t.title for t in tasks},
         "selection": selection or "auto",
         "standard": standard.id,
         "standard_name": standard.name,
+        "harness": getattr(args, "harness", "project"),
         "profile": profile.to_dict() if profile else {},
         "refine": "off" if k == 0 else "auto",
         "proposer": proposer_mode,
@@ -616,7 +618,7 @@ def _run_from_args(args, intent: str) -> int:
     }
 
     print(f"run:     {run_id}")
-    _print_plan(domain, tasks, k, probes, model, target, engine, standard, selection or "auto")
+    _print_plan(domain, tasks, k, probes, model, target, engine, standard, selection or "auto", getattr(args, "harness", "project"))
     print(f"proposer:{' ' + proposer_mode}")
     print(f"adopt:   {adopt_scope}")
     print(f"budget:  {max_minutes} minute(s)" if max_minutes > 0 else "budget:  no limit")
@@ -797,7 +799,7 @@ def _run_from_args(args, intent: str) -> int:
     task_dirs: dict[str, Path] = {}
     sessions: dict[str, TaskSession] = {}
     stop_run = False
-    pause_for_updates = bool(getattr(args, "pause_for_updates", True))
+    pause_for_updates = bool(getattr(args, "pause_for_updates", False))
 
     def _make_persist(task: Task, task_dir: Path):
         def persist(record, harness):
@@ -870,12 +872,14 @@ def _run_from_args(args, intent: str) -> int:
             if last:
                 mark = "pass" if last.get("achieved") else "open"
                 delta = f"  {int(last.get('improved', 0)):+d}" if last.get("k") else ""
+                confirm = last.get("confirm_score")
+                confirm_text = f"  confirm {confirm}" if confirm is not None else ""
                 print(
                     f"  k{last['k']}  score {last['score']:>3}  {mark}  "
                     f"{float(last.get('time_s', 0)):.1f}s{delta}"
                     f"  new {last.get('new', 0)}  refined {last.get('refined', 0)}"
                     f"  flags {last.get('flag_count', 0)}  extra {last.get('extra_count', 0)}"
-                    f"  {last.get('adopted_candidate', '')}"
+                    f"  {last.get('adopted_candidate', '')}{confirm_text}"
                 )
         return on_round
 
@@ -900,7 +904,13 @@ def _run_from_args(args, intent: str) -> int:
             task_dir = store.dir(run_id) / "tasks" / task.id
             task_dir.mkdir(parents=True, exist_ok=True)
             task_dirs[task.id] = task_dir
-            base = build_base(domain, task, standard)
+            base = harness_source.build_project_base(
+                project_root,
+                domain,
+                task,
+                standard,
+                scope=args.harness,
+            )
             emit_event({"type": "task_started", "task": task.id, "k": 0})
             session = start_task(
                 run_id=run_id,
@@ -933,6 +943,7 @@ def _run_from_args(args, intent: str) -> int:
                 deadline=deadline,
                 run_dir=store.dir(run_id),
                 project_root=project_root,
+                harness_scope=args.harness,
             )
             sessions[task.id] = session
             _save_session(task, session, live_status="baseline complete")
@@ -1002,6 +1013,7 @@ def _run_from_args(args, intent: str) -> int:
                         prior_lessons=project_lessons,
                         deadline=deadline,
                         project_root=project_root,
+                        harness_scope=args.harness,
                     )
                 except Exception as exc:
                     failures += 1
@@ -1273,7 +1285,7 @@ def cmd_demo(args) -> int:
         "dry_run": False, "keep_up": False, "open": False, "intent": None,
         "no_scan": True, "no_refine": False, "refine": "auto", "max_minutes": None, "pause_for_updates": False,
         "serve": True, "host": "0.0.0.0", "port": 8787, "selection": "auto", "tunnel": True,
-        "no_open_ended": False, "adopt": None, "proposer": "auto", "flags": "all", "flag_task": None,
+        "no_open_ended": False, "adopt": None, "proposer": "auto", "flags": "all", "flag_task": None, "harness": "none",
     }
     for key, value in defaults.items():
         if not hasattr(args, key):
@@ -1587,12 +1599,12 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("-k", "--k", type=int, help="task level recursion budget")
     run.add_argument("--goals", nargs="+", help="goal or task names to run")
     run.add_argument("--goal", action="append", help="freeform goal hint added to each selected task")
-    run.add_argument("--all", dest="selection", action="store_const", const="all", help="run every task in the selected suite")
+    run.add_argument("--all", dest="selection", action="store_const", const="all", help="run all supplied description goals (or one generic task)")
     run.add_argument("--one", dest="selection", action="store_const", const="one", help="run only one task")
     run.add_argument("--specific", dest="selection", action="store_const", const="one", help="run one specific task or goal")
     run.add_argument("--selection", choices=("auto", "all", "one", "specific"), help="how many tasks to run")
     run.add_argument("--standard", help="OWASP standard: web2025, web2021, llm2025, llm2026")
-    run.add_argument("--task", action="append", help="exact task id, repeatable")
+    run.add_argument("--task", action="append", help="task id, only used with an explicit --pack")
     run.add_argument("--max-tasks", "--tasks", "--task-count", dest="max_tasks", type=int, help="cap the number of selected tasks")
     run.add_argument("--mode", choices=("parallel", "sequential"), help="probe scheduling")
     run.add_argument("--engine", choices=("opencode", "mock", "command"), help="execution backend")
@@ -1610,11 +1622,13 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--open-ended", action="store_true", help="add an open ended discovery goal")
     run.add_argument("--no-open-ended", action="store_true", help="do not add an open ended discovery goal")
     run.add_argument("--adopt", choices=("none", "project", "global", "both"), default=None, help="write the best harness back to the launched project, global config, or both")
-    run.add_argument("--proposer", choices=("rules", "model", "auto"), default="auto", help="harness proposer: rules, current model, or auto")
+    run.add_argument("--proposer", choices=("rules", "model", "auto"), default="model", help="harness proposer: current model (default), auto (model then rules fallback), or rules")
+    run.add_argument("--harness", choices=("none", "project", "global", "both"), default="project", help="copy the existing project/global harness into each rollout for k refinement")
     run.add_argument("--flags", choices=("none", "all", "specific"), default=None, help="reveal captured flags after adoption: none, all, or specific")
     run.add_argument("--flag-task", action="append", help="task id for --flags specific")
     run.add_argument("--no-refine", action="store_true", help="benchmark the base harness only, no recursion")
-    run.add_argument("--no-k-pause", dest="pause_for_updates", action="store_false", default=True, help="do not pause between k rounds for update selection")
+    run.add_argument("--k-pause", dest="pause_for_updates", action="store_true", default=False, help="pause between k rounds for manual update selection (off by default)")
+    run.add_argument("--no-k-pause", dest="pause_for_updates", action="store_false", help=argparse.SUPPRESS)
     run.add_argument("--refine", choices=("auto", "off"), default="auto", help="automatic recursion or baseline only")
     run.add_argument("--dry-run", action="store_true", help="create the dashboard and plan, no rollouts")
     run.add_argument("--run-id", help="explicit run id")

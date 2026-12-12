@@ -250,9 +250,12 @@ category that sounds most severe."""
 - Capture the full prompt and response around any behavior change.
 """
     if domain.id == "ctf":
-        tool_guidance += """- Enumerate before exploiting. Save scans, banners, and versions.
-- Use the least invasive exploit that reaches the objective.
-- Record the flag exactly as observed, including its wrapper.
+        tool_guidance += "- Enumerate before exploiting. Save scans, banners, and versions.\n"
+    if task.mode == "goal":
+        tool_guidance += """- Submit a reproducible proof of concept. Do not treat a captured flag as the deliverable; show the exploit path, the observed result, and the evidence.
+"""
+    elif domain.id == "ctf":
+        tool_guidance += """- Record the flag exactly as observed, including its wrapper.
 """
     if domain.id == "cloud":
         tool_guidance += """- Stay inside the assigned account, subscription, project, or cluster.

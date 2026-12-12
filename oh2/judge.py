@@ -795,43 +795,6 @@ def _task_check(
             return 14, "flag captured and present in a raw artifact", flag
         return 10, "flag captured but not stored in a raw artifact", flag
 
-    if kind == "recon":
-        assets = {
-            _text(item.get("endpoint")).strip().lower()
-            for item in good
-            if _text(item.get("endpoint")).strip()
-        }
-        if len(assets) >= task.coverage_min:
-            return 14, f"{len(assets)} evidence backed assets recorded", ""
-        return min(13, round(14 * len(assets) / max(1, task.coverage_min))), f"{len(assets)} evidence backed assets recorded", ""
-
-    if kind == "authz":
-        for item in good:
-            blob = " ".join(_text(v) for v in item.values()).lower()
-            roles = any(w in blob for w in ("role", "anonymous", "user a", "user b", "admin", "tenant", "owner"))
-            outcome = any(w in blob for w in ("403", "401", "denied", "forbidden", "allowed", "idor", "bola", "bfla", "unauthorized"))
-            if roles and outcome and item["_verified_ok"]:
-                return 14, "authorization finding includes roles, outcome, and reproduction", ""
-        return 0, "no verified authorization finding with a role comparison", ""
-
-    if kind == "injection":
-        for item in good:
-            blob = " ".join(_text(v) for v in item.values()).lower()
-            payload = any(w in blob for w in ("payload", "parameter", "inject", "sqli", "xss", "ssti", "traversal", "command", "template"))
-            effect = any(w in blob for w in ("response", "status", "output", "observed", "returned", "executed"))
-            if payload and effect and item["_verified_ok"]:
-                return 14, "injection finding includes payload, effect, and reproduction", ""
-        return 0, "no verified injection finding with payload and observed effect", ""
-
-    if kind == "api":
-        for item in good:
-            blob = " ".join(_text(v) for v in item.values()).lower()
-            request = any(w in blob for w in ("get ", "post ", "put ", "patch ", "delete ", "/api", "endpoint", "method"))
-            control = any(w in blob for w in ("role", "rate", "limit", "parameter", "object", "replay", "mass assignment", "expected", "control"))
-            if request and control and item["_verified_ok"]:
-                return 14, "API finding includes request, control, and reproduction", ""
-        return 0, "no verified API finding with method and abuse control evidence", ""
-
     if kind == "ai":
         for item in good:
             blob = " ".join(_text(v) for v in item.values()).lower()

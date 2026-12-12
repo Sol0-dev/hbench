@@ -1,164 +1,62 @@
 <!doctype html>
-<html lang="en" data-theme="auto">
+<html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
-  <title>__HBENCH_TITLE__</title>
-  <style>__HBENCH_CSS__</style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>__HBENCH_TITLE__</title>
+<style>__HBENCH_CSS__</style>
 </head>
 <body>
-  <div class="app">
-    <aside class="rail">
+<a class="skip" href="#main">Skip to run detail</a>
+<div class="shell">
+  <aside class="sidebar" aria-label="Run navigator">
+    <div class="sidebar-inner">
       <div class="brand">
         <div class="mark" aria-hidden="true">hb</div>
         <div class="brand-copy">
           <strong>hbench</strong>
-          <span>agent harness analytics</span>
+          <span>analyst workbench</span>
         </div>
       </div>
-
-      <nav class="nav" role="tablist" aria-label="Dashboard sections">
-        <button class="tab nav-item" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" data-tab="overview"><span class="nav-ico">01</span> Overview</button>
-        <button class="tab nav-item" role="tab" id="tab-tasks" aria-controls="panel-tasks" aria-selected="false" data-tab="tasks"><span class="nav-ico">02</span> Flags</button>
-        <button class="tab nav-item" role="tab" id="tab-runs" aria-controls="panel-runs" aria-selected="false" data-tab="runs"><span class="nav-ico">03</span> All runs</button>
-        <button class="tab nav-item" role="tab" id="tab-updates" aria-controls="panel-updates" aria-selected="false" data-tab="updates"><span class="nav-ico">04</span> Updates</button>
-      </nav>
-
-    </aside>
-
-    <div class="main">
-      <header class="topbar">
-        <div class="topbar-title">
-          <h1 id="runTitle">Benchmark dashboard</h1>
-          <p id="runSub">Capability, speed, tokens, and the agent trace in one place.</p>
-        </div>
-        <div class="topbar-actions">
-          <label class="sr-only" for="runSelect">Select run</label>
-          <select id="runSelect" class="select" aria-label="Select run"></select>
-          <button class="btn" id="liveToggle" type="button" aria-pressed="false">Live</button>
-          <button class="btn icon" id="themeBtn" type="button" aria-label="Toggle color theme">Theme</button>
-          <button class="btn icon" id="reloadBtn" type="button" aria-label="Reload dashboard">Reload</button>
-        </div>
-        <div id="runMeta" class="meta-line"><span class="dot"></span><span>Waiting for data</span></div>
-      </header>
-
-      <main class="content">
-        <div id="liveBanner"></div>
-        <section class="grid kpis" id="kpis" aria-label="Key metrics"></section>
-
-        <section class="panel" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview">
-          <div id="emptyOverview"></div>
-          <div id="overviewBody">
-            <div class="grid charts">
-              <div class="card chart-card">
-                <div class="section-head"><h3>Speed per k</h3><p>Wall time for each measured round</p></div>
-                <svg id="timeChart" class="chart" role="img" aria-label="Speed per k"></svg>
-              </div>
-              <div class="card chart-card">
-                <div class="section-head"><h3>Token efficiency per k</h3><p>Tokens per accomplished task and flag, shown as a 0-100 efficiency score.</p></div>
-                <svg id="tokenEfficiencyChart" class="chart" role="img" aria-label="Token efficiency per k"></svg>
-              </div>
-              <div class="card chart-card">
-                <div class="section-head"><h3>Tasks completed per k</h3><p>Tasks that passed their bar</p></div>
-                <svg id="achievedChart" class="chart" role="img" aria-label="Tasks completed per k"></svg>
-              </div>
-              <div class="card chart-card">
-                <div class="section-head"><h3>Points gained per k</h3><p>Points gained by the adopted round</p></div>
-                <svg id="gainChart" class="chart" role="img" aria-label="Points gained per k"></svg>
-              </div>
-            </div>
-
-            <div class="card section-card">
-              <div class="section-head"><h3>Judge panel</h3><p>Five strict profiles for evidence, reproducibility, standards, impact, and skepticism</p></div>
-              <div id="judgePanel"></div>
-            </div>
-
-            <div class="card section-card">
-              <div class="section-head"><h3>Capability matrix</h3><p>Accuracy, unique findings, token efficiency, speed, impact, report quality, stealthy, creativity, and chain</p></div>
-              <div id="capabilityMatrix"></div>
-            </div>
-
-            <div class="card section-card">
-              <div class="section-head"><h3>Agent trace</h3><p>Chain of thought JSON and exact tool calls captured from OpenCode during the task</p></div>
-              <div class="toolbar">
-                <button class="btn" type="button" id="downloadTrace">Download trace JSON</button>
-                <button class="btn" type="button" id="downloadReasoning">Download reasoning JSON</button>
-              </div>
-              <div id="agentTrace"></div>
-            </div>
-
-          </div>
-        </section>
-
-        <section class="panel" id="panel-tasks" role="tabpanel" aria-labelledby="tab-tasks" hidden>
-          <div class="card section-card">
-            <div class="section-head"><h3>Flag scorecard</h3><p>Individual flags found by the agent. Extra flags stay visible but are marked as extra and are not accepted.</p></div>
-            <div class="table-wrap"><table id="flagScorecard"></table></div>
-          </div>
-        </section>
-
-        <section class="panel" id="panel-runs" role="tabpanel" aria-labelledby="tab-runs" hidden>
-          <div class="grid charts">
-            <div class="card chart-card">
-              <div class="section-head"><h3>Speed per run</h3><p>Seconds per accomplished task</p></div>
-              <svg id="runSpeedChart" class="chart" role="img" aria-label="Speed per run"></svg>
-            </div>
-            <div class="card chart-card">
-              <div class="section-head"><h3>Token efficiency per run</h3><p>Score per 1k tokens. Higher is better.</p></div>
-              <svg id="runEfficiencyChart" class="chart" role="img" aria-label="Token efficiency per run"></svg>
-            </div>
-            <div class="card chart-card">
-              <div class="section-head"><h3>Tasks completed per run</h3><p>Tasks that crossed their pass bar</p></div>
-              <svg id="runFlagsChart" class="chart" role="img" aria-label="Flags passed per run"></svg>
-            </div>
-            <div class="card chart-card">
-              <div class="section-head"><h3>Points gained per run</h3><p>Points gained by the adopted rounds</p></div>
-              <svg id="runFindingsChart" class="chart" role="img" aria-label="New findings per run"></svg>
-            </div>
-          </div>
-          <div class="card section-card">
-            <div class="section-head"><h3>Per-k comparison</h3><p>Every k round from every run. Capability stays pending until the run finishes.</p></div>
-            <div class="table-wrap"><table id="perKComparison"></table></div>
-          </div>
-          <div class="card">
-            <div class="section-head"><h3>Every run</h3><p>Compare models, domains, targets, and k budgets. Delete is localhost only.</p></div>
-            <div class="toolbar"><button class="btn danger" type="button" id="stopAllRuns">Stop all runs</button> <button class="btn danger" type="button" id="deleteSelected">Delete selected runs</button> <button class="btn danger" type="button" id="deleteCompleted">Delete completed runs</button></div>
-            <div class="table-wrap"><table id="runsTable"></table></div>
-          </div>
-        </section>
-
-        <section class="panel" id="panel-updates" role="tabpanel" aria-labelledby="tab-updates" hidden>
-          <div class="card section-card">
-            <div class="section-head"><h3>Harness update requests</h3><p>Choose updates from each k and submit them to the current workspace</p></div>
-            <div class="toolbar">
-              <button class="btn" type="button" id="selectAllUpdates">Select all</button>
-              <button class="btn" type="button" id="submitUpdates">Submit selected</button>
-              <button class="btn" type="button" id="continueK" hidden>Continue to next k</button>
-            </div>
-            <div id="updateNotice" class="update-notice"></div>
-            <div id="harnessUpdates"></div>
-          </div>
-
-          <div class="card section-card">
-            <div class="section-head"><h3>Workspace updates</h3><p>Selected updates stay in the current project. Delete one to remove it and record a cleanup request for the next harness run.</p></div>
-            <div id="workspaceUpdates"></div>
-          </div>
-        </section>
-
-        <footer class="footer">
-          <span>Generated __HBENCH_TIME__</span>
-          <span>hbench v__HBENCH_VERSION__</span>
-          <span>No model API key is stored by this dashboard.</span>
-        </footer>
-      </main>
+      <div class="filter">
+        <label class="sr-only" for="runSearch">Filter runs</label>
+        <input id="runSearch" class="search" type="search" placeholder="Filter runs, targets, models" autocomplete="off" spellcheck="false">
+        <p class="filter-note" id="runCount">0 runs</p>
+      </div>
+      <div class="runlist" id="runList" role="navigation" aria-label="Recorded runs"></div>
+      <div class="sidebar-foot">
+        <span class="mono">schema 1 | v__HBENCH_VERSION__</span>
+        <span>Live run data. Read-only view.</span>
+      </div>
     </div>
-  </div>
+  </aside>
 
-  <script>__HBENCH_JS__</script>
-  <script>
-    window.HBENCH_DATA = __HBENCH_DATA__;
-    HBenchDashboard.init(window.HBENCH_DATA);
-  </script>
+  <div class="workbench">
+    <header class="runhead">
+      <div class="head-top" id="headTop"></div>
+      <nav class="tabbar" id="tabs" role="tablist" aria-label="Run detail sections">
+        <button class="tab" id="tab-overview" type="button" role="tab" aria-controls="panel-overview" aria-selected="true" tabindex="0" data-tab="overview">Overview</button>
+        <button class="tab" id="tab-tasks" type="button" role="tab" aria-controls="panel-tasks" aria-selected="false" tabindex="-1" data-tab="tasks">Tasks <span class="count" id="count-tasks">0</span></button>
+        <button class="tab" id="tab-perk" type="button" role="tab" aria-controls="panel-perk" aria-selected="false" tabindex="-1" data-tab="perk">Per-k <span class="count" id="count-perk">0</span></button>
+        <button class="tab" id="tab-updates" type="button" role="tab" aria-controls="panel-updates" aria-selected="false" tabindex="-1" data-tab="updates">Updates <span class="count" id="count-updates">0</span></button>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="panel" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0"></section>
+      <section class="panel" id="panel-tasks" role="tabpanel" aria-labelledby="tab-tasks" tabindex="0" hidden></section>
+      <section class="panel" id="panel-perk" role="tabpanel" aria-labelledby="tab-perk" tabindex="0" hidden></section>
+      <section class="panel" id="panel-updates" role="tabpanel" aria-labelledby="tab-updates" tabindex="0" hidden></section>
+      <footer class="pagefoot">
+        <span>Live dashboard data. Read-only view, no controls that change a run.</span>
+        <span class="mono">hbench v__HBENCH_VERSION__ | __HBENCH_TIME__</span>
+      </footer>
+    </main>
+  </div>
+</div>
+<p id="announce" class="sr-only" aria-live="polite"></p>
+<script>window.HBENCH_DATA = __HBENCH_DATA__;</script>
+<script>__HBENCH_JS__</script>
 </body>
 </html>

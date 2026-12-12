@@ -59,6 +59,8 @@ def task_placeholder(task: Task) -> dict:
         "task_id": task.id,
         "title": task.title,
         "objective": task.objective,
+        "description": task.description,
+        "mode": task.mode,
         "focus": task.focus,
         "kind": task.kind,
         "min_score": task.min_score,
@@ -687,6 +689,18 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
             isinstance(r.get("flags"), list) or isinstance(r.get("extra_flags"), list)
             for r in rows
         )
+        probe_scores = [
+            float(value)
+            for r in rows
+            for value in (r.get("probe_scores") or [])
+            if isinstance(value, (int, float)) or str(value).replace(".", "", 1).isdigit()
+        ]
+        confirm_scores = [
+            float(r.get("confirm_score"))
+            for r in rows
+            if r.get("confirm_score") is not None
+            and (isinstance(r.get("confirm_score"), (int, float)) or str(r.get("confirm_score")).replace(".", "", 1).isdigit())
+        ]
         k_flags = sorted(
             {
                 str(item)
@@ -730,6 +744,9 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
                 "token_efficiency": token_efficiency,
                 "score_per_1k_tokens": round(row_score / (row_tokens / 1000), 2) if row_tokens else 0,
                 "improved": sum(int(r.get("improved", 0)) for r in rows),
+                "probe_scores": probe_scores,
+                "confirm_score": round(sum(confirm_scores) / len(confirm_scores), 1) if confirm_scores else None,
+                "confirmed": all(bool(r.get("confirmed")) for r in rows) if rows else False,
                 "new": len(k_new) if has_flag_data else first_seen.get(k, 0),
                 "flags": len(k_flags) if has_flag_data else flags_first.get(k, 0),
                 "flag_values": k_flags,

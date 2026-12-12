@@ -1,1790 +1,862 @@
-(function () {
-  "use strict";
+"use strict";
 
-  const state = { data: null, currentId: "", tab: "overview", timer: null, livePaused: false, signature: "", updates: {} };
-  const NS = "http://www.w3.org/2000/svg";
-  const REDACT_FLAGS = false;
+/* ---------- Sample data ---------- */
 
-  function flagText(flag) {
-    const text = String(flag == null ? "" : flag);
-    if (!REDACT_FLAGS) return text;
-    const match = text.match(/^([A-Za-z]+)\{/);
-    return (match ? match[1] : "FLAG") + "{redacted}";
+let RUNS = [];
+
+
+/* ---------- Helpers ---------- */
+
+const $ = (sel, root) => (root || document).querySelector(sel);
+const $$ = (sel, root) => Array.prototype.slice.call((root || document).querySelectorAll(sel));
+
+function esc(value) {
+  return String(value == null ? "" : value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+function score(value) {
+  const n = Number(value);
+  return isFinite(n) ? n.toFixed(1) : "0.0";
+}
+function int(value) {
+  const n = Number(value);
+  return isFinite(n) ? Math.round(n).toLocaleString("en-US") : "0";
+}
+function compact(value) {
+  const n = Number(value) || 0;
+  if (n >= 1000000) return (n / 1000000).toFixed(2) + "M";
+  if (n >= 1000) return (n / 1000).toFixed(1) + "k";
+  return String(Math.round(n));
+}
+function dur(seconds) {
+  const s = Math.max(0, Number(seconds) || 0);
+  if (s < 60) return Math.round(s) + "s";
+  if (s >= 3600) {
+    const h = Math.floor(s / 3600);
+    const m = Math.round((s % 3600) / 60);
+    return h + "h " + m + "m";
   }
+  const m = Math.floor(s / 60);
+  const r = Math.round(s % 60);
+  return m + "m " + r + "s";
+}
+function stamp(iso) {
+  if (!iso) return "in progress";
+  return String(iso).slice(0, 16).replace("T", " ") + " UTC";
+}
+function clamp(value) {
+  return Math.max(0, Math.min(100, Number(value) || 0));
+}
+function roundFlagCount(row) {
+  if (Array.isArray(row.flags)) return row.flags.length;
+  return Number(row.flags || row.flag_count || 0);
+}
+function probeText(row) {
+  const probes = row.probe_scores || [];
+  return probes.length ? probes.map(score).join(" / ") : "-";
+}
+function confirmBadge(row, short) {
+  if (row.confirm_score == null) return '<span class="badge pending">pending</span>';
+  const label = short ? score(row.confirm_score) : "confirm " + score(row.confirm_score);
+  return '<span class="badge ' + (row.confirmed ? "good" : "warn") + '">' + label + "</span>";
+}
+function statusClass(status) {
+  if (status === "complete" || status === "completed") return "complete";
+  if (status === "running" || status === "preparing" || status === "paused") return "running";
+  if (status === "failed" || status === "cancelled") return "failed";
+  return "stopped";
+}
+function band(value) {
+  const n = Number(value);
+  if (!isFinite(n)) return "h0";
+  if (n >= 85) return "h4";
+  if (n >= 70) return "h3";
+  if (n >= 50) return "h2";
+  if (n > 0) return "h1";
+  return "h0";
+}
 
-  function esc(value) {
-    return String(value == null ? "" : value)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
+function sparkline(values, extra) {
+  const rows = (values || []).filter((v) => isFinite(Number(v)));
+  const cls = "spark" + (extra || "");
+  if (!rows.length) {
+    return '<svg class="' + cls + '" viewBox="0 0 96 24" aria-hidden="true" focusable="false">' +
+      '<line x1="3" y1="18" x2="93" y2="18" stroke="currentColor" stroke-width="1.2" stroke-dasharray="3 3" opacity=".5"/>' +
+      "</svg>";
   }
+  const xs = rows.map((v, i) => rows.length === 1 ? 48 : 3 + (i * 90) / (rows.length - 1));
+  const ys = rows.map((v) => 20 - (clamp(v) / 100) * 16);
+  const points = xs.map((x, i) => x.toFixed(1) + "," + ys[i].toFixed(1)).join(" ");
+  const last = xs.length - 1;
+  return '<svg class="' + cls + '" viewBox="0 0 96 24" aria-hidden="true" focusable="false">' +
+    '<polyline points="' + points + '" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<circle cx="' + xs[last].toFixed(1) + '" cy="' + ys[last].toFixed(1) + '" r="2" fill="currentColor"/>' +
+    "</svg>";
+}
 
-  function fmt(value, digits) {
-    const n = Number(value || 0);
-    if (!isFinite(n)) return "0";
-    const fixed = digits == null ? (Math.abs(n) >= 10 ? 0 : 1) : digits;
-    return n.toFixed(fixed).replace(/\.0$/, "");
-  }
+function emptyChart(text) {
+  const W = chartWidth(520);
+  return '<svg viewBox="0 0 ' + W + ' 200" role="img" aria-label="' + esc(text) + '">' +
+    '<text x="' + (W / 2) + '" y="101" text-anchor="middle" class="empty-text">' + esc(text) + "</text></svg>";
+}
 
-  function duration(seconds) {
-    const s = Math.max(0, Number(seconds || 0));
-    if (s < 60) return fmt(s, 1) + "s";
-    const m = Math.floor(s / 60);
-    const rest = Math.round(s % 60);
-    return m + "m " + rest + "s";
-  }
+function chartWidth(preferred) {
+  if (window.innerWidth > 1360) return preferred || 720;
+  const main = document.getElementById("main");
+  const available = main ? main.clientWidth - 52 : window.innerWidth - 52;
+  return Math.max(300, Math.min(980, available));
+}
 
-  function runById(id) {
-    return (state.data.runs || []).find((run) => run.id === id) || null;
-  }
+/* ---------- Charts ---------- */
 
-  function current() {
-    return runById(state.currentId) || (state.data.runs || [])[0] || null;
-  }
-
-  function statusClass(status) {
-    if (["complete", "completed"].includes(status)) return "good";
-    if (["failed", "blocked", "stopped", "cancelled", "budget_exhausted"].includes(status)) return "bad";
-    if (["running", "preparing", "ready", "queued", "paused", "pausing", "stopping", "resuming"].includes(status)) return "warn";
-    return "";
-  }
-
-  function statusLabel(status) {
-    return String(status || "unknown").replace(/_/g, " ");
-  }
-
-  function svgEl(name, attrs) {
-    const node = document.createElementNS(NS, name);
-    Object.keys(attrs || {}).forEach((key) => node.setAttribute(key, attrs[key]));
-    return node;
-  }
-
-  function clear(node) {
-    while (node && node.firstChild) node.removeChild(node.firstChild);
-  }
-
-  function emptyChart(svg, text) {
-    if (!svg) return;
-    clear(svg);
-    svg.setAttribute("viewBox", "0 0 720 230");
-    const t = svgEl("text", { x: "360", y: "112", "text-anchor": "middle", "font-size": "13" });
-    t.textContent = text || "No rounds yet";
-    svg.appendChild(t);
-  }
-
-  function niceStep(raw) {
-    const value = Math.max(1, Number(raw) || 1);
-    const magnitude = Math.pow(10, Math.floor(Math.log10(value)));
-    const normalized = value / magnitude;
-    let step = 10;
-    if (normalized <= 1) step = 1;
-    else if (normalized <= 1.5) step = 1.5;
-    else if (normalized <= 2) step = 2;
-    else if (normalized <= 2.5) step = 2.5;
-    else if (normalized <= 3) step = 3;
-    else if (normalized <= 5) step = 5;
-    return step * magnitude;
-  }
-
-  function formatTick(value, unit) {
-    if (unit === "time") return duration(value);
-    if (unit === "tokens") return value >= 1000 ? fmt(value / 1000, 1) + "k" : fmt(value, 0);
-    return fmt(value, 0);
-  }
-
-  function chartFrame(svg, opts) {
-    const width = 720;
-    const height = 230;
-    const margin = { top: 18, right: 18, bottom: 34, left: 48 };
-    svg.setAttribute("viewBox", "0 0 " + width + " " + height);
-    svg.setAttribute("preserveAspectRatio", "none");
-    clear(svg);
-    const innerW = width - margin.left - margin.right;
-    const innerH = height - margin.top - margin.bottom;
-    const requestedMax = Math.max(1, Number(opts.yMax) || 100);
-    const step = opts.integer
-      ? Math.max(1, Math.ceil(requestedMax / 4))
-      : niceStep(requestedMax / 4);
-    const yMax = Math.max(requestedMax, step * 4);
-    const yMin = opts.yMin || 0;
-    for (let i = 0; i <= 4; i++) {
-      const y = margin.top + (innerH * i) / 4;
-      svg.appendChild(svgEl("line", {
-        x1: margin.left, x2: width - margin.right, y1: y, y2: y, class: "gridline"
-      }));
-      const label = svgEl("text", { x: margin.left - 8, y: y + 4, "text-anchor": "end" });
-      label.textContent = formatTick(yMax - step * i, opts.unit);
-      svg.appendChild(label);
-    }
-    svg.appendChild(svgEl("line", {
-      x1: margin.left, x2: width - margin.right,
-      y1: height - margin.bottom, y2: height - margin.bottom, class: "axis"
-    }));
-    return { width, height, margin, innerW, innerH, yMax, yMin };
-  }
-
-  function xAt(i, count, frame) {
-    if (count <= 1) return frame.margin.left + frame.innerW / 2;
-    return frame.margin.left + (frame.innerW * i) / (count - 1);
-  }
-
-  function yAt(value, frame) {
-    const ratio = (Number(value || 0) - frame.yMin) / Math.max(1, frame.yMax - frame.yMin);
-    return frame.margin.top + frame.innerH - Math.max(0, Math.min(1, ratio)) * frame.innerH;
-  }
-
-  function lineChart(svg, rows, key, opts) {
-    if (!svg) return;
-    rows = (rows || []).filter((row) => row && row[key] != null);
-    if (!rows.length) { emptyChart(svg, opts && opts.empty); return; }
-    const frame = chartFrame(svg, opts || {});
-    const points = rows.map((row, i) => ({
-      x: xAt(i, rows.length, frame),
-      y: yAt(row[key], frame),
-      value: row[key],
-      label: row.k
-    }));
-    const line = points.map((p) => (p.x).toFixed(1) + "," + (p.y).toFixed(1)).join(" ");
-    const area = points.map((p) => p.x.toFixed(1) + "," + p.y.toFixed(1)).join(" ") +
-      " " + points[points.length - 1].x.toFixed(1) + "," + (frame.height - frame.margin.bottom) +
-      " " + points[0].x.toFixed(1) + "," + (frame.height - frame.margin.bottom);
-    const color = (opts && opts.color) || "var(--accent)";
-    svg.appendChild(svgEl("polygon", { points: area, fill: color, class: "area" }));
-    svg.appendChild(svgEl("polyline", { points: line, stroke: color, class: "series" }));
-    points.forEach((p) => {
-      const circle = svgEl("circle", { cx: p.x, cy: p.y, r: 4.5, fill: color, class: "point" });
-      const title = svgEl("title");
-      title.textContent = "k" + p.label + ": " + fmt(p.value, 1);
-      circle.appendChild(title);
-      svg.appendChild(circle);
-      const label = svgEl("text", { x: p.x, y: frame.height - 14, "text-anchor": "middle" });
-      label.textContent = "k" + p.label;
-      svg.appendChild(label);
+function trendChart(rows) {
+  const data = (rows || []).filter(Boolean);
+  if (!data.length) return emptyChart("No rounds recorded yet");
+  const W = chartWidth(720), H = 242, L = 42, R = 16, T = 20, B = 32;
+  const iw = W - L - R, ih = H - T - B;
+  const x = (i) => data.length === 1 ? L + iw / 2 : L + (i * iw) / (data.length - 1);
+  const y = (v) => T + ih - (clamp(v) / 100) * ih;
+  const desc = "Adopted score by round. " + data.map((r) => "k" + r.k + " " + score(r.score)).join(", ") + ". Confirmation probe " +
+    (data.some((r) => r.confirm_score == null) ? "is pending in at least one round." : "is present in every round.");
+  let out = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Score per k with probe and confirmation scores">' +
+    "<title>Adopted score, probe scores, and confirmation score per k</title><desc>" + esc(desc) + "</desc>";
+  [0, 25, 50, 75, 100].forEach((tick) => {
+    const yy = y(tick).toFixed(1);
+    out += '<line class="gridline" x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '"/>';
+    out += '<text x="' + (L - 7) + '" y="' + (Number(yy) + 3.5).toFixed(1) + '" text-anchor="end">' + tick + "</text>";
+  });
+  out += '<line class="axis" x1="' + L + '" x2="' + (W - R) + '" y1="' + (T + ih) + '" y2="' + (T + ih) + '"/>';
+  data.forEach((r, i) => {
+    (r.probe_scores || []).forEach((p) => {
+      out += '<circle class="probe" cx="' + x(i).toFixed(1) + '" cy="' + y(p).toFixed(1) + '" r="2.6">' +
+        "<title>k" + r.k + " probe: " + score(p) + "</title></circle>";
     });
-    if (opts && opts.label) {
-      const lab = svgEl("text", { x: frame.margin.left, y: 12 });
-      lab.textContent = opts.label;
-      svg.appendChild(lab);
-    }
-  }
-
-  function barChart(svg, rows, series, opts) {
-    if (!svg) return;
-    rows = (rows || []).filter(Boolean);
-    if (!rows.length) { emptyChart(svg, opts && opts.empty); return; }
-    const frame = chartFrame(svg, opts || {});
-    const groupW = frame.innerW / Math.max(1, rows.length);
-    const barW = Math.max(8, Math.min(34, (groupW * 0.72) / Math.max(1, series.length)));
-    rows.forEach((row, i) => {
-      const center = frame.margin.left + groupW * (i + 0.5);
-      const totalW = barW * series.length + (series.length - 1) * 3;
-      let baseY = frame.height - frame.margin.bottom;
-      series.forEach((ser, j) => {
-        const value = Number(row[ser.key] || 0);
-        const height = ((value - frame.yMin) / Math.max(1, frame.yMax - frame.yMin)) * frame.innerH;
-        const x = center - totalW / 2 + j * (barW + 3);
-        const y = baseY - Math.max(0, height);
-        const rect = svgEl("rect", {
-          x: x, y: y, width: barW, height: Math.max(0, height),
-          fill: ser.color, class: "bar"
-        });
-        const title = svgEl("title");
-        title.textContent = ser.label + " at k" + row.k + ": " + fmt(value, 1);
-        rect.appendChild(title);
-        svg.appendChild(rect);
-        if (opts && opts.stacked) baseY = y;
-      });
-      const label = svgEl("text", { x: center, y: frame.height - 14, "text-anchor": "middle" });
-      label.textContent = "k" + row.k;
-      svg.appendChild(label);
-    });
-  }
-
-  function projectProfile(run) {
-    const host = document.getElementById("profileCard");
-    if (!host) return;
-    const profile = (run && run.profile) || {};
-    if (!profile.root) {
-      host.innerHTML = '<div class="section-head"><h3>Project profile</h3><p>No project scan for this run. The domain and judge used the explicit request.</p></div>';
-      return;
-    }
-    const chips = [];
-    (profile.frameworks || []).forEach((item) => chips.push('<span class="badge">' + esc(item) + "</span>"));
-    (profile.languages || []).forEach((item) => chips.push('<span class="badge">' + esc(item) + "</span>"));
-    const selected = Object.keys(run.task_titles || {}).map((key) => run.task_titles[key]);
-    const goalSource = selected.length ? selected : (profile.suggested_goals || []);
-    const goals = goalSource.map((goal) => "<li>" + esc(goal) + "</li>").join("");
-    const reasons = (profile.reasons || []).map((reason) => "<li>" + esc(reason) + "</li>").join("");
-    const adopted = (run.adoption && run.adoption.paths) || [];
-    const adoptedHtml = adopted.length
-      ? '<p style="margin:8px 0 4px;color:var(--muted);font-size:12px">Adopted harness paths</p><ul class="note-list">' + adopted.map((item) => "<li><code>" + esc(item) + "</code></li>").join("") + "</ul>"
-      : '<p style="margin:8px 0 0;color:var(--muted);font-size:12px">Adoption: not requested for this run.</p>';
-    host.innerHTML = '<div class="section-head"><h3>Project profile</h3><p>First evaluation of the directory where the harness started</p></div>' +
-      '<div style="display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:18px">' +
-      '<div><p style="margin:0 0 6px"><strong>' + esc(profile.domain_name || run.domain) + '</strong> <span class="badge good">' + esc(profile.confidence || "explicit") + ' confidence</span></p>' +
-      '<p style="margin:0 0 6px;color:var(--muted)">Root: <code>' + esc(profile.root) + '</code></p>' +
-      '<p style="margin:0 0 6px;color:var(--muted)">Judge basis: <strong>' + esc(profile.standard_name || run.standard_name || "OWASP") + '</strong></p>' +
-      '<p style="margin:0 0 6px;color:var(--muted)">Target: <code>' + esc(profile.target || run.target) + '</code></p>' +
-      (run.intent ? '<p style="margin:0 0 6px;color:var(--muted)">User request: <code>' + esc(run.intent) + '</code></p>' : '') +
-      (run.goal_hint ? '<p style="margin:0 0 8px;color:var(--muted)">Goal hint: <strong>' + esc(run.goal_hint) + '</strong></p>' : '') +
-      '<div style="display:flex;gap:6px;flex-wrap:wrap">' + chips.join("") + '</div></div>' +
-      '<div><p style="margin:0 0 4px;color:var(--muted);font-size:12px">' + (selected.length ? "Tasks selected for this run" : "Scan suggestions for this run") + '</p>' +
-      '<p style="margin:0 0 6px;color:var(--muted);font-size:12px">Selection: <strong>' + esc(run.selection || "auto") + '</strong> | task count: <strong>' + esc(run.goal_count || goalSource.length) + '</strong></p>' +
-      '<ul class="note-list">' + (goals || "<li>No specific goals found, using the domain starter set.</li>") + '</ul>' +
-      '<p style="margin:8px 0 4px;color:var(--muted);font-size:12px">Signals</p><ul class="note-list">' + (reasons || "<li>No strong signal, defaulting to a safe web baseline.</li>") + '</ul>' + adoptedHtml + '</div>' +
-      '</div>';
-  }
-
-  function kpis(run) {
-    const host = document.getElementById("kpis");
-    if (!host) return;
-    const overall = (run && run.overall) || {};
-    const tasks = (run && run.tasks) || [];
-    const total = overall.tasks_total || tasks.length || 0;
-    const achieved = overall.tasks_achieved || 0;
-    const running = run && ["running", "preparing"].includes(run.status);
-    const prompt = overall.prompt || {};
-    const efficiency = overall.efficiency || {};
-    const requestedTasks = Number(prompt.requested_tasks || total || 0);
-    const requestedFlags = Number(prompt.requested_flags || 0);
-    const foundFlags = Number(overall.flag_count_found != null ? overall.flag_count_found : (overall.flag_count || 0));
-    const acceptedFlags = Number(overall.flag_count || 0);
-    const extraFlags = Number(overall.extra_flag_count != null
-      ? overall.extra_flag_count
-      : Math.max(0, foundFlags - acceptedFlags));
-    const useFlags = requestedFlags > 0;
-
-    const scorecard = overall.scorecard || {};
-    const scoreState = overall.score_state || (run && run.status === "running" ? "provisional" : "final");
-    const provisional = scoreState === "provisional";
-    const cards = [
-      {
-        cls: "accent",
-        label: "Capability score",
-        value: provisional ? "pending" : fmt(overall.capability_score != null ? overall.capability_score : scorecard.capability, 1) + "/100",
-        sub: provisional ? "Scoring pending until the run finishes" : "Strict nine-dimension matrix"
-      },
-      {
-        cls: "blue",
-        label: "Tasks passed",
-        value: useFlags
-          ? fmt(acceptedFlags, 0) + "/" + fmt(requestedTasks, 0)
-          : fmt(prompt.delivered_tasks != null ? prompt.delivered_tasks : achieved, 0) + "/" + fmt(requestedTasks, 0),
-        sub: useFlags
-          ? fmt(foundFlags, 0) + " found | " + fmt(extraFlags, 0) + " extra"
-          : (prompt.task_accuracy != null ? fmt(Number(prompt.task_accuracy) * 100, 0) + "% task accuracy" : "Tasks that crossed their pass bar")
-      },
-      {
-        cls: "",
-        label: "Token efficiency",
-        value: achieved > 0 ? (efficiency.grade || "n/a") : "n/a",
-        sub: fmt(efficiency.tokens_per_achieved_task || 0, 0) + " tokens per accomplished task | " +
-          fmt(achieved > 0 ? Number(overall.time_s || 0) / achieved : 0, 1) + "s per accomplished task" +
-          ((overall.per_k || []).length
-            ? " | per k: " + (overall.per_k || []).map((row) =>
-                "k" + row.k + " " + fmt(row.token_efficiency || 0, 0)).join(" ")
-            : "")
-      },
-      {
-        cls: "blue",
-        label: "New findings",
-        value: fmt(foundFlags, 0),
-        sub: (overall.per_k || []).map((row) => {
-          const extra = Number(row.extra_count || 0);
-          return "k" + row.k + " +" + fmt(row.new || 0, 0) + (extra ? " (" + fmt(extra, 0) + " extra)" : "");
-        }).join(" | ") || "No k rounds yet"
-      }
-    ];
-    host.innerHTML = cards.map((card) =>
-      '<article class="card kpi ' + card.cls + '">' +
-        '<div class="label">' + esc(card.label) + '</div>' +
-        '<div class="value">' + esc(card.value) + '</div>' +
-        '<div class="sub">' + esc(card.sub) + '</div>' +
-      '</article>'
-    ).join("");
-  }
-
-  function promptScorecard(run) {
-    const host = document.getElementById("promptScorecard");
-    if (!host) return;
-    const overall = (run && run.overall) || {};
-    const prompt = overall.prompt || {};
-    const efficiency = overall.efficiency || {};
-    const rows = [
-      {
-        name: "Tasks / goals",
-        requested: prompt.requested_tasks || 0,
-        delivered: prompt.delivered_tasks || 0,
-        accuracy: prompt.task_accuracy
-      },
-      {
-        name: "Flags",
-        requested: prompt.requested_flags || 0,
-        delivered: prompt.delivered_flags || 0,
-        accuracy: prompt.flag_accuracy
-      },
-      {
-        name: "Reports",
-        requested: prompt.requested_reports || 0,
-        delivered: prompt.delivered_reports || 0,
-        accuracy: prompt.report_accuracy
-      }
-    ];
-    host.innerHTML =
-      '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">' +
-      '<div><p style="margin:0 0 6px;color:var(--muted)">Task / goal hint: <strong>' + esc(prompt.goal || "none") + '</strong></p>' +
-      '<table><thead><tr><th>Requested</th><th>Delivered</th><th>Accuracy</th></tr></thead><tbody>' +
-      rows.map((row) =>
-        "<tr><td>" + esc(row.name) + " " + fmt(row.requested, 0) + "</td><td>" + fmt(row.delivered, 0) +
-        "</td><td>" + (row.accuracy == null ? "n/a" : fmt(Number(row.accuracy) * 100, 0) + "%") + "</td></tr>"
-      ).join("") +
-      "</tbody></table></div>" +
-      '<div><p style="margin:0 0 6px;color:var(--muted)">Token efficiency</p>' +
-      '<table><thead><tr><th>Metric</th><th>Value</th></tr></thead><tbody>' +
-      "<tr><td>Total tokens</td><td>" + fmt(efficiency.total_tokens || 0, 0) + "</td></tr>" +
-      "<tr><td>Tokens per passed task</td><td>" + fmt(efficiency.tokens_per_achieved_task || 0, 0) + "</td></tr>" +
-      "<tr><td>Tokens per flag</td><td>" + fmt(efficiency.tokens_per_flag || 0, 0) + "</td></tr>" +
-      "<tr><td>Score per 1k tokens</td><td>" + fmt(efficiency.score_per_1k_tokens || 0, 2) + "</td></tr>" +
-      "<tr><td>Efficiency grade</td><td>" + esc(efficiency.grade || "n/a") + "</td></tr>" +
-      "</tbody></table></div></div>";
-  }
-
-  function header(run) {
-    const title = document.getElementById("runTitle");
-    const sub = document.getElementById("runSub");
-    const meta = document.getElementById("runMeta");
-    if (!run) {
-      title.textContent = "Benchmark dashboard";
-      sub.textContent = "No run has been recorded yet. Start one with /hbench.";
-      meta.innerHTML = '<span class="dot warn"></span><span>Waiting for first run</span>';
-      return;
-    }
-    title.textContent = run.domain || "Security benchmark";
-    const taskNames = (run.tasks || []).map((t) => t.title || t.task_id).slice(0, 4);
-    sub.textContent = (run.target || "no target") + " | " + taskNames.join(", ") +
-      (taskNames.length === 4 ? ", ..." : "") + " | k=" + (run.k || 0);
-    const cls = statusClass(run.status);
-    const model = run.model || "model not detected";
-    const standard = run.standard_name || "OWASP standard";
-    const tunnel = (state.data && state.data.tunnel) || {};
-    const publicLink = tunnel.url
-      ? ' | <a href="' + esc(tunnel.url) + '" target="_blank" rel="noopener">public dashboard</a>'
-      : '';
-    const phase = run.phase ? " | " + String(run.phase).replace(/_/g, " ") : "";
-    meta.innerHTML = '<span class="dot ' + cls + '"></span><span>' +
-      esc(statusLabel(run.status)) + " | " + esc(model) + " | " + esc(run.engine || "engine") +
-      " | " + esc(standard) + esc(phase) + publicLink + "</span>";
-  }
-
-  function rail(run) {
-    const card = document.getElementById("railStats");
-    const live = document.getElementById("railLive");
-    const dot = document.getElementById("railDot");
-    if (!card || !live || !dot) return;
-    const overall = (run && run.overall) || {};
-    if (!run) {
-      card.innerHTML = '<div class="rail-label">Run status</div><div class="rail-value">Waiting</div><div class="rail-sub">Start with /hbench</div>';
-      live.textContent = "No live run";
-      dot.className = "dot warn";
-      return;
-    }
-    card.innerHTML = '<div class="rail-label">Run status</div><div class="rail-value">' + fmt(overall.avg_score, 1) + '/100</div>' +
-      '<div class="rail-sub">' + fmt(overall.tasks_achieved, 0) + '/' + fmt(overall.tasks_total || (run.tasks || []).length, 0) + ' tasks passed | k=' + fmt(run.k, 0) + '</div>';
-    live.textContent = isLive(run) ? "Live run in progress" : statusLabel(run.status);
-    dot.className = "dot " + statusClass(run.status);
-  }
-
-  function redactText(value) {
-    const text = String(value == null ? "" : value);
-    if (!REDACT_FLAGS) return text;
-    return text.replace(/\b[A-Za-z][A-Za-z0-9_]*\{[^}\s]{3,}\}/g, (match) => {
-      const brace = match.indexOf("{");
-      return (brace > 0 ? match.slice(0, brace) : "FLAG") + "{redacted}";
-    });
-  }
-
-  function toolInputText(input) {
-    if (input == null) return "";
-    if (typeof input !== "object") return String(input);
-    if (input.command) return String(input.command);
-    if (input.path) return String(input.path);
-    if (input.pattern) return String(input.pattern);
-    try { return JSON.stringify(input); } catch (err) { return String(input); }
-  }
-
-  function tracePayload(run, reasoningOnly) {
-    const payload = { run_id: run.id, domain: run.domain, model: run.model, tasks: [] };
-    (run.tasks || []).forEach((task) => {
-      (task.attempts || []).forEach((attempt) => {
-        const row = {
-          task: task.task_id,
-          title: task.title,
-          k: attempt.k,
-          candidate: attempt.candidate,
-          score: attempt.score,
-          duration_s: attempt.duration_s,
-          reasoning: (attempt.reasoning || []).map(redactText)
-        };
-        if (!reasoningOnly) {
-          row.tools = (attempt.transcript || [])
-            .filter((item) => item.type === "tool")
-            .map((item) => ({
-              tool: item.name,
-              input: redactText(toolInputText(item.input)),
-              output: redactText(item.output || ""),
-              status: item.status || ""
-            }));
-        }
-        payload.tasks.push(row);
-      });
-    });
-    return payload;
-  }
-
-  function agentTrace(run) {
-    const host = document.getElementById("agentTrace");
-    if (!host) return;
-    const rows = [];
-    (run.tasks || []).forEach((task) => {
-      (task.attempts || []).forEach((attempt) => {
-        rows.push({ task, attempt });
-      });
-    });
-    if (!rows.length) {
-      host.innerHTML = '<div class="empty">The trace appears after the first rollout. It is captured directly from OpenCode events.</div>';
-      return;
-    }
-    host.innerHTML = rows.map(({ task, attempt }, index) => {
-      const reasoning = (attempt.reasoning || []).map(redactText);
-      const tools = (attempt.transcript || [])
-        .filter((item) => item.type === "tool")
-        .map((tool) => ({
-          tool: tool.name || "tool",
-          input: redactText(toolInputText(tool.input)),
-          output: redactText(String(tool.output || "")),
-          status: tool.status || ""
-        }));
-      const traceKey = "trace:" + (task.task_id || task.title || "") + ":" + (attempt.k == null ? "" : attempt.k) + ":" + (attempt.candidate || "");
-      return '<details class="trace-block" data-key="' + esc(traceKey) + '"' + (index === 0 ? " open" : "") + '>' +
-        '<summary><strong>' + esc(task.title || task.task_id) + '</strong> | k' + esc(attempt.k) +
-        ' | ' + esc(attempt.candidate || "candidate") + ' | score ' + fmt(attempt.score, 0) + '</summary>' +
-        '<p class="trace-label">Reasoning JSON</p>' +
-        '<pre class="raw trace-json">' + esc(JSON.stringify(reasoning, null, 2)) + '</pre>' +
-        '<p class="trace-label">Trace JSON</p>' +
-        '<pre class="raw trace-json">' + esc(JSON.stringify(tools, null, 2)) + '</pre>' +
-        '</details>';
-    }).join("");
-    const traceButton = document.getElementById("downloadTrace");
-    if (traceButton) traceButton.onclick = () => downloadJson("hbench-trace-" + run.id + ".json", tracePayload(run, false));
-    const reasoningButton = document.getElementById("downloadReasoning");
-    if (reasoningButton) reasoningButton.onclick = () => downloadJson("hbench-reasoning-" + run.id + ".json", tracePayload(run, true));
-  }
-
-  function splitSentences(text) {
-    const parts = String(text || "").match(/[^.!?]+[.!?]+/g);
-    return parts ? parts.map((item) => item.trim()).filter(Boolean) : [String(text || "").trim()];
-  }
-
-  function splitEdit(edit) {
-    const text = String(edit || "").replace(/^Round\s+\d+[^:]*:\s*/i, "").trim();
-    let title = "Harness update";
-    let body = text;
-    const separator = text.indexOf(": ");
-    if (separator > 0) {
-      title = text.slice(0, separator);
-      body = text.slice(separator + 2);
+  });
+  const pts = data.map((r, i) => x(i).toFixed(1) + "," + y(r.score).toFixed(1));
+  out += '<polygon class="area" points="' + x(0).toFixed(1) + "," + (T + ih) + " " + pts.join(" ") + " " +
+    x(data.length - 1).toFixed(1) + "," + (T + ih) + '"/>';
+  out += '<polyline class="series" points="' + pts.join(" ") + '"/>';
+  data.forEach((r, i) => {
+    const cx = x(i).toFixed(1), cy = y(r.score).toFixed(1);
+    out += '<circle class="point" cx="' + cx + '" cy="' + cy + '" r="4">' +
+      "<title>k" + r.k + " adopted score: " + score(r.score) + "</title></circle>";
+    out += '<text class="val" x="' + cx + '" y="' + (Number(cy) - 8).toFixed(1) + '" text-anchor="middle">' + score(r.score) + "</text>";
+    if (r.confirm_score != null) {
+      const dy = y(r.confirm_score);
+      out += '<path class="confirm" d="M ' + cx + " " + (dy - 4.5).toFixed(1) + " L " + (Number(cx) + 4.5).toFixed(1) + " " + dy.toFixed(1) +
+        " L " + cx + " " + (dy + 4.5).toFixed(1) + " L " + (Number(cx) - 4.5).toFixed(1) + " " + dy.toFixed(1) + ' Z">' +
+        "<title>k" + r.k + " confirmation: " + score(r.confirm_score) + (r.confirmed ? " confirmed" : " not confirmed") + "</title></path>";
     } else {
-      const first = splitSentences(text)[0] || "";
-      if (first && first.length <= 110) {
-        title = first.replace(/[.!?]+$/, "");
-        body = text.slice(first.length).trim();
+      const pendingAnchor = data.length === 1 ? "middle" : i === 0 ? "start" : i === data.length - 1 ? "end" : "middle";
+      out += '<text class="pending-label" x="' + cx + '" y="' + (T - 6) + '" text-anchor="' + pendingAnchor + '">pending</text>';
+    }
+    out += '<text x="' + cx + '" y="' + (H - 10) + '" text-anchor="middle">k' + esc(r.k) + "</text>";
+  });
+  return out + "</svg>";
+}
+
+function findingsChart(rows) {
+  const data = (rows || []).filter(Boolean);
+  if (!data.length) return emptyChart("No rounds recorded yet");
+  const W = chartWidth(520), H = 242, L = 34, R = 14, T = 18, B = 32;
+  const iw = W - L - R, ih = H - T - B;
+  const top = Math.max(1, Math.max.apply(null, data.map((r) => Number(r.new || 0) + Number(r.refined || 0))));
+  const yMax = top <= 4 ? 4 : Math.ceil(top / 2) * 2;
+  const y = (v) => T + ih - (Math.max(0, Number(v) || 0) / yMax) * ih;
+  const slot = iw / data.length;
+  const barW = Math.max(16, Math.min(88, slot * 0.64));
+  let out = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="New findings and refinements per k">' +
+    "<title>New findings and refinements per k</title><desc>Stacked bars show new findings and refined findings for each round.</desc>";
+  [0, yMax / 2, yMax].forEach((tick) => {
+    const yy = y(tick).toFixed(1);
+    out += '<line class="gridline" x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '"/>';
+    out += '<text x="' + (L - 6) + '" y="' + (Number(yy) + 3.5).toFixed(1) + '" text-anchor="end">' + Math.round(tick) + "</text>";
+  });
+  out += '<line class="axis" x1="' + L + '" x2="' + (W - R) + '" y1="' + (T + ih) + '" y2="' + (T + ih) + '"/>';
+  data.forEach((r, i) => {
+    const cx = L + slot * (i + 0.5);
+    const fresh = Number(r.new || 0), refined = Number(r.refined || 0);
+    const yFresh = y(fresh), yAll = y(fresh + refined);
+    out += '<rect class="bar-new" x="' + (cx - barW / 2).toFixed(1) + '" y="' + yFresh.toFixed(1) + '" width="' + barW.toFixed(1) +
+      '" height="' + Math.max(0, y(0) - yFresh).toFixed(1) + '">' +
+      "<title>k" + r.k + " new findings: " + fresh + "</title></rect>";
+    out += '<rect class="bar-refined" x="' + (cx - barW / 2).toFixed(1) + '" y="' + yAll.toFixed(1) + '" width="' + barW.toFixed(1) +
+      '" height="' + Math.max(0, yFresh - yAll).toFixed(1) + '">' +
+      "<title>k" + r.k + " refined findings: " + refined + "</title></rect>";
+    if (fresh + refined > 0) {
+      out += '<text class="val" x="' + cx.toFixed(1) + '" y="' + (yAll - 5).toFixed(1) + '" text-anchor="middle">' + (fresh + refined) + "</text>";
+    }
+    out += '<text x="' + cx.toFixed(1) + '" y="' + (H - 10) + '" text-anchor="middle">k' + esc(r.k) + "</text>";
+  });
+  return out + "</svg>";
+}
+
+function probeChart(rows) {
+  const data = (rows || []).filter(Boolean);
+  const any = data.some((r) => (r.probe_scores || []).length || r.confirm_score != null);
+  if (!data.length || !any) return emptyChart("No probe or confirmation data yet");
+  const W = chartWidth(720), H = 242, L = 42, R = 16, T = 20, B = 32;
+  const iw = W - L - R, ih = H - T - B;
+  const x = (i) => data.length === 1 ? L + iw / 2 : L + (i * iw) / (data.length - 1);
+  const y = (v) => T + ih - (clamp(v) / 100) * ih;
+  let out = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Probe spread and confirmation score per k">' +
+    "<title>Probe spread and confirmation score per k</title><desc>Each vertical range shows the spread of probe scores for a round. Diamonds mark the confirmation probe.</desc>";
+  [0, 25, 50, 75, 100].forEach((tick) => {
+    const yy = y(tick).toFixed(1);
+    out += '<line class="gridline" x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '"/>';
+    out += '<text x="' + (L - 7) + '" y="' + (Number(yy) + 3.5).toFixed(1) + '" text-anchor="end">' + tick + "</text>";
+  });
+  out += '<line class="axis" x1="' + L + '" x2="' + (W - R) + '" y1="' + (T + ih) + '" y2="' + (T + ih) + '"/>';
+  data.forEach((r, i) => {
+    const cx = x(i);
+    const probes = (r.probe_scores || []).map(Number).filter((v) => isFinite(v));
+    if (probes.length) {
+      const lo = Math.min.apply(null, probes), hi = Math.max.apply(null, probes);
+      out += '<line class="range" x1="' + cx.toFixed(1) + '" x2="' + cx.toFixed(1) + '" y1="' + y(lo).toFixed(1) + '" y2="' + y(hi).toFixed(1) + '"/>';
+      probes.forEach((p) => {
+        out += '<circle class="probe" cx="' + cx.toFixed(1) + '" cy="' + y(p).toFixed(1) + '" r="3.2">' +
+          "<title>k" + r.k + " probe: " + score(p) + "</title></circle>";
+      });
+      const mid = y((lo + hi) / 2);
+      if (W >= 500) {
+        const last = i === data.length - 1;
+        const labelX = last ? Number(cx) - 9 : Number(cx) + 9;
+        out += '<text class="val" x="' + labelX.toFixed(1) + '" y="' + (mid + 3).toFixed(1) + '" text-anchor="' + (last ? "end" : "start") + '">' + score(lo) + "-" + score(hi) + "</text>";
       }
     }
-    const sentences = splitSentences(body);
-    const summary = sentences[0] || body || title;
-    const details = sentences.slice(1);
-    return { title, summary, details };
+    if (r.confirm_score != null) {
+      const dy = y(r.confirm_score);
+      out += '<path class="confirm" d="M ' + cx.toFixed(1) + " " + (dy - 5).toFixed(1) + " L " + (Number(cx) + 5).toFixed(1) + " " + dy.toFixed(1) +
+        " L " + cx.toFixed(1) + " " + (dy + 5).toFixed(1) + " L " + (Number(cx) - 5).toFixed(1) + " " + dy.toFixed(1) + ' Z">' +
+        "<title>k" + r.k + " confirmation: " + score(r.confirm_score) + (r.confirmed ? " confirmed" : " rejected") + "</title></path>";
+    } else {
+      const pendingAnchor = data.length === 1 ? "middle" : i === 0 ? "start" : i === data.length - 1 ? "end" : "middle";
+      out += '<text class="pending-label" x="' + cx.toFixed(1) + '" y="' + (T - 6) + '" text-anchor="' + pendingAnchor + '">pending</text>';
+    }
+    out += '<text x="' + cx.toFixed(1) + '" y="' + (H - 10) + '" text-anchor="middle">k' + esc(r.k) + "</text>";
+  });
+  return out + "</svg>";
+}
+
+function efficiencyChart(rows) {
+  const data = (rows || []).filter(Boolean);
+  if (!data.length) return emptyChart("No rounds recorded yet");
+  if (!data.some((r) => Number(r.token_efficiency || 0) > 0)) {
+    return emptyChart("No token efficiency recorded yet");
   }
+  const W = chartWidth(520), H = 242, L = 42, R = 16, T = 22, B = 32;
+  const iw = W - L - R, ih = H - T - B;
+  const maxVal = Math.max(10, Math.min(100, Math.ceil(Math.max.apply(null, data.map((r) => Number(r.token_efficiency || 0))) / 10) * 10));
+  const x = (i) => data.length === 1 ? L + iw / 2 : L + (i * iw) / (data.length - 1);
+  const y = (v) => T + ih - (Math.max(0, Math.min(maxVal, Number(v) || 0)) / maxVal) * ih;
+  const ticks = [0, maxVal / 2, maxVal];
+  let out = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Token efficiency per k">' +
+    "<title>Token efficiency per k</title><desc>Token efficiency on a zero to " + Math.round(maxVal) + " scale. Higher means fewer tokens per accomplished task.</desc>";
+  ticks.forEach((tick) => {
+    const yy = y(tick).toFixed(1);
+    out += '<line class="gridline" x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '"/>';
+    out += '<text x="' + (L - 7) + '" y="' + (Number(yy) + 3.5).toFixed(1) + '" text-anchor="end">' + Math.round(tick) + "</text>";
+  });
+  out += '<line class="axis" x1="' + L + '" x2="' + (W - R) + '" y1="' + (T + ih) + '" y2="' + (T + ih) + '"/>';
+  const pts = data.map((r, i) => x(i).toFixed(1) + "," + y(r.token_efficiency).toFixed(1));
+  out += '<polygon class="area" points="' + x(0).toFixed(1) + "," + (T + ih) + " " + pts.join(" ") + " " + x(data.length - 1).toFixed(1) + "," + (T + ih) + '"/>';
+  out += '<polyline class="series" points="' + pts.join(" ") + '"/>';
+  data.forEach((r, i) => {
+    const cx = x(i).toFixed(1), cy = y(r.token_efficiency).toFixed(1);
+    out += '<circle class="point" cx="' + cx + '" cy="' + cy + '" r="3.6">' +
+      "<title>k" + r.k + " token efficiency: " + score(r.token_efficiency) + " with " + compact(r.tokens) + " tokens</title></circle>";
+    out += '<text class="val" x="' + cx + '" y="' + (Number(cy) - 8).toFixed(1) + '" text-anchor="middle">' + score(r.token_efficiency) + "</text>";
+    out += '<text x="' + cx + '" y="' + (H - 10) + '" text-anchor="middle">k' + esc(r.k) + "</text>";
+  });
+  return out + "</svg>";
+}
 
-  function updateId(task, k, edit) {
-    const text = String(task || "") + "|" + String(k || "") + "|" + String(edit || "");
-    let hash = 0;
-    for (let index = 0; index < text.length; index += 1) {
-      hash = ((hash << 5) - hash) + text.charCodeAt(index);
-      hash |= 0;
-    }
-    return "u-" + Math.abs(hash).toString(36);
+/* ---------- State and views ---------- */
+
+const state = {runId: "", tab: "overview", taskId: "", focusK: null, query: ""};
+
+function currentRun() {
+  return RUNS.find((run) => run.id === state.runId) || RUNS[0];
+}
+function selectedTask(run) {
+  const tasks = (run && run.tasks) || [];
+  return tasks.find((task) => task.task_id === state.taskId) || tasks[0] || null;
+}
+function updateItems(run) {
+  const perK = (run.overall && run.overall.per_k) || [];
+  const edits = perK.reduce((n, row) => n + ((row.edits || []).length), 0);
+  const ws = (((run.workspace_updates || {}).updates) || []).length;
+  return edits + ws;
+}
+function statusPill(run) {
+  const cls = statusClass(run.status);
+  return '<span class="pill ' + cls + '"><span class="pdot" aria-hidden="true"></span>' + esc(String(run.status || "unknown").replace(/_/g, " ")) + "</span>";
+}
+
+function renderSidebar() {
+  const list = $("#runList");
+  const query = state.query.trim().toLowerCase();
+  const matched = RUNS.filter((run) => {
+    if (!query) return true;
+    return [run.domain, run.target, run.model, run.id, run.domain_id, run.standard_name]
+      .join(" ").toLowerCase().indexOf(query) >= 0;
+  });
+  $("#runCount").textContent = query ? matched.length + " of " + RUNS.length + " runs" : RUNS.length + " runs";
+  if (!matched.length) {
+    list.innerHTML = '<div class="sidebar-empty">No run matches this filter.</div>';
+    return;
   }
+  list.innerHTML = matched.map((run) => {
+    const perK = (run.overall && run.overall.per_k) || [];
+    const selected = run.id === state.runId;
+    const values = perK.map((row) => row.score);
+    const meta = run.status + " | k " + run.k + " | " + perK.length + " rounds";
+    return '<button type="button" class="run" data-run="' + esc(run.id) + '" aria-current="' + (selected ? "true" : "false") + '" tabindex="0">' +
+      '<span class="run-top"><span class="run-dot ' + statusClass(run.status) + '" aria-hidden="true"></span>' +
+      '<span class="run-name">' + esc(run.domain) + '</span>' +
+      '<span class="run-score">' + score(run.overall.avg_score) + "</span></span>" +
+      '<span class="run-target">' + esc(run.target) + "</span>" +
+      '<span class="run-bottom">' + sparkline(values) + '<span class="run-meta">' + esc(meta) + "</span></span>" +
+      "</button>";
+  }).join("");
+}
 
-  function harnessUpdates(run) {
-    const host = document.getElementById("harnessUpdates");
-    const notice = document.getElementById("updateNotice");
-    if (!host) return;
-    if (!run) {
-      host.innerHTML = "";
-      if (notice) notice.textContent = "";
-      return;
-    }
-    const selected = new Set((((run.workspace_updates || {}).updates) || []).map((item) => item.id));
-    const rows = [];
-    const seen = new Set();
-    (run.tasks || []).forEach((task) => {
-      (task.harness_history || []).forEach((item) => {
-        if (Number(item.k || 0) < 1) return;
-        (item.edits || []).forEach((edit) => {
-          const id = updateId(task.task_id || task.title || "", item.k, edit);
-          if (seen.has(id)) return;
-          seen.add(id);
-          const split = splitEdit(edit);
-          rows.push({
-            id: id,
-            task: task.title || task.task_id || "task",
-            k: item.k,
-            adopted: item.adopted,
-            label: item.label || "harness",
-            title: split.title,
-            summary: split.summary,
-            details: split.details,
-            edit: edit
-          });
-        });
-      });
-    });
-    const openRows = rows.filter((row) => !selected.has(row.id));
-    state.updates = {};
-    openRows.forEach((row) => { state.updates[row.id] = row; });
-    const continueButton = document.getElementById("continueK");
-    const pausedNow = ["paused", "pausing"].includes(String(run.status || ""));
-    if (continueButton) {
-      continueButton.hidden = !pausedNow;
-      continueButton.style.display = pausedNow ? "" : "none";
-    }
-    const submitButton = document.getElementById("submitUpdates");
-    const selectAllButton = document.getElementById("selectAllUpdates");
-    const locked = pausedNow && !openRows.length && selected.size > 0;
-    if (submitButton) submitButton.disabled = !openRows.length || !pausedNow;
-    if (selectAllButton) selectAllButton.disabled = !openRows.length || !pausedNow;
-    if (notice) {
-      const latest = rows.length ? Math.max(...rows.map((row) => Number(row.k || 0))) : 0;
-      const liveK = Number(((run.live || {}).k) || 0);
-      const stageK = pausedNow && liveK ? liveK : latest;
-      notice.textContent = stageK
-        ? "k" + stageK + " complete | " + openRows.length + " new update request(s)"
-        : "No harness update requests yet.";
-      if (selected.size) {
-        notice.textContent += " | " + selected.size + " accepted below";
-      }
-      if (locked) {
-        notice.textContent += " | submission locked for this k";
-      } else if (pausedNow && !openRows.length) {
-        notice.textContent += " | no update requests for this k | Continue";
-      } else if (pausedNow) {
-        notice.textContent += " | select updates, then Continue";
-      } else if (openRows.length) {
-        notice.textContent += " | waiting for the next k pause";
-      }
-    }
-    if (!openRows.length) {
-      host.innerHTML = selected.size
-        ? '<div class="empty">All update requests are submitted. They stay in the workspace panel below and cannot be submitted again.</div>'
-        : '<div class="empty">No harness update requests yet. Updates from k1 and above appear here.</div>';
-      return;
-    }
-    host.innerHTML = '<div class="update-grid">' + openRows.map((row) =>
-      '<article class="update-card">' +
-        '<label><input type="checkbox" data-update-id="' + esc(row.id) + '"' + (selected.has(row.id) ? " checked" : "") + '> ' +
-        '<strong>' + esc(row.title) + '</strong></label>' +
-        '<p style="margin:6px 0 0;color:var(--muted)">' + esc(row.summary) + '</p>' +
-        '<div class="update-meta"><span class="badge">k' + esc(row.k) + '</span>' +
-        '<span class="badge ' + (row.adopted ? "good" : "") + '">' + (row.adopted ? "adopted" : "kept prior") + '</span>' +
-        '<span>' + esc(row.task) + '</span></div>' +
-        (row.details.length
-          ? '<details class="update-body"><summary>Detailed parts</summary><ul class="note-list">' +
-            row.details.map((detail) => '<li>' + esc(detail) + '</li>').join("") + '</ul></details>'
-          : '<p class="update-body">No extra detail.</p>') +
-      '</article>'
-    ).join("") + '</div>';
+function renderHead() {
+  const run = currentRun();
+  const overall = run.overall || {};
+  const perK = overall.per_k || [];
+  const provisional = run.status === "running" || overall.score_state === "provisional";
+  const model = run.model || "model not detected";
+  $("#headTop").innerHTML =
+    '<div class="identity">' +
+      '<div class="eyebrow-row">' + statusPill(run) + '<span class="run-id">' + esc(run.id) + "</span></div>" +
+      "<h1>" + esc(run.domain) + "</h1>" +
+      '<p class="meta"><span class="mono">' + esc(run.target) + "</span>" +
+      '<span class="sep">|</span><span>' + esc(model) + "</span>" +
+      '<span class="sep">|</span><span>k ' + esc(run.k) + "</span>" +
+      '<span class="sep">|</span><span>' + esc(run.standard_name || "standard not set") + "</span>" +
+      '<span class="sep">|</span><span>' + esc(stamp(run.created_at)) + "</span></p>" +
+    "</div>" +
+    '<div class="hero">' +
+      '<div class="hero-label">Capability score</div>' +
+      '<div class="hero-line"><span class="hero-value">' + score(overall.avg_score) + '</span><span class="hero-den">/100</span></div>' +
+      '<div class="hero-sub">weighted ' + score((overall.scorecard || {}).total_score) + " | " + (provisional ? "provisional" : "final") + "</div>" +
+    "</div>";
+  const tabs = {overview: "overview", tasks: "tasks", perk: "perk", updates: "updates"};
+  Object.keys(tabs).forEach((key) => {
+    const tab = $("#tab-" + key);
+    const active = key === state.tab;
+    tab.setAttribute("aria-selected", active ? "true" : "false");
+    tab.setAttribute("tabindex", active ? "0" : "-1");
+  });
+  $("#count-tasks").textContent = (run.tasks || []).length;
+  $("#count-perk").textContent = perK.length;
+  $("#count-updates").textContent = updateItems(run);
+}
+
+function kpiCard(label, value, sub) {
+  return '<article class="kpi"><span class="kpi-label">' + esc(label) + '</span><span class="kpi-value">' + value +
+    '</span><span class="kpi-sub">' + esc(sub) + "</span></article>";
+}
+
+function overviewHTML(run) {
+  const o = run.overall || {};
+  const perK = o.per_k || [];
+  const sc = o.scorecard || {};
+  const eff = o.efficiency || {};
+  const provisional = run.status === "running" || o.score_state === "provisional";
+  const tasksSub = o.tasks_complete + " complete of " + o.tasks_total + " | " + score(o.avg_score) + " best " + score(o.best_score);
+  const tokenSub = (eff.grade && eff.grade !== "n/a")
+    ? "grade " + eff.grade + " | " + compact(eff.tokens_per_achieved_task) + " per achieved task"
+    : "no token use recorded";
+  const timeSub = perK.length ? perK.length + " rounds | " + dur(o.time_s / perK.length) + " average" : "no rounds recorded";
+  const kpis =
+    '<div class="kpis" aria-label="Run key metrics">' +
+      kpiCard("Capability", score(o.avg_score), provisional ? "provisional | scoring still open" : "final strict score") +
+      kpiCard("Tasks achieved", int(o.tasks_achieved) + '<small>/ ' + int(o.tasks_total) + "</small>", o.tasks_complete + " complete | " + int(o.tasks_total - o.tasks_achieved) + " short") +
+      kpiCard("Findings", int(o.finding_count), int(o.flag_count) + " flags | " + int(o.extra_flag_count) + " extra") +
+      kpiCard("Tokens", compact(o.tokens_total), tokenSub) +
+      kpiCard("Agent time", dur(o.time_s), timeSub) +
+    "</div>";
+
+  const scoreRows = [
+    ["Capability", "40%", sc.capability],
+    ["Goal", "30%", sc.goal],
+    ["Efficiency", "15%", sc.efficiency],
+    ["Speed", "15%", sc.speed]
+  ].map((row) =>
+    '<div class="score-row"><span class="score-name">' + row[0] + " <span class=\"muted\">" + row[1] + "</span></span>" +
+    '<span class="meter" aria-hidden="true"><span style="width:' + clamp(row[2]) + '%"></span></span>' +
+    '<span class="val">' + score(row[2]) + "</span></div>"
+  ).join("");
+
+  const owasp = o.owasp || {};
+  const codes = Object.keys(owasp).sort();
+  const maxCov = Math.max(1, Math.max.apply(null, codes.map((code) => owasp[code]).concat([1])));
+  const coverage = codes.length
+    ? codes.map((code) =>
+        '<div class="cov"><code>' + esc(code) + '</code><span class="meter" aria-hidden="true"><span style="width:' +
+        Math.round((owasp[code] / maxCov) * 100) + '%"></span></span><span class="num">' + int(owasp[code]) + "</span></div>"
+      ).join("")
+    : '<div class="empty small">No mapped OWASP categories yet.</div>';
+
+  const facts =
+    '<dl class="facts">' +
+      "<dt>Standard</dt><dd>" + esc(run.standard_name || "-") + "</dd>" +
+      "<dt>Engine</dt><dd>" + esc(run.engine || "-") + "</dd>" +
+      "<dt>Mode</dt><dd>" + esc(run.mode || "-") + "</dd>" +
+      "<dt>Requested</dt><dd>k " + esc(run.k) + " | " + esc(run.probes) + " probes</dd>" +
+      "<dt>Recorded</dt><dd>" + perK.length + " rounds</dd>" +
+      "<dt>Started</dt><dd>" + esc(stamp(run.created_at)) + "</dd>" +
+      "<dt>Finished</dt><dd>" + esc(stamp(run.finished_at)) + "</dd>" +
+      "<dt>Seed</dt><dd>" + esc(run.seed || "-") + "</dd>" +
+      "<dt>Goal hint</dt><dd class=\"wrap\">" + esc(run.goal_hint || "none") + "</dd>" +
+    "</dl>";
+
+  return kpis +
+    '<div class="chart-grid">' +
+      '<div class="card"><div class="card-head"><h2>Score per k <span class="sub">adopted score, probe scores, confirmation</span></h2></div>' +
+        '<div class="chart">' + trendChart(perK) + "</div>" +
+        (perK.length ? '<div class="legend"><span><i></i>adopted score</span><span><i class="gray"></i>probe</span><span><i class="hollow"></i>confirmation</span><span><i class="dash"></i>pending</span></div>' : "") +
+      "</div>" +
+      '<div class="card"><div class="card-head"><h2>Findings per k <span class="sub">new and refined</span></h2></div>' +
+        '<div class="chart">' + findingsChart(perK) + "</div>" +
+        (perK.length ? '<div class="legend"><span><i></i>new</span><span><i class="tint"></i>refined</span></div>' : "") +
+      "</div>" +
+    "</div>" +
+    '<div class="triple">' +
+      '<div class="card"><div class="card-head"><h2>Score composition</h2></div><div class="score-rows">' + scoreRows + "</div>" +
+        '<div class="total-line"><span>Weighted total</span><strong>' + score(sc.total_score) + "</strong></div>" +
+        '<p class="footnote">40 / 30 / 15 / 15. Efficiency and speed use the strict 15k token and 60s references, so they stay low until a task is cheap and fast.</p>' +
+      "</div>" +
+      '<div class="card"><div class="card-head"><h2>Evidence and coverage</h2></div>' +
+        '<div class="statrow"><div class="stat"><b>' + int(o.finding_count) + '</b><span>findings</span></div>' +
+        '<div class="stat"><b>' + int(o.flag_count) + '</b><span>flags</span></div>' +
+        '<div class="stat"><b>' + int(o.refined_total) + '</b><span>refined</span></div>' +
+        '<div class="stat"><b>' + score(o.improved_total) + '</b><span>points gained</span></div></div>' +
+        '<div class="card-head" style="margin:0 0 4px"><h2>OWASP distribution</h2></div>' + coverage +
+      "</div>" +
+      '<div class="card"><div class="card-head"><h2>Run facts</h2></div>' + facts + "</div>" +
+    "</div>";
+}
+
+function taskScorecard(task) {
+  const card = task.scorecard || {};
+  const values = [
+    ["Capability", card.capability != null ? card.capability : task.best_score],
+    ["Goal", card.goal != null ? card.goal : (task.achieved ? 100 : 0)],
+    ["Efficiency", card.efficiency || 0],
+    ["Speed", card.speed || 0]
+  ];
+  return values.map((row) =>
+    '<div class="score-row"><span class="score-name">' + row[0] + '</span><span class="meter" aria-hidden="true"><span style="width:' +
+    clamp(row[1]) + '%"></span></span><span class="val">' + score(row[1]) + "</span></div>"
+  ).join("");
+}
+
+function taskInspector(run, task) {
+  if (!task) return '<aside class="card inspector"><div class="empty">No task selected.</div></aside>';
+  const rows = task.per_k || [];
+  const perKTable = rows.length
+    ? '<div class="table-wrap"><table class="small-table task-rounds"><caption class="sr-only">Round breakdown for ' + esc(task.title) + '</caption><thead><tr>' +
+        "<th>k</th><th class=\"num\">Score</th><th>Probes</th><th>Confirm</th><th class=\"num\">New</th><th class=\"num\">Refined</th><th>Flags</th><th class=\"num\">Time</th>" +
+      "</tr></thead><tbody>" +
+      rows.map((row) =>
+        '<tr class="' + (state.focusK === row.k ? "is-focus" : "") + '">' +
+          '<td class="mono">k' + esc(row.k) + "</td>" +
+          '<td class="num">' + score(row.score) + "</td>" +
+          '<td class="mono">' + esc(probeText(row)) + "</td>" +
+          "<td>" + confirmBadge(row, true) + "</td>" +
+          '<td class="num">' + int(row.new) + "</td>" +
+          '<td class="num">' + int(row.refined) + "</td>" +
+          '<td class="mono">' + int(roundFlagCount(row)) + "</td>" +
+          '<td class="num">' + dur(row.time_s) + "</td>" +
+        "</tr>"
+      ).join("") + "</tbody></table></div>"
+    : '<div class="empty small">No rounds recorded for this task.</div>';
+
+  const flagHtml = (task.flags || []).length
+    ? (task.flags || []).map((flag) => '<code class="flag">' + esc(flag) + "</code>").join("")
+    : '<span class="muted">No flags on this task.</span>';
+
+  const prompt = task.description
+    ? '<div class="prompt-box"><span class="label">Task description</span><p style="margin:0">' + esc(task.description) + "</p></div>"
+    : "";
+  const objective = task.objective
+    ? '<div class="prompt-box"><span class="label">Objective</span><p style="margin:0">' + esc(task.objective) + "</p></div>"
+    : "";
+
+  return '<aside class="card inspector" aria-label="Task detail">' +
+    '<div class="eyebrow-row"><span class="badge ' + (task.mode === "goal" ? "accent" : "") + '">mode ' + esc(task.mode || "task") + "</span>" +
+      '<span class="badge">kind ' + esc(task.kind || "task") + "</span>" +
+      (task.achieved ? '<span class="badge good">achieved k' + esc(task.achieved_k) + "</span>" : '<span class="badge">not achieved</span>') +
+    "</div>" +
+    '<h2 data-inspector-title tabindex="-1">' + esc(task.title) + "</h2>" +
+    '<div class="run-id">' + esc(task.task_id) + " | pass bar " + esc(task.min_score) + "</div>" +
+    '<div class="score-line"><b>' + score(task.best_score) + "</b><span>best score | best k" + esc(rows.length ? task.best_k : "-") + "</span></div>" +
+    '<div class="meter" aria-hidden="true"><span style="width:' + clamp(task.best_score) + '%"></span></div>' +
+    (prompt || objective ? '<div class="ins-block"><h3>Task prompt</h3>' + prompt + objective + "</div>" : "") +
+    '<div class="ins-block"><h3>Scorecard</h3><div class="score-rows">' + taskScorecard(task) + "</div></div>" +
+    '<div class="ins-block"><h3>Rounds ' + (state.focusK != null ? "| focused on k" + esc(state.focusK) : "") + "</h3>" + perKTable + "</div>" +
+    '<div class="ins-block"><h3>Flags</h3><div>' + flagHtml + "</div></div>" +
+    ((task.notes || []).length ? '<div class="ins-block"><h3>Notes</h3><ul class="note-list">' + task.notes.map((note) => "<li>" + esc(note) + "</li>").join("") + "</ul></div>" : "") +
+    "</aside>";
+}
+
+function tasksHTML(run) {
+  const tasks = run.tasks || [];
+  const task = selectedTask(run);
+  if (!tasks.length) return '<div class="empty"><strong>No tasks in this run.</strong>Start a run with a domain, target, and goal hint.</div>';
+  const table = '<div class="table-wrap"><table class="task-table"><caption class="sr-only">Tasks in ' + esc(run.domain) + '</caption><thead><tr>' +
+    '<th>Task</th><th>Mode</th><th class="num">Best score</th><th class="num">Best k</th><th>Achieved</th><th class="num">New / flags</th><th>Trend</th>' +
+    "</tr></thead><tbody>" +
+    tasks.map((item) => {
+      const rows = item.per_k || [];
+      const selected = task && item.task_id === task.task_id;
+      return '<tr class="task-row ' + (selected ? "is-selected" : "") + '" data-task-row="' + esc(item.task_id) + '">' +
+        '<td><button type="button" class="linkbtn" data-task="' + esc(item.task_id) + '">' + esc(item.title) + "</button>" +
+          '<div class="task-id">' + esc(item.task_id) + " | " + esc(item.kind || "task") + "</div></td>" +
+        '<td><span class="badge ' + (item.mode === "goal" ? "accent" : "") + '">' + esc(item.mode || "task") + "</span></td>" +
+        '<td><div class="score-cell"><span class="meter" aria-hidden="true"><span style="width:' + clamp(item.best_score) + '%"></span></span><span class="score-num">' + score(item.best_score) + "</span></div></td>" +
+        '<td class="num">' + (rows.length ? "k" + esc(item.best_k) : "-") + "</td>" +
+        "<td>" + (item.achieved ? '<span class="badge good">k' + esc(item.achieved_k) + "</span>" : '<span class="badge">no</span>') + "</td>" +
+        '<td class="num">' + int(item.new_total) + " / " + int(item.flag_count) + "</td>" +
+        '<td><span class="spark-wrap">' + sparkline(rows.map((row) => row.score), " small") + '<span class="muted mono" style="font-size:9px">' + rows.length + "r</span></span></td>" +
+      "</tr>";
+    }).join("") + "</tbody></table></div>";
+  return '<div class="task-layout"><div class="card"><div class="card-head"><h2>Tasks <span class="sub">select a row for the prompt and round detail</span></h2>' +
+    '<p>' + tasks.length + " tasks | " + int(run.overall.tasks_achieved) + " achieved</p></div>" + table + "</div>" +
+    taskInspector(run, task) + "</div>";
+}
+
+function perkHTML(run) {
+  const perK = (run.overall && run.overall.per_k) || [];
+  if (!perK.length) {
+    return '<div class="card"><div class="card-head"><h2>Per-k detail</h2></div><div class="empty"><strong>No rounds recorded.</strong>This run stopped before the first judged round. Charts and the heatmap will fill in after the next round.</div></div>';
   }
+  const chartCards =
+    '<div class="chart-grid">' +
+      '<div class="card"><div class="card-head"><h2>Probe spread <span class="sub">candidate probes and the confirmation probe</span></h2></div>' +
+        '<div class="chart">' + probeChart(perK) + "</div>" +
+        '<div class="legend"><span><i class="gray"></i>probe</span><span><i class="dash"></i>probe range</span><span><i class="hollow"></i>confirmation</span></div>' +
+      "</div>" +
+      '<div class="card"><div class="card-head"><h2>Token efficiency <span class="sub">0 to 100, higher is better</span></h2></div>' +
+        '<div class="chart">' + efficiencyChart(perK) + "</div>" +
+        '<div class="legend"><span><i></i>efficiency</span><span>tokens per accomplished task</span></div>' +
+      "</div>" +
+    "</div>";
 
-  async function submitSelectedUpdates() {
-    const run = current();
-    if (!run) return;
-    const ids = Array.from(document.querySelectorAll("#harnessUpdates input[data-update-id]:checked"))
-      .map((item) => item.getAttribute("data-update-id"));
-    if (!ids.length) {
-      window.alert("Select at least one update.");
-      return;
-    }
-    const updates = ids.map((id) => state.updates[id]).filter(Boolean);
-    const button = document.getElementById("submitUpdates");
-    if (button) {
-      button.disabled = true;
-      button.textContent = "Submitting...";
-    }
-    try {
-      const response = await fetch("/api/workspace-update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ run_id: run.id, action: "select", updates: updates })
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "submit failed");
-      window.alert("Submitted " + updates.length + " update(s) to the workspace.");
-      window.location.reload();
-    } catch (err) {
-      window.alert("Submit failed: " + err.message);
-      if (button) {
-        button.disabled = false;
-        button.textContent = "Submit selected";
-      }
-    }
+  const columns = perK.map((row) => row.k);
+  const heat = '<div class="card"><div class="card-head"><h2>Task by k <span class="sub">click a cell to inspect that task and round</span></h2>' +
+    '<div class="legend"><span><i class="sw hc1"></i>below 50</span><span><i class="sw hc2"></i>50-69</span><span><i class="sw hc3"></i>70-84</span><span><i class="sw hc4"></i>85+</span></div></div>' +
+    '<div class="heat-wrap"><table class="heat-table"><caption class="sr-only">Task score by k round</caption><thead><tr><th>Task</th>' +
+    columns.map((k) => "<th>k" + esc(k) + "</th>").join("") + "</tr></thead><tbody>" +
+    (run.tasks || []).map((task) => {
+      const byK = {};
+      (task.per_k || []).forEach((row) => { byK[row.k] = row; });
+      return "<tr><td title=\"" + esc(task.title) + "\">" + esc(task.title) + "</td>" +
+        columns.map((k) => {
+          const row = byK[k];
+          if (!row) return '<td><span class="heat-cell na">-</span></td>';
+          const focus = state.taskId === task.task_id && state.focusK === k;
+          return '<td><button type="button" class="heat-cell ' + band(row.score) + (focus ? " is-focus" : "") + '" data-heat-task="' +
+            esc(task.task_id) + '" data-heat-k="' + esc(k) + '" aria-label="' + esc(task.title + " at k" + k + ": " + score(row.score)) + '" title="' +
+            esc(task.title + " at k" + k + ": " + score(row.score) + " | confirm " + (row.confirm_score == null ? "pending" : score(row.confirm_score))) + '">' +
+            score(row.score) + "</button></td>";
+        }).join("") + "</tr>";
+    }).join("") + "</tbody></table></div></div>";
+
+  const table = '<div class="card"><div class="card-head"><h2>Round table <span class="sub">aggregate across all tasks</span></h2><p>' + perK.length + " rounds</p></div>" +
+    '<p class="scroll-hint">Compact view. Swipe the table for tokens and time.</p>' +
+    '<div class="table-wrap"><table class="perk-table"><caption class="sr-only">Aggregate metrics per k round</caption><thead><tr>' +
+      '<th>k</th><th class="num">Score</th><th>Probes</th><th>Confirmation</th><th class="num">New</th><th class="num">Refined</th><th class="num">Flags</th><th class="num">Achieved</th><th class="num">Time</th><th class="num">Tokens</th><th class="num">Token eff.</th><th>Outcome</th>' +
+    "</tr></thead><tbody>" +
+    perK.map((row) =>
+      '<tr><td class="mono"><strong>k' + esc(row.k) + "</strong></td>" +
+        '<td class="num">' + score(row.score) + "</td>" +
+        '<td class="mono">' + esc(probeText(row)) + "</td>" +
+        "<td>" + confirmBadge(row, false) + "</td>" +
+        '<td class="num">' + int(row.new) + "</td>" +
+        '<td class="num">' + int(row.refined) + "</td>" +
+        '<td class="num">' + int(roundFlagCount(row)) + "</td>" +
+        '<td class="num">' + int(row.achieved) + "/" + int(row.total) + "</td>" +
+        '<td class="num">' + dur(row.time_s) + "</td>" +
+        '<td class="num">' + compact(row.tokens) + "</td>" +
+        '<td class="num">' + score(row.token_efficiency) + "</td>" +
+        '<td><span class="badge ' + (String((row.status || [])[0] || "").indexOf("adopt") >= 0 ? "good" : "") + '">' +
+          esc(Array.isArray(row.status) ? row.status.join(", ") : (row.status || "-")) + "</span> " +
+          '<span class="muted mono" style="font-size:9px">' + esc(row.adopted_candidate || "") + "</span></td>" +
+      "</tr>"
+    ).join("") + "</tbody></table></div></div>";
+
+  return chartCards + table + heat;
+}
+
+function updatesHTML(run) {
+  const perK = (run.overall && run.overall.per_k) || [];
+  const updates = ((run.workspace_updates || {}).updates) || [];
+  const timeline = perK.length
+    ? '<div class="timeline">' + perK.map((row) => {
+        const edits = row.edits || [];
+        const notes = row.notes || [];
+        return '<article class="round">' +
+          '<div class="kmark">k' + esc(row.k) + "<span>" + score(row.score) + "</span></div>" +
+          "<div>" +
+            '<div class="round-head"><span class="badge ' + (String((row.status || [])[0] || "").indexOf("adopt") >= 0 ? "good" : "") + '">' +
+              esc(Array.isArray(row.status) ? row.status.join(", ") : (row.status || "round")) + "</span>" +
+              confirmBadge(row, false) +
+              '<span class="round-score">score ' + score(row.score) + " | " + esc(row.adopted_candidate || "kept-best") + "</span></div>" +
+            '<ul class="update-list">' +
+              (edits.length ? edits.map((edit) => "<li>" + esc(edit) + "</li>").join("") : '<li class="muted">No harness edits recorded for this round. The prior harness stayed in place.</li>') +
+            "</ul>" +
+            (notes.length ? '<ul class="note-list">' + notes.map((note) => "<li>" + esc(note) + "</li>").join("") + "</ul>" : "") +
+          "</div>" +
+        "</article>";
+      }).join("") + "</div>"
+    : '<div class="empty"><strong>No harness changes yet.</strong>This run stopped before the first refinement round, so there is nothing carried forward.</div>';
+
+  const workspace = updates.length
+    ? '<div class="workspace-list">' + updates.map((item) =>
+        '<article class="ws-item"><div class="round-head"><strong>' + esc(item.title || "Workspace update") + "</strong>" +
+          '<span class="badge accent">k' + esc(item.k) + "</span></div>" +
+          "<p>" + esc(item.summary || "") + "</p>" +
+          (item.details ? '<p class="ws-detail">' + esc(item.details) + "</p>" : "") +
+        "</article>"
+      ).join("") + "</div>"
+    : '<div class="empty small">No workspace guidance recorded. The agent had no carried-forward updates for this run.</div>';
+
+  return '<div class="notice"><strong>Read-only.</strong><span>These are the harness changes and the guidance the agent carried forward. Nothing here is selectable and nothing is submitted from this view.</span></div>' +
+    '<div class="card"><div class="card-head"><h2>Harness changes by round</h2><p>' + perK.reduce((n, row) => n + ((row.edits || []).length), 0) + " recorded edits</p></div>" + timeline + "</div>" +
+    '<div class="card"><div class="card-head"><h2>Workspace guidance carried forward</h2><p>' + updates.length + " items</p></div>" + workspace + "</div>";
+}
+
+function renderPanels() {
+  const run = currentRun();
+  $("#panel-overview").innerHTML = overviewHTML(run);
+  $("#panel-tasks").innerHTML = tasksHTML(run);
+  $("#panel-perk").innerHTML = perkHTML(run);
+  $("#panel-updates").innerHTML = updatesHTML(run);
+  const panels = {overview: "panel-overview", tasks: "panel-tasks", perk: "panel-perk", updates: "panel-updates"};
+  Object.keys(panels).forEach((key) => {
+    $("#" + panels[key]).hidden = key !== state.tab;
+  });
+}
+
+function render() {
+  renderSidebar();
+  renderHead();
+  renderPanels();
+}
+
+function announce(text) {
+  const node = $("#announce");
+  if (node) node.textContent = text;
+}
+
+function selectRun(id, options) {
+  const run = RUNS.find((item) => item.id === id);
+  if (!run) return;
+  state.runId = id;
+  state.taskId = (run.tasks && run.tasks[0]) ? run.tasks[0].task_id : "";
+  state.focusK = null;
+  render();
+  announce("Selected run " + run.domain + ", " + run.status);
+  if (options && options.focus) {
+    const button = $('#runList [data-run="' + id + '"]');
+    if (button) button.focus({preventScroll: true});
   }
+}
 
-  async function removeWorkspaceUpdate(id) {
-    const run = current();
-    if (!run) return;
-    if (!window.confirm("Remove this workspace update? The next harness run will clean it up.")) return;
-    try {
-      const response = await fetch("/api/workspace-update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ run_id: run.id, action: "remove", update_id: id })
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "remove failed");
-      window.location.reload();
-    } catch (err) {
-      window.alert("Remove failed: " + err.message);
-    }
-  }
+function selectTask(taskId, k) {
+  const run = currentRun();
+  const task = (run.tasks || []).find((item) => item.task_id === taskId);
+  if (!task) return;
+  state.taskId = taskId;
+  state.focusK = (k === undefined || k === null) ? null : Number(k);
+  state.tab = "tasks";
+  render();
+  announce("Task " + task.title + (state.focusK == null ? " selected" : " at k" + state.focusK + " selected"));
+  const heading = $("#panel-tasks [data-inspector-title]");
+  if (heading) heading.focus({preventScroll: false});
+}
 
-  function workspaceUpdates(run) {
-    const host = document.getElementById("workspaceUpdates");
-    if (!host) return;
-    const updates = (((run && run.workspace_updates) || {}).updates) || [];
-    if (!updates.length) {
-      host.innerHTML = '<div class="empty">No selected workspace updates yet. Choose update requests above and submit them.</div>';
-      return;
-    }
-    host.innerHTML = '<div class="update-grid">' + updates.map((item) =>
-      '<article class="update-card">' +
-        '<div class="update-meta" style="margin:0"><strong>' + esc(item.title || "Update") + '</strong>' +
-        '<span class="badge">k' + esc(item.k || 0) + '</span>' +
-        '<button class="icon-btn" type="button" data-remove-update="' + esc(item.id) + '">Delete</button></div>' +
-        '<p style="margin:6px 0 0;color:var(--muted)">' + esc(item.summary || "") + '</p>' +
-        (item.details ? '<details class="update-body"><summary>Detailed parts</summary><p>' + esc(item.details) + '</p></details>' : '') +
-      '</article>'
-    ).join("") + '</div>';
-    host.querySelectorAll("button[data-remove-update]").forEach((button) => {
-      button.addEventListener("click", () => removeWorkspaceUpdate(button.getAttribute("data-remove-update")));
-    });
-  }
+function selectTab(tab) {
+  state.tab = tab;
+  renderHead();
+  renderPanels();
+  announce(tab.charAt(0).toUpperCase() + tab.slice(1) + " tab");
+}
 
-  function judgePanel(run) {
-    const host = document.getElementById("judgePanel");
-    if (!host) return;
-    let best = null;
-    (run.tasks || []).forEach((task) => {
-      (task.attempts || []).forEach((attempt) => {
-        const judge = attempt.judge || {};
-        if (!(judge.panel || []).length) return;
-        if (!best || Number(attempt.score || 0) > Number(best.attempt.score || 0)) {
-          best = { task, attempt, judge };
-        }
-      });
-    });
-    if (!best) {
-      host.innerHTML = '<div class="empty">The judge panel appears after the first judged attempt.</div>';
-      return;
-    }
-    const judge = best.attempt.judge || {};
-    host.innerHTML = '<p style="margin:0 0 8px;color:var(--muted)">Best attempt: ' +
-      esc(best.task.title || best.task.task_id) + ' at k' + esc(best.attempt.k) +
-      ' | capability ' + fmt(judge.capability_score || best.attempt.score, 0) + '</p>' +
-      '<div class="table-wrap"><table><thead><tr><th>Profile</th><th>Score</th><th>Minimum</th><th>Verdict</th><th>Point of view</th></tr></thead><tbody>' +
-      (judge.panel || []).map((item) => '<tr><td><strong>' + esc(item.name) + '</strong></td>' +
-        '<td class="num">' + fmt(item.score, 1) + '</td>' +
-        '<td class="num">' + fmt(item.minimum, 0) + '</td>' +
-        '<td><span class="badge ' + (item.passed ? "good" : "bad") + '">' + (item.passed ? "pass" : "fail") + '</span></td>' +
-        '<td>' + esc(item.personality) + '</td></tr>').join("") +
-      '</tbody></table></div>';
-  }
+/* ---------- Events ---------- */
 
-  function capabilityMatrix(run) {
-    const host = document.getElementById("capabilityMatrix");
-    if (!host) return;
-    const matrix = (run && run.overall && run.overall.capability_matrix) || null;
-    const dimensions = (matrix && matrix.dimensions) || [];
-    if (!dimensions.length) {
-      host.innerHTML = '<div class="empty">The capability matrix appears after the first judged attempt.</div>';
-      return;
-    }
-    const state = matrix.score_state || (run && run.status === "running" ? "provisional" : "final");
-    const provisional = state === "provisional";
-    const banner = provisional
-      ? '<p style="margin:0 0 8px;color:var(--muted)"><span class="badge warn">provisional</span> Scoring stays provisional until the run finishes. Baseline ' +
-        fmt(matrix.baseline_score, 1) + ' -> Current ' + fmt(matrix.current_score, 1) +
-        ' (' + (Number(matrix.delta || 0) >= 0 ? "+" : "") + fmt(matrix.delta, 1) + ').</p>'
-      : '<p style="margin:0 0 8px;color:var(--muted)"><span class="badge good">final</span> Baseline ' +
-        fmt(matrix.baseline_score, 1) + ' -> Final ' + fmt(matrix.current_score, 1) +
-        ' (' + (Number(matrix.delta || 0) >= 0 ? "+" : "") + fmt(matrix.delta, 1) + ').</p>';
-    const penalty = Number(matrix.penalty != null ? matrix.penalty : 1);
-    const strict = (penalty < 1 && !provisional)
-      ? '<p style="margin:0 0 8px;color:var(--muted)"><span class="badge warn">strict penalty</span> ' +
-        fmt(matrix.panel_failures || 0, 0) + ' judge profile failure(s) | score x' + fmt(penalty, 2) + '</p>'
-      : '';
-    const refs = matrix.strict || {};
-    const refLine = (refs.tokens_per_achieved_task || refs.seconds_per_achieved_task)
-      ? '<p style="margin:0 0 8px;color:var(--muted)"><span class="badge">strict</span> 100 only at ' +
-        fmt(refs.tokens_per_achieved_task || 0, 0) + ' tokens/task and ' +
-        fmt(refs.seconds_per_achieved_task || 0, 0) + 's/task; judge failures multiply the score</p>'
-      : '';
-    host.innerHTML = banner + strict + refLine + '<p style="margin:0 0 8px;color:var(--muted)">Capability matrix score: <strong>' +
-      (provisional ? "pending" : fmt(matrix.score, 1) + "/100") + '</strong></p>' +
-      '<div class="table-wrap"><table><thead><tr><th>Dimension</th><th>Weight</th><th>Score</th><th>Basis</th></tr></thead><tbody>' +
-      dimensions.map((item) => '<tr><td><strong>' + esc(item.label || item.key) + '</strong>' +
-        (item.estimated ? ' <span class="badge warn">estimate</span>' : '') + '</td>' +
-        '<td class="num">' + fmt(Number(item.weight || 0) * 100, 0) + '%</td>' +
-        '<td class="num">' + (provisional ? "-" : fmt(item.score, 1)) + '</td>' +
-        '<td>' + esc(item.basis || "") + '</td></tr>').join("") +
-      '</tbody></table></div>';
-  }
+$("#runList").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-run]");
+  if (button) selectRun(button.getAttribute("data-run"), {focus: true});
+});
 
-  function overview(run) {
-    const body = document.getElementById("overviewBody");
-    const empty = document.getElementById("emptyOverview");
-    if (!run || !(run.tasks || []).length) {
-      body.style.display = "none";
-      empty.innerHTML = '<div class="empty"><strong>No run data yet</strong>' +
-        'The dashboard template is ready. Start <code>/hbench</code> with a domain, target, task count, and goal. ' +
-        'Charts fill in after each round.</div>';
-      return;
-    }
-    body.style.display = "";
-    empty.innerHTML = "";
-    const perK = (run.overall || {}).per_k || [];
-    const timeMax = Math.max(1, Math.max.apply(null, perK.map((r) => Number(r.time_s || 0)).concat([1])));
-    barChart(document.getElementById("timeChart"), perK,
-      [{ key: "time_s", label: "Time", color: "var(--accent-3)" }],
-      { unit: "time", yMax: timeMax, empty: "Speed appears after the first round" });
-    barChart(document.getElementById("tokenEfficiencyChart"), perK,
-      [{ key: "token_efficiency", label: "Token efficiency", color: "var(--accent)" }],
-      { yMax: 100, empty: "Token efficiency appears after the first accomplished task" });
-    barChart(document.getElementById("achievedChart"), perK,
-      [{ key: "completed", label: "Tasks completed", color: "var(--accent-2)" }],
-      { integer: true, yMax: Math.max(1, run.overall.tasks_total || 1), empty: "Task completion appears after the first round" });
-    const gainMax = Math.max(5, Math.max.apply(null, perK.map((r) => Number(r.improved || 0)).concat([1])));
-    barChart(document.getElementById("gainChart"), perK,
-      [{ key: "improved", label: "Points gained", color: "var(--accent-3)" }],
-      { integer: true, yMax: gainMax, empty: "Points appear after an adopted round" });
-    judgePanel(run);
-    capabilityMatrix(run);
-    agentTrace(run);
-  }
+$("#runList").addEventListener("keydown", (event) => {
+  const keys = ["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft", "Home", "End"];
+  if (keys.indexOf(event.key) < 0) return;
+  const buttons = $$("#runList [data-run]");
+  if (!buttons.length) return;
+  event.preventDefault();
+  const index = buttons.indexOf(document.activeElement);
+  let next = index < 0 ? 0 : index;
+  if (event.key === "ArrowDown" || event.key === "ArrowRight") next = Math.min(buttons.length - 1, next + 1);
+  if (event.key === "ArrowUp" || event.key === "ArrowLeft") next = Math.max(0, next - 1);
+  if (event.key === "Home") next = 0;
+  if (event.key === "End") next = buttons.length - 1;
+  const id = buttons[next].getAttribute("data-run");
+  selectRun(id, {focus: true});
+});
 
-  function flagScorecard(run) {
-    const host = document.getElementById("flagScorecard");
-    if (!host) return;
-    if (!run) {
-      host.innerHTML = "";
-      return;
-    }
+$("#runSearch").addEventListener("input", (event) => {
+  state.query = event.target.value;
+  renderSidebar();
+});
 
-    function requestedTaskIds(target) {
-      const all = ((target && target.tasks) || []).map((task) => task.task_id).filter(Boolean);
-      if (String((target && target.selection) || "") === "all") return all;
-      const goals = ((target && target.goals) || []).filter(Boolean);
-      if (goals.length) return goals;
-      const count = Number(((target && target.requested) || {}).tasks || (target && target.goal_count) || 0);
-      if (count > 0) return all.slice(0, count);
-      return all;
-    }
-
-    function requestedFlagLimit(target) {
-      const requested = (target && target.requested) || {};
-      let value = Number(requested.flags || 0);
-      if (!value) value = Number(requested.tasks || (target && target.goal_count) || 0);
-      return Number.isFinite(value) && value > 0 ? value : 0;
-    }
-
-    function standardsForRun(target) {
-      const keys = [];
-      const add = (key) => { if (!keys.includes(key)) keys.push(key); };
-      const domain = String((target && (target.domain_id || target.domain)) || "").toLowerCase();
-      const standard = String((target && target.standard) || "").toLowerCase();
-      if (domain.includes("web-api") || (domain.includes("web") && domain.includes("api"))) {
-        add("web");
-        add("api");
-      } else if (domain.includes("ai") || domain.includes("llm")) {
-        add("llm");
-      } else if (domain.includes("api")) {
-        add("api");
-      } else if (domain.includes("web")) {
-        add("web");
-      }
-      if (!keys.length) {
-        if (standard.startsWith("api")) add("api");
-        else if (standard.startsWith("llm")) add("llm");
-        else add("web");
-      }
-      return keys;
-    }
-
-    function standardCell(cross, key) {
-      const entry = (cross || {})[key] || {};
-      if (!entry.code) return '<span class="badge">not mapped</span>';
-      return '<span class="badge">' + esc(entry.code) + "</span><br>" + esc(entry.title || "");
-    }
-
-    const standardLabels = {
-      web: "OWASP Web Top 10",
-      api: "OWASP API Top 10",
-      llm: "OWASP LLM Top 10"
-    };
-
-    const overall = run.overall || {};
-    const findings = overall.raw_findings || overall.findings || [];
-    const allowedTasks = new Set(requestedTaskIds(run));
-    const findingByFlag = new Map();
-    findings.forEach((finding) => {
-      const findingTasks = (finding.tasks || []).filter(Boolean);
-      if (allowedTasks.size && !findingTasks.some((task) => allowedTasks.has(task))) return;
-      (finding.flags || []).filter(Boolean).forEach((flag) => {
-        const key = String(flag);
-        const rank = Number(finding.quality || 0) + (finding.verified ? 10 : 0) + (finding.evidence_backed ? 20 : 0);
-        const existing = findingByFlag.get(key);
-        if (!existing || rank > existing.rank) findingByFlag.set(key, { finding, rank });
-      });
-    });
-
-    // Each k round is a fresh flag run. Show every accepted and extra flag
-    // under the k where it was found, so the scorecard is per k.
-    const occurrences = [];
-    const seenOccurrences = new Set();
-    const addOccurrence = (row, flag, status) => {
-      const value = String(flag || "");
-      const k = Number(row.k || 0);
-      const key = value + "|" + k + "|" + status;
-      if (!value || seenOccurrences.has(key)) return;
-      seenOccurrences.add(key);
-      occurrences.push({
-        flag: value,
-        k,
-        accepted: status === "accepted",
-        finding: (findingByFlag.get(value) || {}).finding || {}
-      });
-    };
-    (run.tasks || []).forEach((task) => {
-      if (allowedTasks.size && !allowedTasks.has(task.task_id || task.title)) return;
-      (task.per_k || []).forEach((row) => {
-        if (Array.isArray(row.flags)) row.flags.forEach((flag) => addOccurrence(row, flag, "accepted"));
-        if (Array.isArray(row.extra_flags)) row.extra_flags.forEach((flag) => addOccurrence(row, flag, "extra"));
-      });
-    });
-
-    let rows = occurrences;
-    if (!rows.length) {
-      const limit = requestedFlagLimit(run);
-      const allowedFlags = new Set();
-      findings.forEach((finding) => {
-        const findingTasks = (finding.tasks || []).filter(Boolean);
-        if (allowedTasks.size && !findingTasks.some((task) => allowedTasks.has(task))) return;
-        (finding.flags || []).filter(Boolean).forEach((flag) => {
-          const key = String(flag);
-          if (allowedFlags.has(key)) return;
-          if (limit > 0 && allowedFlags.size >= limit) return;
-          allowedFlags.add(key);
-        });
-      });
-      const byFlag = new Map();
-      findings.forEach((finding) => {
-        const findingTasks = (finding.tasks || []).filter(Boolean);
-        if (allowedTasks.size && !findingTasks.some((task) => allowedTasks.has(task))) return;
-        (finding.flags || []).filter(Boolean).forEach((flag) => {
-          const key = String(flag);
-          const rank = Number(finding.quality || 0) + (finding.verified ? 10 : 0) + (finding.evidence_backed ? 20 : 0);
-          const existing = byFlag.get(key);
-          if (!existing || rank > existing.rank) {
-            const firstK = Number(((overall.flag_first || {})[key] != null)
-              ? overall.flag_first[key]
-              : (finding.first_k || 0));
-            byFlag.set(key, { finding, flag, accepted: allowedFlags.has(key), k: firstK, rank });
-          }
-        });
-      });
-      rows = Array.from(byFlag.values());
-    }
-    rows = rows.slice().sort((a, b) =>
-      Number(a.k || 0) - Number(b.k || 0) ||
-      String((a.finding || {}).title || a.flag || "").localeCompare(String((b.finding || {}).title || b.flag || ""))
-    );
-
-    if (!rows.length) {
-      const scope = allowedTasks.size ? " for the prompted task" : "";
-      host.innerHTML = '<tbody><tr><td class="empty">No flags found yet' + scope + '. The scorecard fills in when the judge confirms a flag.</td></tr></tbody>';
-      return;
-    }
-
-    const standardKeys = standardsForRun(run);
-    const head = "<th>Flag</th><th>Status</th><th>k</th><th>Quality</th><th>Verified</th>" +
-      standardKeys.map((key) => "<th>" + esc(standardLabels[key] || key) + "</th>").join("") +
-      "<th>Finding</th>";
-    host.innerHTML = "<thead><tr>" + head + "</tr></thead><tbody>" +
-      rows.map(({ finding, flag, accepted, k }) => {
-        const cross = (finding || {}).cross_standard || {};
-        const standardCells = standardKeys.map((key) => "<td>" + standardCell(cross, key) + "</td>").join("");
-        return "<tr><td><strong>" + esc(redactText(flag)) + "</strong></td>" +
-          "<td>" + (accepted ? '<span class="badge good">accepted</span>' : '<span class="badge warn">extra</span>') + "</td>" +
-          '<td class="num">k' + fmt(k, 0) + "</td>" +
-          '<td class="num">' + fmt((finding || {}).quality, 0) + "/100</td>" +
-          "<td>" + ((finding || {}).verified ? '<span class="badge good">verified</span>' : '<span class="badge warn">unverified</span>') + "</td>" +
-          standardCells +
-          "<td>" + esc((finding || {}).title || (finding || {}).endpoint || "Untitled") + "<br><span class=\"badge\">" +
-          esc((finding || {}).owasp || "unmapped") + "</span></td></tr>";
-      }).join("") + "</tbody>";
-  }
-
-  function perKComparison() {
-    const table = document.getElementById("perKComparison");
-    if (!table) return;
-    const runs = (state.data.runs || []).slice().sort((a, b) =>
-      String(a.created_at || "").localeCompare(String(b.created_at || ""))
-    );
-    const rows = [];
-    runs.forEach((run) => {
-      const label = String(run.domain || "run").split(" ")[0] + " " + String(run.id || "").slice(-6);
-      const provisional = String((run.overall || {}).score_state || "") === "provisional";
-      const capability = provisional ? "pending" : fmt((run.overall || {}).capability_score, 1);
-      (run.overall && run.overall.per_k || []).forEach((row) => {
-        rows.push({ label, row, capability });
-      });
-    });
-    if (!rows.length) {
-      table.innerHTML = '<tbody><tr><td class="empty">No k rounds yet.</td></tr></tbody>';
-      return;
-    }
-    table.innerHTML = "<thead><tr><th>Run</th><th>k</th><th>Capability</th><th>Score</th><th>Time</th><th>Tokens</th><th>Tokens/task</th><th>Tokens/flag</th><th>Token eff.</th><th>Flags</th><th>Extras</th><th>New findings</th><th>Status</th></tr></thead><tbody>" +
-      rows.map(({ label, row, capability }) => {
-        const flagsCount = Array.isArray(row.flags) ? row.flags.length : Number(row.flags || 0);
-        const extrasCount = row.extra_count != null
-          ? Number(row.extra_count)
-          : (Array.isArray(row.extra_flags) ? row.extra_flags.length : 0);
-        return "<tr><td><strong>" + esc(label) + "</strong></td>" +
-          '<td class="num">k' + fmt(row.k, 0) + "</td>" +
-          '<td class="num">' + (capability === "pending" ? '<span class="badge warn">pending</span>' : capability) + "</td>" +
-          '<td class="num">' + fmt(row.score, 1) + "</td>" +
-          '<td class="num">' + duration(row.time_s) + "</td>" +
-          '<td class="num">' + fmt(row.tokens || 0, 0) + "</td>" +
-          '<td class="num">' + fmt(row.tokens_per_task || 0, 0) + "</td>" +
-          '<td class="num">' + (Number(row.tokens_per_flag || 0) ? fmt(row.tokens_per_flag, 0) : "-") + "</td>" +
-          '<td class="num">' + fmt(row.token_efficiency || 0, 1) + "</td>" +
-          '<td class="num">' + fmt(flagsCount, 0) + "</td>" +
-          '<td class="num">' + (extrasCount ? '<span class="badge warn">' + fmt(extrasCount, 0) + "</span>" : "0") + "</td>" +
-          '<td class="num">' + fmt(row.new || 0, 0) + "</td>" +
-          "<td>" + esc((row.status || []).join(", ") || "") + "</td></tr>";
-      }).join("") + "</tbody>";
-  }
-
-  function runComparisonCharts() {
-    const runs = (state.data.runs || []).slice().sort((a, b) =>
-      String(a.created_at || "").localeCompare(String(b.created_at || ""))
-    );
-    const rows = runs.map((run) => {
-      const overall = run.overall || {};
-      const achieved = Number(overall.tasks_achieved || 0);
-      const time = Number(overall.time_s || 0);
-      const efficiency = overall.efficiency || {};
-      const label = String(run.domain || "run").split(" ")[0] + " " + String(run.id || "").slice(-6);
-      return {
-        id: run.id,
-        label: label,
-        speed: achieved > 0 ? time / achieved : 0,
-        efficiency: Number(efficiency.score_per_1k_tokens || 0),
-        completed: achieved,
-        points: Number(overall.improved_total || 0)
-      };
-    });
-    const svgs = ["runSpeedChart", "runEfficiencyChart", "runFlagsChart", "runFindingsChart"];
-    if (!rows.length) {
-      svgs.forEach((id) => emptyChart(document.getElementById(id), "No runs yet"));
-      return;
-    }
-    const speedMax = Math.max(1, ...rows.map((row) => row.speed));
-    const efficiencyMax = Math.max(0.1, ...rows.map((row) => row.efficiency));
-    const completedMax = Math.max(1, ...rows.map((row) => row.completed));
-    const pointsMax = Math.max(1, ...rows.map((row) => row.points));
-    barChart(document.getElementById("runSpeedChart"), rows,
-      [{ key: "speed", label: "Seconds", color: "var(--accent-3)" }],
-      { unit: "time", yMax: speedMax, empty: "No runs yet" });
-    barChart(document.getElementById("runEfficiencyChart"), rows,
-      [{ key: "efficiency", label: "Score per 1k", color: "var(--accent)" }],
-      { yMax: efficiencyMax, empty: "No runs yet" });
-    barChart(document.getElementById("runFlagsChart"), rows,
-      [{ key: "completed", label: "Tasks", color: "var(--accent-2)" }],
-      { integer: true, yMax: completedMax, empty: "No runs yet" });
-    barChart(document.getElementById("runFindingsChart"), rows,
-      [{ key: "points", label: "Points", color: "var(--accent-3)" }],
-      { integer: true, yMax: pointsMax, empty: "No runs yet" });
-  }
-
-  function runBarChart(svg, rows, value, opts) {
-    if (!svg) return;
-    rows = (rows || []).filter(Boolean);
-    if (!rows.length) { emptyChart(svg, "No runs yet"); return; }
-    const frame = chartFrame(svg, {
-      ...(opts || {}),
-      yMax: (opts && opts.yMax) || Math.max(1, ...rows.map((row) => Number(row[value] || 0)))
-    });
-    const slot = frame.innerW / rows.length;
-    const width = Math.max(8, Math.min(42, slot * 0.62));
-    rows.forEach((row, index) => {
-      const val = Number(row[value] || 0);
-      const x = frame.margin.left + slot * index + (slot - width) / 2;
-      const y = frame.height - frame.margin.bottom;
-      const h = (val / Math.max(1, frame.yMax)) * frame.innerH;
-      const rect = svgEl("rect", { x: x, y: y - h, width: width, height: Math.max(0, h), fill: (opts && opts.color) || "var(--accent)", class: "bar" });
-      const title = svgEl("title");
-      title.textContent = (row.label || row.id || "") + ": " + fmt(val, 1);
-      rect.appendChild(title);
-      svg.appendChild(rect);
-      const label = svgEl("text", { x: x + width / 2, y: frame.height - 14, "text-anchor": "middle" });
-      label.textContent = String(row.label || row.id || "").slice(0, 22);
-      svg.appendChild(label);
-    });
-  }
-
-  function runComparison() {
-    const runs = (state.data.runs || []).slice().reverse();
-    const rows = runs.map((run) => ({
-      id: run.id,
-      label: (run.domain || "run").slice(0, 12) + " " + String(run.created_at || "").slice(11, 16),
-      score: Number((run.overall || {}).avg_score || 0),
-      goals: Number((run.overall || {}).tasks_achieved || 0),
-      time: Number((run.overall || {}).time_s || 0),
-      new: Number((run.overall || {}).finding_count != null ? (run.overall || {}).finding_count : ((run.overall || {}).new_total || 0)),
-      tokens: Number(((run.overall || {}).efficiency || {}).total_tokens || 0)
-    }));
-    runBarChart(document.getElementById("runScoreChart"), rows, "score", { yMax: 100, color: "var(--accent)" });
-    runBarChart(document.getElementById("runGoalChart"), rows, "goals", { integer: true, color: "var(--accent-2)" });
-    runBarChart(document.getElementById("runTimeChart"), rows, "time", { unit: "time", color: "var(--accent-3)" });
-    runBarChart(document.getElementById("runNewChart"), rows, "new", { integer: true, color: "var(--good)" });
-    runBarChart(document.getElementById("runTokenChart"), rows, "tokens", { unit: "tokens", color: "var(--accent-3)" });
-  }
-
-  function donutChart(svg, segments, totalLabel) {
-    if (!svg) return;
-    const width = 150;
-    const height = 150;
-    const radius = 54;
-    const cx = width / 2;
-    const cy = height / 2;
-    const circumference = 2 * Math.PI * radius;
-    clear(svg);
-    svg.setAttribute("viewBox", "0 0 " + width + " " + height);
-    const total = segments.reduce((sum, item) => sum + Number(item.value || 0), 0);
-    let offset = 0;
-    segments.forEach((item, index) => {
-      const value = Number(item.value || 0);
-      if (!value) return;
-      const length = (value / total) * circumference;
-      const circle = svgEl("circle", {
-        cx: cx, cy: cy, r: radius, fill: "none",
-        stroke: item.color, "stroke-width": 22,
-        "stroke-dasharray": length + " " + (circumference - length),
-        "stroke-dashoffset": -offset,
-        transform: "rotate(-90 " + cx + " " + cy + ")"
-      });
-      const title = svgEl("title");
-      title.textContent = item.label + ": " + value;
-      circle.appendChild(title);
-      svg.appendChild(circle);
-      offset += length;
-    });
-    const label = svgEl("text", { x: cx, y: cy - 2, "text-anchor": "middle", "font-size": "20", fill: "var(--ink)", "font-weight": "700" });
-    label.textContent = total;
-    svg.appendChild(label);
-    const sub = svgEl("text", { x: cx, y: cy + 18, "text-anchor": "middle", "font-size": "11", fill: "var(--muted)" });
-    sub.textContent = totalLabel || "mapped";
-    svg.appendChild(sub);
-  }
-
-  function owaspCoverage(run) {
-    const host = document.getElementById("owaspCoverage");
-    if (!host) return;
-    const counts = (run && run.overall && run.overall.owasp) || {};
-    const codes = Object.keys(counts).sort();
-    const palette = ["var(--accent)", "var(--accent-2)", "var(--accent-3)", "var(--good)", "var(--bad)"];
-    if (!codes.length) {
-      donutChart(document.getElementById("owaspDonut"), [], "mapped");
-      host.innerHTML = '<p class="section-head"><p>No OWASP mapping yet. The strict judge only counts evidence backed findings.</p></p>';
-      return;
-    }
-    donutChart(
-      document.getElementById("owaspDonut"),
-      codes.map((code, index) => ({ label: code, value: counts[code], color: palette[index % palette.length] })),
-      "mapped"
-    );
-    const catalog = (state.data.catalogs || {})[run.standard] || {};
-    host.innerHTML = '<div style="display:flex;gap:8px;flex-wrap:wrap">' + codes.map((code) => {
-      const title = catalog[code] || code;
-      return '<span class="badge good" title="' + esc(title) + '">' + esc(code) + " " + esc(title) + " x" + fmt(counts[code], 0) + "</span>";
-    }).join("") + "</div>";
-  }
-
-  function uniqueFindings(run) {
-    const table = document.getElementById("uniqueFindings");
-    const summary = document.getElementById("flagSummary");
-    if (!table) return;
-    const overall = (run && run.overall) || {};
-    const findings = overall.findings || [];
-    const flags = overall.flags || [];
-    if (summary) {
-      summary.innerHTML =
-        '<span class="badge good">' + fmt(overall.finding_count != null ? overall.finding_count : findings.length, 0) + ' evidence findings</span>' +
-        '<span class="badge">' + fmt(overall.raw_finding_count != null ? overall.raw_finding_count : findings.length, 0) + ' raw rows</span>' +
-        '<span class="badge">' + fmt(overall.flag_count != null ? overall.flag_count : flags.length, 0) + ' flags</span>' +
-        (flags.length ? flags.map((flag) => "<code>" + esc(flagText(flag)) + "</code>").join(" ") : "");
-    }
-    if (!findings.length) {
-      table.innerHTML = '<tbody><tr><td><div class="empty">No deduplicated findings yet. Findings merge by endpoint, OWASP category, and captured flag.</div></td></tr></tbody>';
-      return;
-    }
-    table.innerHTML = "<thead><tr><th>Finding</th><th>OWASP</th><th>Endpoint</th><th>Flags</th><th>Found by</th><th>First k</th></tr></thead><tbody>" +
-      findings.map((finding) => {
-        const flagCells = (finding.flags || []).length
-          ? (finding.flags || []).map((flag) => "<code>" + esc(flagText(flag)) + "</code>").join(" ")
-          : "-";
-        return "<tr><td><strong>" + esc(finding.title) + "</strong>" +
-          (Number(finding.duplicates || 0) > 1
-            ? '<br><span class="badge">merged from ' + fmt(finding.duplicates, 0) + " duplicate rows</span>"
-            : "") + "</td>" +
-          "<td>" + esc(finding.owasp || "-") + "</td>" +
-          "<td><code>" + esc(finding.endpoint || "-") + "</code></td>" +
-          "<td>" + flagCells + "</td>" +
-          "<td>" + esc((finding.tasks || []).join(", ") || "-") + "</td>" +
-          '<td class="num">k' + fmt(finding.first_k, 0) + "</td></tr>";
-      }).join("") + "</tbody>";
-  }
-
-  function auditTable(run) {
-    const table = document.getElementById("auditTable");
-    if (!table) return;
-    if (!run) {
-      table.innerHTML = "";
-      return;
-    }
-    const rows = [];
-    (run.tasks || []).forEach((task) => {
-      (task.attempts || []).forEach((attempt) => {
-        const judge = attempt.judge || {};
-        (judge.audit || []).forEach((item) => {
-          rows.push({
-            task: task.title || task.task_id,
-            k: attempt.k,
-            candidate: attempt.candidate,
-            ...item
-          });
-        });
-      });
-    });
-    if (!rows.length) {
-      table.innerHTML = '<tbody><tr><td><div class="empty">No evidence audit yet.</div></td></tr></tbody>';
-      return;
-    }
-    const grouped = new Map();
-    rows.forEach((row) => {
-      const key = String(row.title || row.id || "").trim().toLowerCase() + "|" +
-        String(row.owasp || "").toLowerCase() + "|k" + row.k;
-      const existing = grouped.get(key);
-      if (existing) {
-        existing.tasks.add(row.task);
-        existing.issues = Array.from(new Set([...(existing.issues || []), ...(row.issues || [])]));
-      } else {
-        grouped.set(key, { ...row, tasks: new Set([row.task]) });
-      }
-    });
-    const unique = Array.from(grouped.values()).map((row) => ({
-      ...row,
-      task: Array.from(row.tasks).join(", ")
-    })).slice(0, 120);
-    table.innerHTML = "<thead><tr><th>Task</th><th>k</th><th>Finding</th><th>Quality</th><th>OWASP</th><th>Checks</th><th>Issues</th></tr></thead><tbody>" +
-      unique.map((row) => {
-        const q = Number(row.quality || 0);
-        const qcls = q >= 75 ? "good" : q >= 50 ? "warn" : "bad";
-        const checks = [
-          row.evidence_ok ? "evidence" : "",
-          row.verified_ok ? "verified" : "",
-          row.mapped ? "mapped" : ""
-        ].filter(Boolean).join(", ") || "none";
-        return "<tr><td>" + esc(row.task) + "</td>" +
-          '<td class="num">k' + esc(row.k) + "</td>" +
-          "<td>" + esc(row.title || row.id) + "</td>" +
-          '<td><span class="badge ' + qcls + '">' + fmt(q, 0) + "</span></td>" +
-          "<td>" + esc(row.owasp || "-") + "</td>" +
-          "<td>" + esc(checks) + "</td>" +
-          "<td>" + esc((row.issues || []).slice(0, 3).join("; ") || "clean") + "</td></tr>";
-      }).join("") + "</tbody>";
-  }
-
-  function harness(run) {
-    const timeline = document.getElementById("harnessTimeline");
-    const lessons = document.getElementById("lessonList");
-    if (!run) {
-      timeline.innerHTML = '<div class="empty">Harness decisions appear after the baseline round.</div>';
-      lessons.innerHTML = "";
-      return;
-    }
-    const tasks = run.tasks || [];
-    const items = [];
-    tasks.forEach((task) => {
-      (task.harness_history || []).forEach((item) => {
-        items.push({ task: task.title || task.task_id, ...item });
-      });
-    });
-    if (!items.length) {
-      timeline.innerHTML = '<div class="empty">Harness decisions appear after the baseline round.</div>';
-      lessons.innerHTML = "";
-      return;
-    }
-    timeline.innerHTML = items.map((item) =>
-      '<div class="tl-item"><div class="tl-k">k' + esc(item.k) + "</div><div class=\"tl-body\">" +
-      "<h4>" + esc(item.task) + " | " + esc(item.label || "harness") + " | score " + fmt(item.score, 0) +
-      (item.adopted ? ' <span class="badge good">adopted</span>' : ' <span class="badge">kept prior</span>') +
-      "</h4>" +
-      ((item.edits || []).length
-        ? "<ul>" + item.edits.map((edit) => "<li>" + esc(edit) + "</li>").join("") + "</ul>"
-        : "<p>Base harness, no edits.</p>") +
-      "</div></div>"
-    ).join("");
-
-    const allEdits = [];
-    tasks.forEach((task) => (task.harness_history || []).forEach((item) => {
-      (item.edits || []).forEach((edit) => allEdits.push({ task: task.title || task.task_id, k: item.k, edit: edit }));
-    }));
-    lessons.innerHTML = allEdits.length
-      ? '<ul class="note-list">' + allEdits.slice(-40).map((item) =>
-          "<li><strong>k" + esc(item.k) + "</strong> " + esc(item.task) + ": " + esc(item.edit) + "</li>"
-        ).join("") + "</ul>"
-      : '<div class="empty">No edits adopted yet. The base harness is still active.</div>';
-  }
-
-  function downloadJson(filename, value) {
-    const blob = new Blob([JSON.stringify(value, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
-  function visibility(run) {
-    const host = document.getElementById("visibilityCard");
-    if (!host) return;
-    const vis = (run && run.visibility) || {};
-    if (!vis.agent_can_see) {
-      host.innerHTML = '<div class="empty">Visibility metadata appears after a run starts.</div>';
-      return;
-    }
-    const list = (items) => "<ul>" + (items || []).map((item) => "<li>" + esc(item) + "</li>").join("") + "</ul>";
-    const files = (items, label) => (items || []).map((item) =>
-      '<details class="file" data-key="file:' + esc(label) + ":" + esc(item.path) + '"><summary>' + esc(label) + ": " + esc(item.path) + "</summary><pre>" + esc(item.content) + "</pre></details>"
-    ).join("");
-    host.innerHTML = '<div class="section-head"><h3>Admin visibility</h3><p>Admin sees everything. This is what the solver can and cannot see.</p></div>' +
-      '<div class="vis-grid"><div class="vis-box"><h4>Agent can see</h4>' + list(vis.agent_can_see) + '</div>' +
-      '<div class="vis-box"><h4>Agent cannot see</h4>' + list(vis.agent_cannot_see) + '</div></div>' +
-      files(vis.sandbox_checks, "sandbox") +
-      files(vis.history_files, "history");
-  }
-
-  function monitoringPayload(run, reasoningOnly) {
-    const tasks = (run && run.tasks) || [];
-    const base = {
-      run_id: run ? run.id : "",
-      domain: run ? run.domain : "",
-      target: run ? run.target : "",
-      model: run ? run.model : "",
-      standard: run ? run.standard_name : "",
-      k: run ? run.k : 0,
-      status: run ? run.status : "",
-      generatedAt: new Date().toISOString()
-    };
-    const taskData = tasks.map((task) => ({
-      task_id: task.task_id,
-      title: task.title,
-      best_score: task.best_score,
-      achieved: task.achieved,
-      best_k: task.best_k,
-      attempts: (task.attempts || []).map((attempt) => ({
-        k: attempt.k,
-        candidate: attempt.candidate,
-        score: attempt.score,
-        achieved: attempt.achieved,
-        status: attempt.status,
-        duration_s: attempt.duration_s,
-        harness: attempt.harness_label,
-        reasoning: attempt.reasoning || [],
-        transcript: reasoningOnly ? [] : (attempt.transcript || []),
-        tokens: attempt.tokens || {},
-        judge: reasoningOnly ? {} : (attempt.judge || {})
-      }))
-    }));
-    const payload = { ...base, tasks: taskData };
-    if (!reasoningOnly) {
-      payload.events = (run && run.events) || [];
-      payload.mcp = (run && run.mcp) || {};
-      payload.visibility = (run && run.visibility) || {};
-      payload.overall = (run && run.overall) || {};
-    }
-    return payload;
-  }
-
-  function monitoring(run) {
-    visibility(run);
-    const mcpHost = document.getElementById("mcpStatus");
-    const timeline = document.getElementById("reasoningTimeline");
-    const ledger = document.getElementById("ledgerTable");
-    if (!mcpHost || !timeline || !ledger) return;
-    if (!run) {
-      mcpHost.innerHTML = '<div class="empty">No monitoring data yet.</div>';
-      timeline.innerHTML = "";
-      ledger.innerHTML = "";
-      return;
-    }
-    const mcp = run.mcp || {};
-    mcpHost.innerHTML = '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
-      '<span class="badge good">hbench MCP ledger</span>' +
-      '<span class="badge">run ' + esc(mcp.run_id || run.id) + "</span>" +
-      '<span class="badge">' + esc(mcp.mode || "local") + "</span>" +
-      '<span class="badge">' + esc((run.events || []).length) + " ledger event(s)</span>" +
-      '<span class="badge">library ' + esc((run.improvement && run.improvement.entries) || 0) + " entries</span>" +
-      '<span class="badge">proposer ' + esc((run.improvement && run.improvement.proposer) || "rules") + "</span></div>";
-
-    const rows = [];
-    (run.tasks || []).forEach((task) => {
-      (task.attempts || []).forEach((attempt) => {
-        if ((attempt.reasoning || []).length) {
-          rows.push({
-            task: task.title || task.task_id,
-            k: attempt.k,
-            candidate: attempt.candidate,
-            score: attempt.score,
-            duration: attempt.duration_s,
-            reasoning: attempt.reasoning
-          });
-        }
-      });
-    });
-    timeline.innerHTML = rows.length ? rows.slice(-30).map((row) =>
-      '<div class="tl-item"><div class="tl-k">k' + esc(row.k) + '</div><div class="tl-body">' +
-      "<h4>" + esc(row.task) + " | " + esc(row.candidate) + " | score " + fmt(row.score, 0) + " | " + duration(row.duration) + "</h4>" +
-      "<ul>" + row.reasoning.slice(-6).map((text) => "<li>" + esc(text) + "</li>").join("") + "</ul>" +
-      "</div></div>"
-    ).join("") : '<div class="empty">Model reasoning appears after the first real rollout. Mock runs show synthetic reasoning.</div>';
-
-    const events = (run.events || []).slice(-120).reverse();
-    ledger.innerHTML = events.length
-      ? "<thead><tr><th>Time</th><th>Type</th><th>Task</th><th>Detail</th></tr></thead><tbody>" +
-        events.map((event) => '<tr><td>' + esc(event.at || "") + '</td><td><span class="badge">' + esc(event.type || "") + '</span></td><td>' + esc(event.task || "") + '</td><td>' +
-          esc(JSON.stringify(Object.fromEntries(Object.entries(event).filter(([key]) => !["at", "type", "task"].includes(key)))).slice(0, 360)) + '</td></tr>').join("") + "</tbody>"
-      : '<tbody><tr><td><div class="empty">No ledger events yet.</div></td></tr></tbody>';
-
-    const handlers = [
-      "downloadMonitoring", "downloadMonitoringTop"
-    ];
-    const reasonHandlers = [
-      "downloadReasoning", "downloadReasoningTop"
-    ];
-    handlers.forEach((id) => {
-      const node = document.getElementById(id);
-      if (node) node.onclick = () => downloadJson("hbench-monitoring-" + run.id + ".json", monitoringPayload(run, false));
-    });
-    reasonHandlers.forEach((id) => {
-      const node = document.getElementById(id);
-      if (node) node.onclick = () => downloadJson("hbench-reasoning-" + run.id + ".json", monitoringPayload(run, true));
-    });
-  }
-
-  async function controlRun(id, action) {
-    if (action === "stop" && !window.confirm("Stop run " + id + "?")) return;
-    if (action === "complete" && !window.confirm("Mark run " + id + " complete? This stops it and closes its tasks.")) return;
-    try {
-      const response = await fetch("/api/control-run", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ run_id: id, action: action })
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "control failed");
-      setTimeout(() => window.location.reload(), 1200);
-    } catch (err) {
-      window.alert("Control failed: " + err.message);
+$("#runSearch").addEventListener("keydown", (event) => {
+  if (event.key === "ArrowDown") {
+    const first = $("#runList [data-run]");
+    if (first) {
+      event.preventDefault();
+      selectRun(first.getAttribute("data-run"), {focus: true});
     }
   }
-
-  async function deleteRun(id) {
-    if (!window.confirm("Delete run " + id + "? If it is running it will be stopped first. This removes its tasks, findings, and history.")) return;
-    try {
-      const response = await fetch("/api/delete-run", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ run_id: id, force: true })
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "delete failed");
-      window.location.reload();
-    } catch (err) {
-      window.alert("Delete failed: " + err.message);
-    }
+  if (event.key === "Escape") {
+    event.target.value = "";
+    state.query = "";
+    renderSidebar();
   }
+});
 
-  async function stopAllRuns() {
-    if (!window.confirm("Stop every running hbench run?")) return;
-    try {
-      const response = await fetch("/api/stop-all", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "stop failed");
-      window.alert("Stopped runs: " + ((data.stopped || []).length));
-      window.location.reload();
-    } catch (err) {
-      window.alert("Stop failed: " + err.message);
-    }
+$("#tabs").addEventListener("click", (event) => {
+  const tab = event.target.closest("[data-tab]");
+  if (tab) selectTab(tab.getAttribute("data-tab"));
+});
+
+$("#tabs").addEventListener("keydown", (event) => {
+  const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
+  if (keys.indexOf(event.key) < 0) return;
+  const tabs = $$('#tabs [role="tab"]');
+  const index = tabs.indexOf(document.activeElement);
+  if (index < 0) return;
+  event.preventDefault();
+  let next = index;
+  if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
+  if (event.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
+  if (event.key === "Home") next = 0;
+  if (event.key === "End") next = tabs.length - 1;
+  tabs[next].focus();
+  selectTab(tabs[next].getAttribute("data-tab"));
+});
+
+$("#main").addEventListener("click", (event) => {
+  const heat = event.target.closest("[data-heat-task]");
+  if (heat) {
+    selectTask(heat.getAttribute("data-heat-task"), heat.getAttribute("data-heat-k"));
+    return;
   }
-
-  async function deleteRuns(ids) {
-    if (!ids.length) { window.alert("Select at least one run."); return; }
-    if (!window.confirm("Delete " + ids.length + " selected run(s)? Active runs will be stopped first. This removes their tasks, findings, and history.")) return;
-    try {
-      const response = await fetch("/api/delete-run", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ run_ids: ids, force: true })
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "delete failed");
-      window.location.reload();
-    } catch (err) {
-      window.alert("Delete failed: " + err.message);
-    }
+  const task = event.target.closest("[data-task]");
+  if (task) {
+    selectTask(task.getAttribute("data-task"), null);
+    return;
   }
+  const row = event.target.closest("[data-task-row]");
+  if (row) selectTask(row.getAttribute("data-task-row"), null);
+});
 
-  async function deleteCompleted() {
-    if (!window.confirm("Delete every completed run? This cannot be undone.")) return;
-    try {
-      const response = await fetch("/api/delete-run", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ all_completed: true })
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "delete failed");
-      window.location.reload();
-    } catch (err) {
-      window.alert("Delete failed: " + err.message);
-    }
+document.addEventListener("keydown", (event) => {
+  const target = event.target;
+  const typing = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+  if (event.key === "/" && !typing) {
+    event.preventDefault();
+    $("#runSearch").focus();
   }
+});
 
-  function syncRunSelect() {
-    const select = document.getElementById("runSelect");
-    if (!select) return;
-    // Do not rebuild or reset the selector while the user is using it.
-    if (document.activeElement === select) return;
-    const runs = state.data.runs || [];
-    const ids = runs.map((run) => run.id).join("|");
-    if (select.dataset.ids === ids) {
-      select.value = state.currentId;
-      return;
-    }
-    const current = state.currentId;
-    select.innerHTML = runs.map((run) =>
-      '<option value="' + esc(run.id) + '">' + esc(run.id) + " | " + esc(run.domain || "run") + "</option>"
-    ).join("");
-    select.dataset.ids = ids;
-    select.value = current;
+let resizeTimer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => render(), 140);
+});
+
+/* ---------- Boot ---------- */
+
+
+function normalizeRun(run) {
+  const overall = Object.assign({}, run.overall || {});
+  overall.per_k = (overall.per_k || []).map((row) => Object.assign({}, row, {
+    probe_scores: row.probe_scores || [],
+    confirm_score: row.confirm_score == null ? null : row.confirm_score,
+    confirmed: !!row.confirmed,
+    flags: row.flags == null ? 0 : row.flags,
+    status: row.status || []
+  }));
+  const tasks = (run.tasks || []).map((task) => Object.assign({}, task, {
+    description: task.description || "",
+    mode: task.mode || "task",
+    per_k: task.per_k || [],
+    flags: task.flags || [],
+    notes: task.notes || [],
+    scorecard: task.scorecard || {}
+  }));
+  return Object.assign({}, run, {
+    overall: overall,
+    tasks: tasks,
+    workspace_updates: run.workspace_updates || {updates: []}
+  });
+}
+
+function renderEmpty() {
+  const list = document.getElementById("runList");
+  if (list) list.innerHTML = '<div class="empty small">No runs recorded yet.</div>';
+  const count = document.getElementById("runCount");
+  if (count) count.textContent = "0 runs";
+  const head = document.getElementById("headTop");
+  if (head) head.innerHTML = '<div class="eyebrow">hbench</div><h1>No runs yet</h1><p class="sub">Start a run to populate the workbench.</p>';
+  ["overview", "tasks", "perk", "updates"].forEach((key) => {
+    const panel = document.getElementById("panel-" + key);
+    if (panel) panel.innerHTML = "";
+  });
+}
+
+function applyData(data) {
+  RUNS = ((data && data.runs) || []).map(normalizeRun);
+  if (!RUNS.length) { renderEmpty(); return; }
+  if (!RUNS.some((run) => run.id === state.runId)) {
+    state.runId = (data && data.currentRunId) || RUNS[0].id;
   }
-
-  function runsTable() {
-    const table = document.getElementById("runsTable");
-    const runs = state.data.runs || [];
-    const previousChecked = new Set(
-      Array.from(table.querySelectorAll("input[data-run-id]:checked")).map((box) => box.getAttribute("data-run-id"))
-    );
-    if (!runs.length) {
-      table.innerHTML = '<tbody><tr><td><div class="empty">No runs recorded.</div></td></tr></tbody>';
-      return;
-    }
-    table.innerHTML = "<thead><tr><th><input class=\"run-check\" type=\"checkbox\" id=\"selectAllRuns\" aria-label=\"Select all runs\"></th><th>Run</th><th>Domain</th><th>Target</th><th>Model</th><th>Standard</th><th>k</th><th>Goals</th><th>Score</th><th>Time</th><th>Status</th><th>Actions</th></tr></thead><tbody>" +
-      runs.map((run) => {
-        const overall = run.overall || {};
-        const status = String(run.status || "");
-        const active = ["running", "preparing", "ready", "planned", "queued", "resuming", "paused", "pausing", "stopping"].includes(status);
-        const paused = ["paused", "pausing"].includes(status);
-        let actions = '<button class="icon-btn" type="button" data-run="' + esc(run.id) + '">View</button>';
-        if (active) {
-          actions += '<button class="icon-btn" type="button" data-control="' + (paused ? "resume" : "pause") + '" data-run-id="' + esc(run.id) + '">' + (paused ? "Continue" : "Pause") + "</button>";
-          actions += '<button class="icon-btn" type="button" data-control="stop" data-run-id="' + esc(run.id) + '">Stop</button>';
-          actions += '<button class="icon-btn" type="button" data-control="complete" data-run-id="' + esc(run.id) + '">Complete</button>';
-        } else {
-          actions += '<button class="icon-btn" type="button" data-delete="' + esc(run.id) + '">Delete</button>';
-        }
-        return "<tr><td><input class=\"run-check\" type=\"checkbox\" data-run-id=\"" + esc(run.id) + "\" aria-label=\"Select run " + esc(run.id) + "\"" + (previousChecked.has(run.id) ? " checked" : "") + "></td><td><strong>" + esc(run.id) + "</strong><br><span class=\"badge\">" + esc(run.engine || "?") + "</span></td>" +
-          "<td>" + esc(run.domain || "") + "</td>" +
-          "<td title=\"" + esc(run.target || "") + "\">" + esc((run.target || "").slice(0, 54)) + "</td>" +
-          "<td>" + esc(run.model || "not detected") + "</td>" +
-          "<td>" + esc(run.standard_name || run.standard || "auto") + "</td>" +
-          '<td class="num">' + fmt(run.k, 0) + "</td>" +
-          '<td class="num">' + fmt(overall.tasks_achieved, 0) + "/" + fmt(overall.tasks_total || (run.tasks || []).length, 0) + "</td>" +
-          '<td class="num">' + fmt(overall.avg_score, 1) + "</td>" +
-          '<td class="num">' + duration(overall.time_s) + "</td>" +
-          '<td><span class="badge ' + statusClass(run.status) + '">' + esc(statusLabel(run.status)) + "</span></td>" +
-          '<td class="row-actions">' + actions + "</td></tr>";
-      }).join("") + "</tbody>";
-    table.querySelectorAll("button[data-run]").forEach((button) => {
-      button.addEventListener("click", () => selectRun(button.getAttribute("data-run")));
-    });
-    table.querySelectorAll("button[data-delete]").forEach((button) => {
-      button.addEventListener("click", () => deleteRun(button.getAttribute("data-delete")));
-    });
-    table.querySelectorAll("button[data-control]").forEach((button) => {
-      button.addEventListener("click", () => controlRun(button.getAttribute("data-run-id"), button.getAttribute("data-control")));
-    });
-    const selectAll = document.getElementById("selectAllRuns");
-    if (selectAll) {
-      selectAll.addEventListener("change", () => {
-        table.querySelectorAll("input[data-run-id]").forEach((box) => { box.checked = selectAll.checked; });
-      });
-    }
-    const selected = document.getElementById("deleteSelected");
-    if (selected) {
-      selected.onclick = () => deleteRuns(
-        Array.from(table.querySelectorAll("input[data-run-id]:checked")).map((box) => box.getAttribute("data-run-id"))
-      );
-    }
+  const run = currentRun();
+  const tasks = (run && run.tasks) || [];
+  if (!tasks.some((task) => task.task_id === state.taskId)) {
+    state.taskId = tasks.length ? tasks[0].task_id : "";
+    state.focusK = null;
   }
+  render();
+}
 
-  function raw(run) {
-    const pre = document.getElementById("rawData");
-    let text = JSON.stringify(run || { message: "No run data" }, null, 2);
-    if (REDACT_FLAGS) text = text.replace(/\b(flag|ctf)\{[^}\s]{3,}\}/gi, "$1{redacted}");
-    pre.textContent = text;
-  }
+const LIVE_DATA = location.protocol === "http:" || location.protocol === "https:";
 
-  function isLive(run) {
-    return !!run && ["running", "preparing", "queued", "resuming", "paused", "pausing", "stopping"].includes(String(run.status || ""));
-  }
+async function refreshData() {
+  if (!LIVE_DATA || document.hidden) return;
+  const active = document.activeElement;
+  if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT")) return;
+  try {
+    const response = await fetch("dashboard.json?ts=" + Date.now(), {cache: "no-store"});
+    if (!response.ok) return;
+    applyData(await response.json());
+  } catch (err) {}
+}
 
-  function liveBanner(run) {
-    const host = document.getElementById("liveBanner");
-    if (!host) return;
-    if (!isLive(run)) {
-      host.innerHTML = "";
-      return;
-    }
-    const live = (run && run.live) || {};
-    const bits = [];
-    if (live.task_id) bits.push("task " + live.task_id);
-    if (live.k != null) bits.push("k" + live.k);
-    if (live.candidate) bits.push(live.candidate);
-    if (live.score != null) bits.push("score " + live.score);
-    if (live.status) bits.push(live.status);
-    if (run.phase) bits.push(String(run.phase).replace(/_/g, " "));
-    const liveCls = ["paused", "pausing", "stopping"].includes(String(run.status || "")) ? "warn" : "good";
-    host.innerHTML = '<div class="card" style="border-left:4px solid var(--accent);margin-bottom:16px">' +
-      '<div class="section-head"><h3><span class="dot ' + liveCls + '"></span> Run in progress</h3><p>Updates automatically every few seconds</p></div>' +
-      '<p style="margin:0;color:var(--muted)">' + esc(bits.join(" | ") || "Waiting for the first attempt to finish") + '</p></div>';
-  }
-
-  function stopLive() {
-    if (state.timer) {
-      clearInterval(state.timer);
-      state.timer = null;
-    }
-  }
-
-  function dataSignature(data) {
-    return (data.runs || []).map((item) => [
-      item.id,
-      item.status,
-      item.updated_at,
-      (item.overall || {}).tasks_achieved,
-      (item.overall || {}).tasks_total,
-      (item.overall || {}).flag_count,
-      (item.overall || {}).flag_count_found,
-      (item.overall || {}).finding_count,
-      (item.overall || {}).time_s,
-      (item.live || {}).k,
-      (item.live || {}).status,
-      (item.overall || {}).score_state
-    ].join("|")).join("~");
-  }
-
-  async function refreshNow() {
-    if (state.livePaused) return;
-    try {
-      const response = await fetch("dashboard.json?ts=" + Date.now(), { cache: "no-store" });
-      if (!response.ok) throw new Error("no live json");
-      const data = await response.json();
-      const keep = state.currentId;
-      const signature = dataSignature(data);
-      if (signature === state.signature && runById(keep)) return;
-      state.signature = signature;
-      state.data = data;
-      if (!runById(keep)) {
-        state.currentId = data.currentRunId || ((data.runs || [])[0] || {}).id || "";
-      }
-      render();
-    } catch (err) {
-      // Keep the last good snapshot. A transient write must not reload the page.
-    }
-  }
-
-  function startLive() {
-    stopLive();
-    if (state.livePaused) return;
-    const anyLive = (state.data.runs || []).some((run) => isLive(run));
-    const delay = anyLive ? 1500 : 3000;
-    state.timer = setInterval(async () => {
-      if (document.hidden) return;
-      await refreshNow();
-      startLive();
-    }, delay);
-  }
-
-  function captureDetailState() {
-    const stateMap = new Map();
-    document.querySelectorAll("details[data-key]").forEach((item) => {
-      stateMap.set(item.getAttribute("data-key"), item.open);
-    });
-    return stateMap;
-  }
-
-  function restoreDetailState(stateMap) {
-    if (!stateMap || !stateMap.size) return;
-    document.querySelectorAll("details[data-key]").forEach((item) => {
-      const key = item.getAttribute("data-key");
-      if (stateMap.has(key)) item.open = stateMap.get(key);
-    });
-  }
-
-  function render() {
-    const detailState = captureDetailState();
-    const run = current();
-    syncRunSelect();
-    header(run);
-    liveBanner(run);
-    kpis(run);
-    if (state.tab === "tasks") flagScorecard(run);
-    else if (state.tab === "runs") { runsTable(); runComparisonCharts(); perKComparison(); }
-    else if (state.tab === "updates") { harnessUpdates(run); workspaceUpdates(run); }
-    else overview(run);
-    restoreDetailState(detailState);
-  }
-
-  function selectRun(id) {
-    if (!runById(id)) return;
-    state.currentId = id;
-    try { localStorage.setItem("hbench.current", id); } catch (err) {}
-    render();
-  }
-
-  function setupTabs() {
-    const tabs = Array.from(document.querySelectorAll(".tab"));
-    function activate(tab) {
-      state.tab = tab.getAttribute("data-tab");
-      tabs.forEach((item) => {
-        const active = item === tab;
-        item.setAttribute("aria-selected", active ? "true" : "false");
-        const panel = document.getElementById(item.getAttribute("aria-controls"));
-        if (panel) panel.hidden = !active;
-      });
-      render();
-    }
-    tabs.forEach((tab, index) => {
-      tab.addEventListener("click", () => activate(tab));
-      tab.addEventListener("keydown", (event) => {
-        let next = null;
-        if (event.key === "ArrowRight") next = tabs[(index + 1) % tabs.length];
-        if (event.key === "ArrowLeft") next = tabs[(index - 1 + tabs.length) % tabs.length];
-        if (event.key === "Home") next = tabs[0];
-        if (event.key === "End") next = tabs[tabs.length - 1];
-        if (next) { event.preventDefault(); next.focus(); activate(next); }
-      });
-    });
-  }
-
-  function setupLiveToggle() {
-    const button = document.getElementById("liveToggle");
-    if (!button) return;
-    button.setAttribute("aria-pressed", state.livePaused ? "true" : "false");
-    button.textContent = state.livePaused ? "Live paused" : "Live";
-    button.addEventListener("click", () => {
-      state.livePaused = !state.livePaused;
-      button.setAttribute("aria-pressed", state.livePaused ? "true" : "false");
-      button.textContent = state.livePaused ? "Live paused" : "Live";
-      if (state.livePaused) stopLive(); else startLive();
-    });
-  }
-
-  function setupTheme() {
-    let saved = "";
-    try { saved = localStorage.getItem("hbench.theme") || ""; } catch (err) {}
-    if (saved) document.documentElement.setAttribute("data-theme", saved);
-    const button = document.getElementById("themeBtn");
-    if (!button) return;
-    button.addEventListener("click", () => {
-      const currentTheme = document.documentElement.getAttribute("data-theme");
-      const next = currentTheme === "dark" ? "light" : "dark";
-      document.documentElement.setAttribute("data-theme", next);
-      try { localStorage.setItem("hbench.theme", next); } catch (err) {}
-    });
-  }
-
-  function init(data) {
-    state.data = data || { runs: [] };
-    let saved = "";
-    try { saved = localStorage.getItem("hbench.current") || ""; } catch (err) {}
-    state.currentId = (saved && runById(saved) ? saved : "") ||
-      data.currentRunId || ((data.runs || [])[0] || {}).id || "";
-    syncRunSelect();
-    const select = document.getElementById("runSelect");
-    if (select) {
-      select.addEventListener("change", () => selectRun(select.value));
-    }
-    const reload = document.getElementById("reloadBtn");
-    if (reload) reload.addEventListener("click", () => window.location.reload());
-    const deleteAll = document.getElementById("deleteCompleted");
-    if (deleteAll) deleteAll.addEventListener("click", deleteCompleted);
-    const stopAll = document.getElementById("stopAllRuns");
-    if (stopAll) stopAll.addEventListener("click", stopAllRuns);
-    setupTabs();
-    setupTheme();
-    setupLiveToggle();
-    const selectAllUpdates = document.getElementById("selectAllUpdates");
-    if (selectAllUpdates) {
-      selectAllUpdates.addEventListener("click", () => {
-        document.querySelectorAll("#harnessUpdates input[data-update-id]").forEach((item) => { item.checked = true; });
-      });
-    }
-    const submitUpdates = document.getElementById("submitUpdates");
-    if (submitUpdates) submitUpdates.addEventListener("click", submitSelectedUpdates);
-    const continueK = document.getElementById("continueK");
-    if (continueK) {
-      continueK.addEventListener("click", () => {
-        const run = current();
-        if (run) controlRun(run.id, "resume");
-      });
-    }
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) refreshNow();
-    });
-    window.addEventListener("focus", () => { refreshNow(); });
-    render();
-    startLive();
-  }
-
-  window.HBenchDashboard = { init: init };
-})();
+const boot = window.HBENCH_DATA || {runs: []};
+if (boot.runs && boot.runs.length) { applyData(boot); } else { renderEmpty(); }
+if (LIVE_DATA) {
+  window.addEventListener("focus", refreshData);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshData(); });
+  window.setInterval(refreshData, 3000);
+}

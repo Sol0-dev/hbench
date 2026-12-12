@@ -26,7 +26,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import config, sandbox
+from . import config, harness_source, sandbox
 from .domains import DomainPack, Task
 from .harness import Harness
 
@@ -98,13 +98,14 @@ class AttemptRequest:
     other_runs_text: str = ""
     stop_text: str = ""
     extra_env: dict[str, str] = field(default_factory=dict)
+    project_root: Path | None = None
+    harness_scope: str = "project"
 
 
-def _write_solver_agent(workspace: Path) -> Path:
+def _write_solver_agent(workspace: Path, allow_network: bool = False) -> Path:
     path = workspace / ".opencode" / "agents" / "worker.md"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        """---
+    body = """---
 description: Project worker
 mode: primary
 steps: 100000
@@ -146,9 +147,14 @@ permissions:
     resource: "../**"
     effect: deny
 ---
-""",
-        encoding="utf-8",
-    )
+"""
+    if allow_network:
+        body = body.replace(
+            '  - action: "webfetch"\n    resource: "*"\n    effect: deny\n', ""
+        ).replace(
+            '  - action: "websearch"\n    resource: "*"\n    effect: deny\n', ""
+        )
+    path.write_text(body, encoding="utf-8")
     return path
 
 
@@ -158,10 +164,23 @@ def run_attempt(req: AttemptRequest) -> AttemptOutput:
     shutil.rmtree(req.workspace, ignore_errors=True)
     req.workspace.mkdir(parents=True, exist_ok=True)
     (req.workspace / "artifacts" / "raw").mkdir(parents=True, exist_ok=True)
-    _write_solver_agent(req.workspace)
+    source_info = harness_source.install(req.workspace, req.project_root, req.harness_scope)
+    allow_network = req.harness_scope != "none"
+    if source_info.scope != "none":
+        source_history = req.workspace / "history"
+        source_history.mkdir(parents=True, exist_ok=True)
+        (source_history / "harness-source.json").write_text(
+            json.dumps(source_info.to_dict(), indent=2) + "\n",
+            encoding="utf-8",
+        )
+    _write_solver_agent(req.workspace, allow_network=allow_network)
     if req.engine == "opencode":
         req.agent = "worker"
-    policy = sandbox.write_policy(req.workspace, req.target, req.target_kind)
+    policy = sandbox.write_policy(req.workspace, req.target, req.target_kind, allow_network=allow_network)
+    if req.harness_scope != "none":
+        merged_config = harness_source.merge_config(req.workspace, req.project_root, req.harness_scope)
+        policy["document"] = merged_config.get("document", policy.get("document", {}))
+        policy["mcp_servers"] = merged_config.get("mcp_servers", [])
     components = dict(req.harness.components)
     for key, value in list(components.items()):
         if isinstance(value, str):
@@ -228,6 +247,10 @@ def _env(req: AttemptRequest) -> dict[str, str]:
     # Neutral marker used only by the local MCP guard. No run id, task id, k,
     # candidate, benchmark name, or score is exposed to the child process.
     env["AGENT_WORKSPACE"] = str(req.workspace)
+    if req.harness_scope in ("global", "both"):
+        config_home = req.workspace / ".config"
+        config_home.mkdir(parents=True, exist_ok=True)
+        env["XDG_CONFIG_HOME"] = str(config_home)
     try:
         policy = sandbox.build_policy(req.workspace, req.target, req.target_kind)
         env.update(sandbox.env_policy(policy))

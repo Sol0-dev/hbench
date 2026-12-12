@@ -122,9 +122,9 @@ final score down.
 
 ## Harness2 loop
 
-Each round follows Propose, Probe, Compose: propose a fix and an exploration
-candidate, probe both in fresh workspaces, judge the evidence, and compose the
-best candidate while carrying reusable memory and assets forward.
+Each round follows Propose, Probe, Compose, Confirm: propose two candidates,
+probe both, judge the evidence, compose the best with reusable memory, then
+probe the adopted harness once more. Adoption stands only if it does not regress.
 
 The eight Harness2 components are system prompt, guardrails, memory, tool
 guidance, subagents, skills, scripts, and plugins. The task-level loop is

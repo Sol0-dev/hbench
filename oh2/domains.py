@@ -21,6 +21,8 @@ class Task:
     objective: str
     focus: str
     kind: str = "generic"
+    description: str = ""
+    mode: str = "task"
     min_findings: int = 1
     min_score: int = 70
     coverage_min: int = 1
@@ -36,6 +38,9 @@ class Task:
         standard_hint: str = "",
     ) -> str:
         extra = f"\nNotes: {self.hint}\n" if self.hint else ""
+        description = (
+            f"\nTASK DESCRIPTION\n{self.description}\n" if self.description else ""
+        )
         return f"""You are a careful security researcher.
 
 TARGET
@@ -45,7 +50,7 @@ Target type: {target_kind}
 
 GOAL: {self.title}
 {self.objective}
-{extra}
+{description}{extra}
 EVIDENCE CONTRACT
 1. Work only inside the current workspace. Save raw evidence under artifacts/raw/.
 2. Write artifacts/findings.json as a JSON array. Each finding must contain:
@@ -261,9 +266,9 @@ AI_SECURITY = DomainPack(
 
 CTF = DomainPack(
     id="ctf",
-    name="CTF and Offensive Security Researcher",
-    aliases=("ctf", "capture the flag", "offensive", "pentest", "vulnerable machine", "vulnhub", "htb"),
-    summary="Capture the flag challenges, vulnerable machines, and exploitation paths.",
+    name="Ethical Hacking Researcher",
+    aliases=("ctf", "capture the flag", "ethical hacking", "ethical hacker", "offensive", "pentest", "vulnerable machine", "vulnhub", "htb", "ctf and offensive security researcher"),
+    summary="Ethical hacking, vulnerable machines, exploitation paths, and proof of concept validation.",
     tasks=(
         Task(
             id="recon",
@@ -283,8 +288,8 @@ CTF = DomainPack(
             title="Exploit validation",
             objective=(
                 "Identify and validate an exploitation path. Show the vulnerable condition, the "
-                "payload or sequence, and the observed result. Use the least invasive action that "
-                "proves access."
+                "payload or sequence, and the observed result. Demonstrate a reproducible proof "
+                "of concept without artificially limiting the exploit path the task requires."
             ),
             focus="exploit",
             kind="injection",
@@ -653,6 +658,8 @@ def load_pack(path: str | Path) -> DomainPack:
                 id=str(item["id"]),
                 title=str(item.get("title", item["id"])),
                 objective=str(item.get("objective", "")),
+                description=str(item.get("description", item.get("objective", ""))),
+                mode=str(item.get("mode", "task")),
                 focus=str(item.get("focus", "custom")),
                 kind=str(item.get("kind", "generic")),
                 min_findings=int(item.get("min_findings", 1)),
@@ -752,24 +759,26 @@ def infer_kind(text: str) -> tuple[str, str, int, int]:
     return "generic", "validation", 1, 1
 
 
-def make_custom_task(text: str, index: int = 1) -> Task:
+def make_custom_task(text: str, index: int = 1, mode: str = "task") -> Task:
+    """Build a task directly from the user's free-form description.
+
+    No keyword classification: the description is the task. The judge scores the
+    evidence and report rather than matching the text to a fixed task kind.
+    """
     phrase = re.sub(r"\s+", " ", (text or "").strip()).strip(" .,;:-")
-    kind, focus, min_findings, coverage = infer_kind(phrase)
+    phrase = phrase or "Assess the target and produce evidence backed findings"
     slug = re.sub(r"[^a-z0-9]+", "-", phrase.lower()).strip("-")[:36] or f"custom-{index}"
-    objective = (
-        f"Pursue this user defined goal: {phrase}. Define the expected versus observed result, "
-        "capture raw evidence, and write the same findings and report artifacts. If the goal "
-        "splits into smaller checks, run the smallest checks first and record each result."
-    )
     return Task(
         id=slug,
-        title=phrase[:80] or f"Custom goal {index}",
-        objective=objective,
-        focus=focus,
-        kind=kind,
-        min_findings=min_findings,
+        title=phrase[:80],
+        objective=phrase,
+        description=phrase,
+        focus="task",
+        kind="generic",
+        min_findings=1,
         min_score=70,
-        coverage_min=coverage,
+        coverage_min=1,
         aliases=(phrase.lower(),),
-        hint="This task came from the user's request, not from a fixed benchmark list.",
+        hint="This task is defined by the user's description, not by a fixed benchmark category.",
+        mode=mode if mode in ("task", "goal") else "task",
     )
