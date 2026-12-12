@@ -128,6 +128,40 @@ class CoreFixTests(unittest.TestCase):
         self.assertEqual(heavy["token_efficiency"], 25.0)
         self.assertEqual(heavy["speed"], 20.0)
 
+    def test_panel_failures_count_every_graded_attempt(self) -> None:
+        from oh2.store import apply_capability_matrix
+
+        task = {
+            "task_id": "flag-1",
+            "title": "Flag 1",
+            "kind": "custom",
+            "status": "complete",
+            "best_score": 90,
+            "achieved": True,
+            "per_k": [{"k": 0, "score": 90}, {"k": 1, "score": 40}],
+            "attempts": [
+                {"k": 0, "score": 90, "judge": {"panel": [{"passed": True}]}},
+                {"k": 1, "score": 40, "judge": {"panel": [{"passed": False}, {"passed": False}]}},
+            ],
+        }
+        overall = {
+            "tasks_achieved": 1,
+            "tasks_total": 1,
+            "finding_count": 1,
+            "quality_finding_count": 1,
+            "avg_score": 90,
+            "time_s": 60,
+            "owasp": {"A01": 1},
+            "efficiency": {"tokens_per_achieved_task": 15000},
+            "scorecard": {"capability": 0, "goal": 100, "efficiency": 100, "speed": 100},
+        }
+        prompt = {"requested_tasks": 1, "task_accuracy": 1.0}
+        apply_capability_matrix(overall, [task], prompt, "complete")
+        matrix = overall["capability_matrix"]
+        self.assertEqual(matrix["panel_failures"], 2)
+        self.assertEqual(matrix["penalty"], 0.9)
+        self.assertEqual(matrix["score"], round(matrix["raw_score"] * 0.9, 1))
+
     def test_report_quality_uses_average_not_best(self) -> None:
         from oh2.store import prompt_scorecard
 

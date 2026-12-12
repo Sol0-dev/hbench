@@ -473,7 +473,7 @@ def capability_matrix(tasks: list[dict], overall: dict, prompt: dict) -> dict:
     report_quality = prompt.get("report_quality")
     if report_quality is None:
         report_quality = _avg([float(task.get("best_score", 0) or 0) / 100.0 for task in tasks]) * 100.0
-        report_basis = "best task score"
+        report_basis = "average task score"
     else:
         report_quality = float(report_quality) * 100.0
         report_basis = "report quality"
@@ -497,9 +497,9 @@ def capability_matrix(tasks: list[dict], overall: dict, prompt: dict) -> dict:
 
     panel_failures = 0
     for task in tasks:
-        attempt = _best_attempt(task)
-        panel = ((attempt or {}).get("judge") or {}).get("panel") or []
-        panel_failures += sum(1 for item in panel if item.get("passed") is False)
+        for attempt in task.get("attempts") or []:
+            panel = ((attempt or {}).get("judge") or {}).get("panel") or []
+            panel_failures += sum(1 for item in panel if item.get("passed") is False)
     penalty = max(0.5, 1.0 - 0.05 * panel_failures)
 
     rows = [
