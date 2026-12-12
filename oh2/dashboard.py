@@ -688,9 +688,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         if path in ("/", "/index.html"):
+            token = (parse_qs(parsed.query).get("token") or [""])[0]
+            if token != self.admin_token and self._admin_cookie() != self.admin_token:
+                self.send_error(403)
+                return
             target = self.store.root / "index.html"
             content_type = "text/html; charset=utf-8"
         elif path == "/dashboard.json":
+            if self._admin_cookie() != self.admin_token:
+                self.send_error(403)
+                return
             target = self.store.root / "dashboard.json"
             content_type = "application/json"
         else:
@@ -855,13 +862,14 @@ def lan_ip() -> str:
         return "127.0.0.1"
 
 
-def urls(host: str, port: int) -> dict:
-    local = f"http://127.0.0.1:{port}/index.html"
+def urls(host: str, port: int, token: str = "") -> dict:
+    suffix = f"?token={token}" if token else ""
+    local = f"http://127.0.0.1:{port}/index.html{suffix}"
     shown = host if host not in ("0.0.0.0", "::") else "0.0.0.0"
     return {
         "local": local,
-        "bind": f"http://{shown}:{port}/index.html",
-        "lan": f"http://{lan_ip()}:{port}/index.html",
+        "bind": f"http://{shown}:{port}/index.html{suffix}",
+        "lan": f"http://{lan_ip()}:{port}/index.html{suffix}",
     }
 
 
@@ -874,20 +882,20 @@ def serve(
     tunnel: bool = True,
 ) -> None:
     render(store)
-    admin_token = secrets.token_urlsafe(24)
+    admin_token = os.environ.get("HBENCH_ADMIN_TOKEN") or secrets.token_urlsafe(24)
     handler = lambda *args, **kwargs: DashboardHandler(  # noqa: E731
         *args, store=store, admin_token=admin_token, **kwargs
     )
     server = ThreadingHTTPServer((host, port), handler)
-    links = urls(host, port)
+    links = urls(host, port, admin_token)
     print(f"dashboard bind: {links['bind']}")
     print(f"dashboard local: {links['local']}")
     print(f"dashboard LAN:   {links['lan']}")
-    print("local prototype only. The server has no authentication. Use it on a trusted network.")
+    print("local prototype only. Open the local URL with its token. Use it on a trusted network.")
     if tunnel:
         public = start_tunnel(store, port)
         if public.get("url"):
-            print(f"public:  {public['url']}")
+            print(f"public:  {public['url']}?token={admin_token}")
     print("press Ctrl+C to stop")
     meta = {
         "pid": os.getpid(),
@@ -895,6 +903,7 @@ def serve(
         "port": port,
         "url": links["lan"],
         "local": links["local"],
+        "token": admin_token,
         "started": now_iso(),
     }
     (store.root / ".server.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
@@ -931,6 +940,9 @@ def start_background(
     if status.get("running"):
         return status
     render(store)
+    admin_token = secrets.token_urlsafe(24)
+    env = dict(os.environ)
+    env["HBENCH_ADMIN_TOKEN"] = admin_token
     log_path = store.root / ".server.log"
     log = log_path.open("a", encoding="utf-8")
     argv = [
@@ -951,15 +963,16 @@ def start_background(
         stdout=log,
         stderr=subprocess.STDOUT,
         start_new_session=True,
-        env=dict(os.environ),
+        env=env,
     )
-    links = urls(host, port)
+    links = urls(host, port, admin_token)
     meta = {
         "pid": proc.pid,
         "host": host,
         "port": port,
         "url": links["lan"],
         "local": links["local"],
+        "token": admin_token,
         "started": now_iso(),
         "log": str(log_path),
     }
@@ -971,6 +984,8 @@ def start_background(
     meta["running"] = _health(links["local"])
     if tunnel:
         meta["tunnel"] = start_tunnel(store, port)
+        if meta["tunnel"].get("url"):
+            meta["tunnel"]["url"] = meta["tunnel"]["url"] + "?token=" + admin_token
     return meta
 
 

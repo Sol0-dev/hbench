@@ -192,13 +192,13 @@ and OWASP distribution.
 
 ## Dashboard
 
-The dashboard binds to `0.0.0.0:8787` by default:
+The dashboard binds to `0.0.0.0:8787` by default. The CLI prints tokenized URLs:
 
 ```text
-local: http://127.0.0.1:8787/index.html
-LAN:   http://<host-ip>:8787/index.html
+local: http://127.0.0.1:8787/index.html?token=...
+LAN:   http://<host-ip>:8787/index.html?token=...
 ```
-Tabs update live every second without a reload: Overview, Tasks, Flags, Per-k, Updates.
+Tabs update live every second without a reload: Overview, Tasks, Flags, Per-k, Updates. The tokenized URL is required; data requests without it return 403.
 
 - Overview: capability, tasks, findings, tokens, time, scorecard, OWASP, per-k charts, live agent activity.
 - Tasks: task table and inspector with description, mode, rounds, flags, notes.

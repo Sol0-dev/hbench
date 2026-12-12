@@ -971,6 +971,9 @@ async function refreshData() {
 }
 
 const boot = window.HBENCH_DATA || {runs: []};
+if (LIVE_DATA && location.search) {
+  try { history.replaceState(null, "", location.pathname); } catch (err) {}
+}
 if (boot.runs && boot.runs.length) { applyData(boot); } else { renderEmpty(); }
 if (LIVE_DATA) {
   window.addEventListener("focus", refreshData);
