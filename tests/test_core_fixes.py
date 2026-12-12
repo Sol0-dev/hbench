@@ -354,6 +354,60 @@ class CoreFixTests(unittest.TestCase):
         self.assertEqual(overall["per_k"][1]["flags"], 3)
 
 
+    def test_per_k_flags_reset_and_extras_are_aggregated(self) -> None:
+        from oh2.store import aggregate
+
+        task = {
+            "task_id": "flag-1",
+            "title": "Flag 1",
+            "status": "complete",
+            "best_score": 80,
+            "achieved": True,
+            "flag_target": 1,
+            "per_k": [
+                {
+                    "k": 0,
+                    "score": 40,
+                    "achieved": False,
+                    "time_s": 10,
+                    "flags": [],
+                    "flag_count": 0,
+                    "extra_flags": [],
+                    "extra_count": 0,
+                },
+                {
+                    "k": 1,
+                    "score": 80,
+                    "achieved": True,
+                    "time_s": 10,
+                    "flags": ["FLAG{one}"],
+                    "flag_count": 1,
+                    "extra_flags": ["FLAG{bonus}"],
+                    "extra_count": 1,
+                },
+                {
+                    "k": 2,
+                    "score": 80,
+                    "achieved": True,
+                    "time_s": 10,
+                    "flags": ["FLAG{one}"],
+                    "flag_count": 1,
+                    "extra_flags": [],
+                    "extra_count": 0,
+                },
+            ],
+            "attempts": [],
+        }
+        overall = aggregate([task], requested_flags=1)
+        self.assertEqual(overall["per_k"][0]["flags"], 0)
+        self.assertEqual(overall["per_k"][1]["flags"], 1)
+        self.assertEqual(overall["per_k"][1]["extra_count"], 1)
+        self.assertEqual(overall["per_k"][1]["new"], 2)
+        self.assertEqual(overall["per_k"][2]["flags"], 1)
+        self.assertEqual(overall["per_k"][2]["new"], 1)
+        self.assertEqual(overall["extra_flag_count"], 1)
+        self.assertEqual(overall["extra_flags"], ["FLAG{bonus}"])
+
     def test_force_delete_stops_active_run_before_removing_it(self) -> None:
         from oh2 import dashboard
         from oh2.domains import Task

@@ -96,6 +96,37 @@ class WorkspaceUpdateTests(unittest.TestCase):
             self.assertEqual(result["workspace_updates"]["updates"], [])
             self.assertNotIn("Save raw evidence", (project / "AGENTS.md").read_text(encoding="utf-8"))
 
+    def test_submitted_updates_merge_and_cannot_duplicate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            first = {
+                "id": "u-keep",
+                "title": "Keep evidence",
+                "summary": "Keep raw evidence.",
+                "task": "recon",
+                "k": 1,
+                "edit": "Keep raw evidence.",
+            }
+            workspace_updates.apply(root, [first])
+            workspace_updates.apply(root, [first])
+            doc = workspace_updates.load(root)
+            self.assertEqual([item["id"] for item in doc["updates"]], ["u-keep"])
+
+            second = {
+                "id": "u-new",
+                "title": "Compare roles",
+                "summary": "Compare two roles.",
+                "task": "authz",
+                "k": 2,
+                "edit": "Compare two roles.",
+            }
+            workspace_updates.apply(root, [second])
+            doc = workspace_updates.load(root)
+            self.assertEqual([item["id"] for item in doc["updates"]], ["u-keep", "u-new"])
+            agents = (root / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertEqual(agents.count("Keep raw evidence."), 1)
+            self.assertEqual(agents.count("Compare two roles."), 1)
+
     def test_existing_agents_text_is_preserved(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

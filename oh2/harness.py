@@ -158,11 +158,22 @@ guidance for this project.
 """
 
     def with_edits(self, edits: Iterable[str], *, label: str, strategy: str = "") -> "Harness":
-        edits = tuple(e.strip() for e in edits if e and e.strip())
-        if not edits and not strategy:
+        # Never duplicate a guidance line across k rounds or across repeated
+        # user submissions.
+        seen = {str(item).strip() for item in self.edits if str(item).strip()}
+        clean: list[str] = []
+        for raw in edits:
+            value = str(raw or "").strip()
+            if not value or value in seen:
+                continue
+            seen.add(value)
+            clean.append(value)
+        if not clean and not strategy:
             return replace(self, label=label)
         memory = self.components.get("memory", "").rstrip()
-        bullets = "\n".join(f"- {e}" for e in edits)
+        lower_memory = memory.lower()
+        fresh = [item for item in clean if item.lower() not in lower_memory]
+        bullets = "\n".join(f"- {item}" for item in fresh)
         if memory:
             memory = f"{memory}\n{bullets}" if bullets else memory
         else:
@@ -175,7 +186,7 @@ guidance for this project.
             self,
             components=components,
             label=label,
-            edits=tuple(list(self.edits) + list(edits)),
+            edits=tuple(list(self.edits) + clean),
             assets=dict(self.assets),
         )
 
@@ -542,6 +553,11 @@ def compose(parent: Harness, winner: Harness, loser: Harness | None, k: int) -> 
         for edit in loser.edits:
             if edit not in edits:
                 edits.append(f"Round {k} carry forward: {edit}")
+    deduped: list[str] = []
+    for edit in edits:
+        if edit not in deduped:
+            deduped.append(edit)
+    edits = deduped
     memory = parent.components.get("memory", "")
     if winner.components.get("memory"):
         memory = winner.components["memory"]

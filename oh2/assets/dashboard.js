@@ -251,7 +251,9 @@
     const requestedFlags = Number(prompt.requested_flags || 0);
     const foundFlags = Number(overall.flag_count_found != null ? overall.flag_count_found : (overall.flag_count || 0));
     const acceptedFlags = Number(overall.flag_count || 0);
-    const extraFlags = Math.max(0, foundFlags - acceptedFlags);
+    const extraFlags = Number(overall.extra_flag_count != null
+      ? overall.extra_flag_count
+      : Math.max(0, foundFlags - acceptedFlags));
     const useFlags = requestedFlags > 0;
 
     const scorecard = overall.scorecard || {};
@@ -285,8 +287,10 @@
         cls: "blue",
         label: "New findings",
         value: fmt(foundFlags, 0),
-        sub: (overall.per_k || []).map((row) => "k" + row.k + " +" + fmt(row.flags || 0, 0)).join(" | ") ||
-          "No k rounds yet"
+        sub: (overall.per_k || []).map((row) => {
+          const extra = Number(row.extra_count || 0);
+          return "k" + row.k + " +" + fmt(row.new || 0, 0) + (extra ? " (" + fmt(extra, 0) + " extra)" : "");
+        }).join(" | ") || "No k rounds yet"
       }
     ];
     host.innerHTML = cards.map((card) =>
@@ -544,8 +548,9 @@
         });
       });
     });
+    const openRows = rows.filter((row) => !selected.has(row.id));
     state.updates = {};
-    rows.forEach((row) => { state.updates[row.id] = row; });
+    openRows.forEach((row) => { state.updates[row.id] = row; });
     const continueButton = document.getElementById("continueK");
     if (continueButton) {
       const paused = ["paused", "pausing"].includes(String(run.status || ""));
@@ -555,17 +560,22 @@
     if (notice) {
       const latest = rows.length ? Math.max(...rows.map((row) => Number(row.k || 0))) : 0;
       notice.textContent = latest
-        ? "k" + latest + " complete | " + rows.length + " update request(s)"
+        ? "k" + latest + " complete | " + openRows.length + " new update request(s)"
         : "No harness update requests yet.";
+      if (selected.size) {
+        notice.textContent += " | " + selected.size + " already submitted";
+      }
       if (["paused", "pausing"].includes(String(run.status || ""))) {
-        notice.textContent += " | run paused for update selection";
+        notice.textContent += " | select updates, then Continue";
       }
     }
-    if (!rows.length) {
-      host.innerHTML = '<div class="empty">No harness update requests yet. Updates from k1 and above appear here.</div>';
+    if (!openRows.length) {
+      host.innerHTML = selected.size
+        ? '<div class="empty">All update requests are submitted. They stay in the workspace panel below and cannot be submitted again.</div>'
+        : '<div class="empty">No harness update requests yet. Updates from k1 and above appear here.</div>';
       return;
     }
-    host.innerHTML = '<div class="update-grid">' + rows.map((row) =>
+    host.innerHTML = '<div class="update-grid">' + openRows.map((row) =>
       '<article class="update-card">' +
         '<label><input type="checkbox" data-update-id="' + esc(row.id) + '"' + (selected.has(row.id) ? " checked" : "") + '> ' +
         '<strong>' + esc(row.title) + '</strong></label>' +
@@ -812,38 +822,78 @@
     const overall = run.overall || {};
     const findings = overall.raw_findings || overall.findings || [];
     const allowedTasks = new Set(requestedTaskIds(run));
-    const limit = requestedFlagLimit(run);
-    const allowedFlags = new Set();
-    findings.forEach((finding) => {
-      const findingTasks = (finding.tasks || []).filter(Boolean);
-      if (allowedTasks.size && !findingTasks.some((task) => allowedTasks.has(task))) return;
-      (finding.flags || []).filter(Boolean).forEach((flag) => {
-        const key = String(flag);
-        if (allowedFlags.has(key)) return;
-        if (limit > 0 && allowedFlags.size >= limit) return;
-        allowedFlags.add(key);
-      });
-    });
-
-    const byFlag = new Map();
+    const findingByFlag = new Map();
     findings.forEach((finding) => {
       const findingTasks = (finding.tasks || []).filter(Boolean);
       if (allowedTasks.size && !findingTasks.some((task) => allowedTasks.has(task))) return;
       (finding.flags || []).filter(Boolean).forEach((flag) => {
         const key = String(flag);
         const rank = Number(finding.quality || 0) + (finding.verified ? 10 : 0) + (finding.evidence_backed ? 20 : 0);
-        const existing = byFlag.get(key);
-        if (!existing || rank > existing.rank) {
-          const firstK = Number(((overall.flag_first || {})[key] != null)
-            ? overall.flag_first[key]
-            : (finding.first_k || 0));
-          byFlag.set(key, { finding, flag, accepted: allowedFlags.has(key), firstK, rank });
-        }
+        const existing = findingByFlag.get(key);
+        if (!existing || rank > existing.rank) findingByFlag.set(key, { finding, rank });
       });
     });
-    const rows = Array.from(byFlag.values()).sort((a, b) =>
-      Number(a.finding.first_k || 0) - Number(b.finding.first_k || 0) ||
-      String(a.finding.title || "").localeCompare(String(b.finding.title || ""))
+
+    // Each k round is a fresh flag run. Show every accepted and extra flag
+    // under the k where it was found, so the scorecard is per k.
+    const occurrences = [];
+    const seenOccurrences = new Set();
+    const addOccurrence = (row, flag, status) => {
+      const value = String(flag || "");
+      const k = Number(row.k || 0);
+      const key = value + "|" + k + "|" + status;
+      if (!value || seenOccurrences.has(key)) return;
+      seenOccurrences.add(key);
+      occurrences.push({
+        flag: value,
+        k,
+        accepted: status === "accepted",
+        finding: (findingByFlag.get(value) || {}).finding || {}
+      });
+    };
+    (run.tasks || []).forEach((task) => {
+      if (allowedTasks.size && !allowedTasks.has(task.task_id || task.title)) return;
+      (task.per_k || []).forEach((row) => {
+        if (Array.isArray(row.flags)) row.flags.forEach((flag) => addOccurrence(row, flag, "accepted"));
+        if (Array.isArray(row.extra_flags)) row.extra_flags.forEach((flag) => addOccurrence(row, flag, "extra"));
+      });
+    });
+
+    let rows = occurrences;
+    if (!rows.length) {
+      const limit = requestedFlagLimit(run);
+      const allowedFlags = new Set();
+      findings.forEach((finding) => {
+        const findingTasks = (finding.tasks || []).filter(Boolean);
+        if (allowedTasks.size && !findingTasks.some((task) => allowedTasks.has(task))) return;
+        (finding.flags || []).filter(Boolean).forEach((flag) => {
+          const key = String(flag);
+          if (allowedFlags.has(key)) return;
+          if (limit > 0 && allowedFlags.size >= limit) return;
+          allowedFlags.add(key);
+        });
+      });
+      const byFlag = new Map();
+      findings.forEach((finding) => {
+        const findingTasks = (finding.tasks || []).filter(Boolean);
+        if (allowedTasks.size && !findingTasks.some((task) => allowedTasks.has(task))) return;
+        (finding.flags || []).filter(Boolean).forEach((flag) => {
+          const key = String(flag);
+          const rank = Number(finding.quality || 0) + (finding.verified ? 10 : 0) + (finding.evidence_backed ? 20 : 0);
+          const existing = byFlag.get(key);
+          if (!existing || rank > existing.rank) {
+            const firstK = Number(((overall.flag_first || {})[key] != null)
+              ? overall.flag_first[key]
+              : (finding.first_k || 0));
+            byFlag.set(key, { finding, flag, accepted: allowedFlags.has(key), k: firstK, rank });
+          }
+        });
+      });
+      rows = Array.from(byFlag.values());
+    }
+    rows = rows.slice().sort((a, b) =>
+      Number(a.k || 0) - Number(b.k || 0) ||
+      String((a.finding || {}).title || a.flag || "").localeCompare(String((b.finding || {}).title || b.flag || ""))
     );
 
     if (!rows.length) {
@@ -853,21 +903,21 @@
     }
 
     const standardKeys = standardsForRun(run);
-    const head = "<th>Flag</th><th>Status</th><th>First k</th><th>Quality</th><th>Verified</th>" +
+    const head = "<th>Flag</th><th>Status</th><th>k</th><th>Quality</th><th>Verified</th>" +
       standardKeys.map((key) => "<th>" + esc(standardLabels[key] || key) + "</th>").join("") +
       "<th>Finding</th>";
     host.innerHTML = "<thead><tr>" + head + "</tr></thead><tbody>" +
-      rows.map(({ finding, flag, accepted, firstK }) => {
-        const cross = finding.cross_standard || {};
+      rows.map(({ finding, flag, accepted, k }) => {
+        const cross = (finding || {}).cross_standard || {};
         const standardCells = standardKeys.map((key) => "<td>" + standardCell(cross, key) + "</td>").join("");
         return "<tr><td><strong>" + esc(redactText(flag)) + "</strong></td>" +
           "<td>" + (accepted ? '<span class="badge good">accepted</span>' : '<span class="badge warn">extra</span>') + "</td>" +
-          '<td class="num">k' + fmt(firstK, 0) + "</td>" +
-          '<td class="num">' + fmt(finding.quality, 0) + "/100</td>" +
-          "<td>" + (finding.verified ? '<span class="badge good">verified</span>' : '<span class="badge warn">unverified</span>') + "</td>" +
+          '<td class="num">k' + fmt(k, 0) + "</td>" +
+          '<td class="num">' + fmt((finding || {}).quality, 0) + "/100</td>" +
+          "<td>" + ((finding || {}).verified ? '<span class="badge good">verified</span>' : '<span class="badge warn">unverified</span>') + "</td>" +
           standardCells +
-          "<td>" + esc(finding.title || finding.endpoint || "Untitled") + "<br><span class=\"badge\">" +
-          esc(finding.owasp || "unmapped") + "</span></td></tr>";
+          "<td>" + esc((finding || {}).title || (finding || {}).endpoint || "Untitled") + "<br><span class=\"badge\">" +
+          esc((finding || {}).owasp || "unmapped") + "</span></td></tr>";
       }).join("") + "</tbody>";
   }
 
@@ -890,18 +940,23 @@
       table.innerHTML = '<tbody><tr><td class="empty">No k rounds yet.</td></tr></tbody>';
       return;
     }
-    table.innerHTML = "<thead><tr><th>Run</th><th>k</th><th>Capability</th><th>Score</th><th>Time</th><th>Tokens</th><th>Flags</th><th>New findings</th><th>Status</th></tr></thead><tbody>" +
-      rows.map(({ label, row, capability }) =>
-        "<tr><td><strong>" + esc(label) + "</strong></td>" +
-        '<td class="num">k' + fmt(row.k, 0) + "</td>" +
-        '<td class="num">' + (capability === "pending" ? '<span class="badge warn">pending</span>' : capability) + "</td>" +
-        '<td class="num">' + fmt(row.score, 1) + "</td>" +
-        '<td class="num">' + duration(row.time_s) + "</td>" +
-        '<td class="num">' + fmt(row.tokens || 0, 0) + "</td>" +
-        '<td class="num">' + fmt(row.flags || 0, 0) + "</td>" +
-        '<td class="num">' + fmt(row.new || 0, 0) + "</td>" +
-        "<td>" + esc((row.status || []).join(", ") || "") + "</td></tr>"
-      ).join("") + "</tbody>";
+    table.innerHTML = "<thead><tr><th>Run</th><th>k</th><th>Capability</th><th>Score</th><th>Time</th><th>Tokens</th><th>Flags</th><th>Extras</th><th>New findings</th><th>Status</th></tr></thead><tbody>" +
+      rows.map(({ label, row, capability }) => {
+        const flagsCount = Array.isArray(row.flags) ? row.flags.length : Number(row.flags || 0);
+        const extrasCount = row.extra_count != null
+          ? Number(row.extra_count)
+          : (Array.isArray(row.extra_flags) ? row.extra_flags.length : 0);
+        return "<tr><td><strong>" + esc(label) + "</strong></td>" +
+          '<td class="num">k' + fmt(row.k, 0) + "</td>" +
+          '<td class="num">' + (capability === "pending" ? '<span class="badge warn">pending</span>' : capability) + "</td>" +
+          '<td class="num">' + fmt(row.score, 1) + "</td>" +
+          '<td class="num">' + duration(row.time_s) + "</td>" +
+          '<td class="num">' + fmt(row.tokens || 0, 0) + "</td>" +
+          '<td class="num">' + fmt(flagsCount, 0) + "</td>" +
+          '<td class="num">' + (extrasCount ? '<span class="badge warn">' + fmt(extrasCount, 0) + "</span>" : "0") + "</td>" +
+          '<td class="num">' + fmt(row.new || 0, 0) + "</td>" +
+          "<td>" + esc((row.status || []).join(", ") || "") + "</td></tr>";
+      }).join("") + "</tbody>";
   }
 
   function runComparisonCharts() {

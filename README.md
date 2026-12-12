@@ -111,10 +111,10 @@ The capability score is the weighted result of five strict judge profiles:
 - Impact auditor: a harmless observation is not a finding.
 - Skeptic: assume the claim is false until the weakest check passes.
 
-A task continues through every prompted k round, even after it passes at an
-earlier k. The first probe runs first; if it passes, the remaining probe for
-that round is skipped. Extra flags stay visible but are capped at the prompted
-task count.
+k0 is always the unrefined baseline. k1 through the prompted k run even when a
+task already passed. Each k starts with a fresh flag and accomplishment count,
+carries only user-selected harness updates, caps accepted flags at the prompted
+count, and lists extra unique flags per k in New findings and the flag scorecard.
 
 Capability is strict: token efficiency reaches 100 only at 15k tokens per
 accomplished task, speed only at 60s, and judge panel failures multiply the
@@ -140,11 +140,11 @@ round it merges sanitized guidance into the current project OpenCode harness:
 `.opencode/agent-harness/harness.json` stores the sanitized harness.
 
 The next `/hbench` run in that project loads those lessons before proposing.
-Global OpenCode config and the OpenCode root are not changed, and existing user
-files are not overwritten or deleted. The isolated rollout sandbox is not the
-improvement target. The solver sees only the goal, target, evidence contract,
-prior method steps, and its workspace. It does not see run ids, task ids, k
-values, candidate labels, scores, judge output, domains, standards, or flags.
+Update requests appear once per completed k, not per task or flag; a submitted
+request is never offered again. Global OpenCode config and the OpenCode root are
+not changed, and existing user files are not overwritten or deleted. The solver
+sees only the goal, target, evidence contract, prior method steps, and its
+workspace. It does not see benchmark hints, run ids, task ids, k values, candidate labels, scores, judge output, domains, standards, or flags.
 
 ## Domains and judge basis
 

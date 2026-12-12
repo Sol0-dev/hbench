@@ -19,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import adopt, config, control, dashboard as dash, discovery, executor, history, improvement, install as installer, mcp_install, runlock, standards, summary as run_summary
+from . import adopt, config, control, dashboard as dash, discovery, executor, history, improvement, install as installer, mcp_install, runlock, standards, summary as run_summary, workspace_updates
 from .domains import (
     DomainPack,
     Task,
@@ -33,7 +33,7 @@ from .domains import (
 from .executor import AttemptRequest  # noqa: F401  (public contract)
 from .harness import Harness, build_base
 from .ledger import HBenchLedger
-from .recursion import run_task
+from .recursion import TaskSession, finish_task, refine_round, start_task
 from .store import RunStore, new_run_id, now_iso, valid_run_id
 from .targets import TargetInfo, resolve_target, stop_compose, write_target_doc
 
@@ -794,185 +794,303 @@ def _run_from_args(args, intent: str) -> int:
         for flag_index, flag_task in enumerate(flag_tasks):
             flag_targets[flag_task.id] = base_target + (1 if flag_index < remainder else 0)
 
-    try:
-        for index, task in enumerate(tasks, 1):
-            def _task_paused():
-                doc_local = store.load(run_id)
-                doc_local["status"] = "paused"
-                doc_local["live"] = {"task_id": task.id, "status": "paused", "at": now_iso()}
-                store.save(run_id, doc_local)
-                dash.render(store, run_id)
-                print(f"  paused before {task.id}")
+    task_dirs: dict[str, Path] = {}
+    sessions: dict[str, TaskSession] = {}
+    stop_run = False
+    pause_for_updates = bool(getattr(args, "pause_for_updates", True))
 
-            def _task_resumed():
-                doc_local = store.load(run_id)
+    def _make_persist(task: Task, task_dir: Path):
+        def persist(record, harness):
+            path = task_dir / "attempts" / f"k{record.k}-{record.candidate}.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(record.to_dict(), indent=2) + "\n", encoding="utf-8")
+            with state_lock:
+                doc_live = store.load(run_id)
+                doc_live["live"] = {
+                    "task_id": task.id,
+                    "k": record.k,
+                    "candidate": record.candidate,
+                    "score": record.score,
+                    "status": record.status,
+                    "at": now_iso(),
+                }
+                doc_live["status"] = "running"
+                store.save(run_id, doc_live)
+                dash.render(store, run_id)
+        return persist
+
+    def _make_on_round(task: Task, task_dir: Path):
+        def on_round(task_run):
+            payload = task_run.to_dict()
+            if task_run.status == "running":
+                payload["status"] = "running"
+            with state_lock:
+                doc_local = store.upsert_task(run_id, payload)
                 doc_local["status"] = "running"
-                doc_local["live"] = {"task_id": task.id, "status": "running", "at": now_iso()}
                 store.save(run_id, doc_local)
                 dash.render(store, run_id)
-                print(f"  resumed before {task.id}")
+            last = task_run.per_k[-1] if task_run.per_k else None
+            if last and task_run.best_harness:
+                hdir = task_dir / "harness"
+                hdir.mkdir(parents=True, exist_ok=True)
+                (hdir / f"k{last['k']}.json").write_text(
+                    json.dumps(
+                        {
+                            "k": last["k"],
+                            "score": task_run.best_score,
+                            "components": task_run.best_harness,
+                            "assets": task_run.best_assets,
+                            "edits": (task_run.harness_history[-1].get("edits", []) if task_run.harness_history else []),
+                        },
+                        indent=2,
+                    ) + "\n",
+                    encoding="utf-8",
+                )
+                try:
+                    (hdir / f"k{last['k']}-AGENTS.md").write_text(
+                        Harness(components=dict(task_run.best_harness), label="judge-refined").render(
+                            domain, task, target_info.resolved, target_info.kind, target_info.scope_note
+                        ),
+                        encoding="utf-8",
+                    )
+                except Exception:
+                    pass
+            if (
+                adopt_scope in ("project", "both")
+                and last
+                and (last.get("k") == 0 or last.get("status") == "adopted")
+            ):
+                try:
+                    adopt.apply_project_guidance(
+                        project_root=project_root,
+                        task_runs=[task_run.to_dict()],
+                    )
+                except Exception:
+                    pass
+            if last:
+                mark = "pass" if last.get("achieved") else "open"
+                delta = f"  {int(last.get('improved', 0)):+d}" if last.get("k") else ""
+                print(
+                    f"  k{last['k']}  score {last['score']:>3}  {mark}  "
+                    f"{float(last.get('time_s', 0)):.1f}s{delta}"
+                    f"  new {last.get('new', 0)}  refined {last.get('refined', 0)}"
+                    f"  flags {last.get('flag_count', 0)}  extra {last.get('extra_count', 0)}"
+                    f"  {last.get('adopted_candidate', '')}"
+                )
+        return on_round
 
-            action = control.wait_if_paused(store.dir(run_id), _task_paused, _task_resumed)
-            if action == "stop":
-                doc_local = store.load(run_id)
-                doc_local["status"] = "stopped"
-                doc_local["live"] = {}
-                for item in doc_local.get("tasks", []):
-                    if item.get("status") in ("pending", "running"):
-                        item["status"] = "stopped"
-                        item.setdefault("notes", []).append("stopped by user")
-                store.save(run_id, doc_local)
-                dash.render(store, run_id)
-                print("stopped by user")
-                break
-            if deadline is not None and time.monotonic() >= deadline:
-                print(f"budget exhausted before task {task.id}", file=sys.stderr)
-                doc_local = store.load(run_id)
-                done_ids = {item["task_id"] for item in doc_local.get("tasks", []) if item.get("status") == "complete"}
-                for item in doc_local.get("tasks", []):
-                    if item["task_id"] not in done_ids and item.get("status") == "pending":
-                        item["status"] = "skipped"
-                        item["notes"] = ["time budget exhausted"]
-                doc_local["status"] = "budget_exhausted"
-                store.save(run_id, doc_local)
-                dash.render(store, run_id)
-                break
+    def _save_session(task: Task, session: TaskSession, live_status: str = "running") -> None:
+        with state_lock:
+            doc_local = store.upsert_task(run_id, session.run.to_dict())
+            doc_local["status"] = "running"
+            doc_local["live"] = {
+                "task_id": task.id,
+                "k": session.run.per_k[-1]["k"] if session.run.per_k else 0,
+                "status": live_status,
+                "at": now_iso(),
+            }
+            store.save(run_id, doc_local)
+            dash.render(store, run_id)
+
+    try:
+        # Stage 0: run the base harness once per prompted task. k0 is never
+        # refined. It establishes the baseline for the later k rounds.
+        for index, task in enumerate(tasks, 1):
             print(f"[{index}/{len(tasks)}] {task.id} | {task.title}")
             task_dir = store.dir(run_id) / "tasks" / task.id
             task_dir.mkdir(parents=True, exist_ok=True)
+            task_dirs[task.id] = task_dir
             base = build_base(domain, task, standard)
-            emit_event({"type": "task_started", "task": task.id, "k": k})
+            emit_event({"type": "task_started", "task": task.id, "k": 0})
+            session = start_task(
+                run_id=run_id,
+                task=task,
+                domain=domain,
+                target=target_info.resolved,
+                target_kind=target_info.kind,
+                scope_note=target_info.scope_note,
+                base_harness=base,
+                k_budget=k,
+                mode=mode,
+                max_probes=probes,
+                workspaces=task_dir,
+                work_root=config.WORKSPACE_ROOT,
+                model=model,
+                agent=agent,
+                engine=engine,
+                timeout=timeout,
+                command_template=args.exec_cmd or "",
+                seed=args.seed,
+                standard=standard,
+                persist=_make_persist(task, task_dir),
+                other_runs_text=other_runs_text,
+                flag_target=flag_targets.get(task.id, 0),
+                on_round=_make_on_round(task, task_dir),
+                emit=emit_event,
+                library=library,
+                proposer_mode=proposer_mode,
+                prior_lessons=project_lessons,
+                deadline=deadline,
+                run_dir=store.dir(run_id),
+                project_root=project_root,
+            )
+            sessions[task.id] = session
+            _save_session(task, session, live_status="baseline complete")
 
-            def persist(record, harness, task_id=task.id):
-                path = task_dir / "attempts" / f"k{record.k}-{record.candidate}.json"
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(json.dumps(record.to_dict(), indent=2) + "\n", encoding="utf-8")
-                with state_lock:
-                    doc_live = store.load(run_id)
-                    doc_live["live"] = {
-                        "task_id": task_id,
-                        "k": record.k,
-                        "candidate": record.candidate,
-                        "score": record.score,
-                        "status": record.status,
-                        "at": now_iso(),
-                    }
-                    doc_live["status"] = "running"
-                    store.save(run_id, doc_live)
+        # k1 through k<N>: each round is a fresh flag run for every task. Only
+        # user-selected harness updates carry forward, never earlier flags.
+        for round_k in range(1, int(k) + 1):
+            if stop_run:
+                break
+            for index, task in enumerate(tasks, 1):
+                session = sessions.get(task.id)
+                if session is None:
+                    continue
+                current_action = str(control.read(store.dir(run_id)).get("action", ""))
+                if current_action == "stop":
+                    stop_run = True
+                    for item_session in sessions.values():
+                        item_session.run.status = "stopped"
+                        item_session.run.notes.append("stopped by user")
+                    doc_stop = store.load(run_id)
+                    doc_stop["status"] = "stopped"
+                    doc_stop["live"] = {}
+                    store.save(run_id, doc_stop)
                     dash.render(store, run_id)
-
-            def on_round(task_run, task_id=task.id):
-                payload = task_run.to_dict()
-                if task_run.status == "running":
-                    payload["status"] = "running"
-                with state_lock:
-                    doc_local = store.upsert_task(run_id, payload)
-                    doc_local["status"] = "running"
-                    store.save(run_id, doc_local)
+                    break
+                if deadline is not None and time.monotonic() >= deadline:
+                    for item_session in sessions.values():
+                        item_session.run.status = "budget_exhausted"
+                        item_session.run.notes.append("time budget exhausted before round")
+                    doc_stop = store.load(run_id)
+                    doc_stop["status"] = "budget_exhausted"
+                    doc_stop["live"] = {}
+                    store.save(run_id, doc_stop)
                     dash.render(store, run_id)
-                last = task_run.per_k[-1] if task_run.per_k else None
-                if last and task_run.best_harness:
-                    hdir = task_dir / "harness"
-                    hdir.mkdir(parents=True, exist_ok=True)
-                    (hdir / f"k{last['k']}.json").write_text(
-                        json.dumps(
-                            {
-                                "k": last["k"],
-                                "score": task_run.best_score,
-                                "components": task_run.best_harness,
-                                "assets": task_run.best_assets,
-                                "edits": (task_run.harness_history[-1].get("edits", []) if task_run.harness_history else []),
-                            },
-                            indent=2,
-                        ) + "\n",
-                        encoding="utf-8",
+                    stop_run = True
+                    break
+                print(f"  [k{round_k}] {task.id} | {task.title}")
+                emit_event({"type": "task_started", "task": task.id, "k": round_k})
+                try:
+                    refine_round(
+                        session,
+                        k=round_k,
+                        run_id=run_id,
+                        task=task,
+                        domain=domain,
+                        target=target_info.resolved,
+                        target_kind=target_info.kind,
+                        scope_note=target_info.scope_note,
+                        mode=mode,
+                        max_probes=probes,
+                        workspaces=task_dirs[task.id],
+                        work_root=config.WORKSPACE_ROOT,
+                        model=model,
+                        agent=agent,
+                        engine=engine,
+                        timeout=timeout,
+                        command_template=args.exec_cmd or "",
+                        seed=args.seed,
+                        standard=standard,
+                        persist=_make_persist(task, task_dirs[task.id]),
+                        other_runs_text=other_runs_text,
+                        flag_target=flag_targets.get(task.id, 0),
+                        on_round=_make_on_round(task, task_dirs[task.id]),
+                        emit=emit_event,
+                        library=library,
+                        proposer_mode=proposer_mode,
+                        prior_lessons=project_lessons,
+                        deadline=deadline,
+                        project_root=project_root,
                     )
-                    try:
-                        (hdir / f"k{last['k']}-AGENTS.md").write_text(
-                            Harness(components=dict(task_run.best_harness), label="judge-refined").render(
-                                domain, task, target_info.resolved, target_info.kind, target_info.scope_note
-                            ),
-                            encoding="utf-8",
-                        )
-                    except Exception:
-                        pass
-                if (
-                    adopt_scope in ("project", "both")
-                    and last
-                    and (last.get("k") == 0 or last.get("status") == "adopted")
-                ):
-                    try:
-                        adopt.apply_project_guidance(
-                            project_root=project_root,
-                            task_runs=[task_run.to_dict()],
-                        )
-                    except Exception:
-                        pass
-                if last:
-                    mark = "pass" if last.get("achieved") else "open"
-                    delta = f"  {int(last.get('improved', 0)):+d}" if last.get("k") else ""
-                    print(
-                        f"  k{last['k']}  score {last['score']:>3}  {mark}  "
-                        f"{float(last.get('time_s', 0)):.1f}s{delta}"
-                        f"  new {last.get('new', 0)}  refined {last.get('refined', 0)}"
-                        f"  {last.get('adopted_candidate', '')}"
-                    )
+                except Exception as exc:
+                    failures += 1
+                    print(f"  task {task.id} k{round_k} failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+                    with state_lock:
+                        doc_local = store.load(run_id)
+                        for item in doc_local.get("tasks", []):
+                            if item["task_id"] == task.id:
+                                item["status"] = "failed"
+                                item["notes"] = [f"k{round_k}: {type(exc).__name__}: {exc}"]
+                        doc_local["status"] = "running"
+                        store.save(run_id, doc_local)
+                        dash.render(store, run_id)
+                    continue
+                _save_session(task, session, live_status=f"k{round_k} complete")
 
-            try:
-                task_run = run_task(
-                    run_id=run_id,
-                    task=task,
-                    domain=domain,
-                    target=target_info.resolved,
-                    target_kind=target_info.kind,
-                    scope_note=target_info.scope_note,
-                    base_harness=base,
-                    k_budget=k,
-                    mode=mode,
-                    max_probes=probes,
-                    workspaces=task_dir,
-                    work_root=config.WORKSPACE_ROOT,
-                    model=model,
-                    agent=agent,
-                    engine=engine,
-                    timeout=timeout,
-                    command_template=args.exec_cmd or "",
-                    seed=args.seed,
-                    standard=standard,
-                    persist=persist,
-                    other_runs_text=other_runs_text,
-                    flag_target=flag_targets.get(task.id, 0),
-                    on_round=on_round,
-                    emit=emit_event,
-                    library=library,
-                    proposer_mode=proposer_mode,
-                    prior_lessons=project_lessons,
-                    deadline=deadline,
-                    run_dir=store.dir(run_id),
-                    project_root=project_root,
-                    pause_for_updates=bool(getattr(args, "pause_for_updates", True)),
-                )
-            except Exception as exc:  # keep the rest of the run alive
-                failures += 1
-                print(f"  task failed: {type(exc).__name__}: {exc}", file=sys.stderr)
-                task_run = None
-                doc_local = store.load(run_id)
-                for item in doc_local.get("tasks", []):
-                    if item["task_id"] == task.id:
-                        item["status"] = "failed"
-                        item["notes"] = [f"{type(exc).__name__}: {exc}"]
-                doc_local["status"] = "running"
-                store.save(run_id, doc_local)
-                store.event(run_id, {"type": "task_failed", "task": task.id, "error": str(exc)})
+            if stop_run:
+                break
+            if round_k < int(k) and pause_for_updates:
+                # Write the control first so a client that observes the paused
+                # status can immediately resume without racing the pause write.
+                control.write(store.dir(run_id), "pause")
+                doc_pause = store.load(run_id)
+                doc_pause["status"] = "paused"
+                doc_pause["live"] = {"task_id": "", "k": round_k, "status": "paused", "at": now_iso()}
+                store.save(run_id, doc_pause)
                 dash.render(store, run_id)
-                continue
+                emit_event({"type": "run_paused", "k": round_k})
 
+                selected = workspace_updates.load(project_root).get("updates", []) if project_root else []
+                submitted = {str(item.get("edit") or item.get("summary") or "") for item in selected}
+                pending = 0
+                seen_edits: set[str] = set()
+                for session in sessions.values():
+                    for item in session.run.harness_history:
+                        if int(item.get("k", 0) or 0) != round_k:
+                            continue
+                        for edit in item.get("edits", []):
+                            if not edit or edit in submitted or edit in seen_edits:
+                                continue
+                            seen_edits.add(edit)
+                            pending += 1
+                print(
+                    f"  k{round_k} complete | {pending} update request(s) | "
+                    "select updates, then Continue"
+                )
+                action = control.wait_if_paused(store.dir(run_id))
+                if action == "stop":
+                    stop_run = True
+                    for item_session in sessions.values():
+                        item_session.run.status = "stopped"
+                        item_session.run.notes.append("stopped by user")
+                    doc_stop = store.load(run_id)
+                    doc_stop["status"] = "stopped"
+                    doc_stop["live"] = {}
+                    store.save(run_id, doc_stop)
+                    dash.render(store, run_id)
+                    break
+                if action == "complete":
+                    stop_run = True
+                    break
+                doc_resume = store.load(run_id)
+                doc_resume["status"] = "running"
+                doc_resume["live"] = {"task_id": "", "k": round_k, "status": "running", "at": now_iso()}
+                store.save(run_id, doc_resume)
+                dash.render(store, run_id)
+                emit_event({"type": "run_resumed", "k": round_k})
+
+        # Finalize every task after all prompted k rounds have run.
+        completed_runs = []
+        for index, task in enumerate(tasks, 1):
+            session = sessions.get(task.id)
+            if session is None:
+                continue
+            task_run = finish_task(
+                session,
+                task=task,
+                target=target_info.resolved,
+                library=library,
+            )
             completed_runs.append(task_run.to_dict())
+            task_dir = task_dirs.get(task.id)
+            if task_dir is None:
+                continue
             if task_run.achieved:
                 pass_k = task_run.achieved_k if task_run.achieved_k is not None else task_run.best_k
                 print(
                     f"  task {task.id} passed at k{pass_k}; "
-                    "harness rounds complete, moving to the post-task phase"
+                    "harness rounds complete through the prompted k"
                 )
                 doc_phase = store.load(run_id)
                 doc_phase["run"]["phase"] = "post_task"
@@ -991,7 +1109,11 @@ def _run_from_args(args, intent: str) -> int:
                     "recording it as open and moving on"
                 )
             try:
-                best = Harness(components=dict(task_run.best_harness or {}), label="adopted", assets=dict(task_run.best_assets or {}))
+                best = Harness(
+                    components=dict(task_run.best_harness or {}),
+                    label="adopted",
+                    assets=dict(task_run.best_assets or {}),
+                )
                 (task_dir / "best-harness.json").write_text(
                     json.dumps(
                         {
@@ -1006,7 +1128,13 @@ def _run_from_args(args, intent: str) -> int:
                     encoding="utf-8",
                 )
                 (task_dir / "AGENTS.md").write_text(
-                    best.render(domain, task, target_info.resolved, target_info.kind, target_info.scope_note),
+                    best.render(
+                        domain,
+                        task,
+                        target_info.resolved,
+                        target_info.kind,
+                        target_info.scope_note,
+                    ),
                     encoding="utf-8",
                 )
             except Exception:
@@ -1031,16 +1159,6 @@ def _run_from_args(args, intent: str) -> int:
                 f" | {'achieved' if task_run.achieved else 'not achieved'}"
                 f" | {task_run.cumulative_s:.1f}s"
             )
-            if deadline is not None and time.monotonic() >= deadline:
-                print(
-                    f"  k budget exhausted after {max_minutes} minute(s); "
-                    "stopping the benchmark and moving to the post-run phase"
-                )
-                doc_phase = store.load(run_id)
-                doc_phase["status"] = "budget_exhausted"
-                doc_phase["run"]["phase"] = "post_run"
-                store.save(run_id, doc_phase)
-                break
 
         adoption = adopt.apply(
             run_id=run_id,

@@ -151,6 +151,81 @@ class CliTests(unittest.TestCase):
             ]
             self.assertTrue(any("Compare roles before claiming access control." in edit for edit in k2_edits))
 
+    def test_updates_pause_once_per_k_after_every_task_round(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = root / "project"
+            project.mkdir()
+            runs = root / "runs"
+            env = dict(os.environ)
+            env["HBENCH_FAST_MOCK"] = "1"
+            proc = subprocess.Popen(
+                [
+                    sys.executable, str(ENTRY), "run", "--engine", "mock", "--no-scan",
+                    "--domain", "Web Application and API Security Researcher",
+                    "--target", "lab://stage", "--task", "recon", "--task", "authz",
+                    "-k", "2", "--probes", "1", "--no-serve", "--no-open-ended",
+                    "--project", str(project), "--adopt", "project",
+                    "--runs-dir", str(runs),
+                ],
+                cwd=str(project), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            run_dir = None
+            try:
+                for _ in range(300):
+                    found = list(runs.glob("*/results.json"))
+                    if found:
+                        doc = json.loads(found[0].read_text())
+                        if doc.get("status") == "paused":
+                            run_dir = found[0].parent
+                            break
+                    time.sleep(0.1)
+                self.assertIsNotNone(run_dir, "run did not pause after the k1 stage")
+                doc = json.loads((run_dir / "results.json").read_text())
+                self.assertEqual(doc.get("status"), "paused")
+                by_id = {task["task_id"]: task for task in doc["tasks"]}
+                self.assertEqual([row["k"] for row in by_id["recon"]["per_k"]], [0, 1])
+                self.assertEqual([row["k"] for row in by_id["authz"]["per_k"]], [0, 1])
+
+                workspace_updates.apply(
+                    project,
+                    [
+                        {
+                            "id": "u-stage",
+                            "title": "Compare roles",
+                            "summary": "Compare roles before claiming access control.",
+                            "details": "Use two identities.",
+                            "task": "authz",
+                            "k": 1,
+                            "edit": "Round 1 targeted fix: compare roles",
+                        }
+                    ],
+                )
+                control.write(run_dir, "resume")
+                for _ in range(400):
+                    doc = json.loads((run_dir / "results.json").read_text())
+                    if doc.get("status") == "complete":
+                        break
+                    time.sleep(0.1)
+                self.assertEqual(doc.get("status"), "complete", "run did not finish after one pause per k")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+            doc = json.loads((run_dir / "results.json").read_text())
+            by_id = {task["task_id"]: task for task in doc["tasks"]}
+            for task_id in ("recon", "authz"):
+                self.assertEqual([row["k"] for row in by_id[task_id]["per_k"]], [0, 1, 2])
+                k2_edits = [
+                    edit
+                    for attempt in by_id[task_id].get("attempts", [])
+                    if attempt.get("k") == 2
+                    for edit in attempt.get("harness_edits", [])
+                ]
+                self.assertTrue(
+                    any("Compare roles before claiming access control." in edit for edit in k2_edits),
+                    task_id + " did not load the selected update for k2",
+                )
+
     def test_default_runs_one_prompted_task_and_no_open_ended(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc = self.run_cli(

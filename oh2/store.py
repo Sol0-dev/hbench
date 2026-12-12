@@ -668,6 +668,27 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
         row_score = round(sum(int(r.get("score", 0)) for r in rows) / len(rows), 1)
         row_tokens = k_tokens.get(k, 0)
         row_completed = sum(1 for r in rows if r.get("achieved"))
+        has_flag_data = any(
+            isinstance(r.get("flags"), list) or isinstance(r.get("extra_flags"), list)
+            for r in rows
+        )
+        k_flags = sorted(
+            {
+                str(item)
+                for r in rows
+                for item in (r.get("flags") if isinstance(r.get("flags"), list) else [])
+                if item
+            }
+        )
+        k_extra = sorted(
+            {
+                str(item)
+                for r in rows
+                for item in (r.get("extra_flags") if isinstance(r.get("extra_flags"), list) else [])
+                if item
+            }
+        )
+        k_new = sorted(set(k_flags) | set(k_extra))
         per_k.append(
             {
                 "k": k,
@@ -680,8 +701,11 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
                 "tokens_per_task": round(row_tokens / len(rows), 1) if rows else 0,
                 "score_per_1k_tokens": round(row_score / (row_tokens / 1000), 2) if row_tokens else 0,
                 "improved": sum(int(r.get("improved", 0)) for r in rows),
-                "new": first_seen.get(k, 0),
-                "flags": flags_first.get(k, 0),
+                "new": len(k_new) if has_flag_data else first_seen.get(k, 0),
+                "flags": len(k_flags) if has_flag_data else flags_first.get(k, 0),
+                "flag_values": k_flags,
+                "extra_count": len(k_extra),
+                "extra_flags": k_extra,
                 "refined": sum(int(r.get("refined", 0)) for r in rows),
                 "status": [r.get("status", "") for r in rows],
                 "notes": [note for r in rows for note in (r.get("notes") or [])][:8],
@@ -689,6 +713,16 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
                 "adopted_candidate": [r.get("adopted_candidate", "") for r in rows],
             }
         )
+
+    extra_flags = sorted(
+        {
+            str(flag)
+            for task in tasks
+            for row in task.get("per_k", [])
+            for flag in (row.get("extra_flags") if isinstance(row.get("extra_flags"), list) else [])
+            if flag
+        }
+    )
 
     owasp: dict[str, int] = {}
     for finding in findings:
@@ -751,6 +785,8 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
         "flag_count_found": len(found_flags),
         "flags": flags,
         "found_flags": found_flags,
+        "extra_flag_count": len(extra_flags),
+        "extra_flags": extra_flags,
         "flag_first": flag_first,
         "refined_total": sum(int(r.get("refined", 0)) for r in per_k),
         "improved_total": sum(int(r.get("improved", 0)) for r in per_k),

@@ -94,19 +94,27 @@ def _rewrite_agents(project_root: Path, updates: list[dict]) -> None:
 
 
 def apply(project_root: Path, updates: list[dict]) -> dict:
-    clean = []
-    seen = set()
+    """Merge newly selected updates into the workspace.
+
+    A submitted request is never duplicated. Re-selecting the same id is a
+    no-op replacement, so the user cannot submit the same request again.
+    """
+    merged = list(load(project_root).get("updates", []))
+    positions = {item["id"]: index for index, item in enumerate(merged)}
     for item in updates:
         if not isinstance(item, dict):
             continue
         value = _clean_update(item)
-        if not value["id"] or value["id"] in seen:
+        if not value["id"]:
             continue
-        seen.add(value["id"])
-        clean.append(value)
-    doc = {"updates": clean}
+        if value["id"] in positions:
+            merged[positions[value["id"]]] = value
+        else:
+            positions[value["id"]] = len(merged)
+            merged.append(value)
+    doc = {"updates": merged}
     _write_json(_path(project_root, UPDATES_REL), doc)
-    _rewrite_agents(project_root, clean)
+    _rewrite_agents(project_root, merged)
     return doc
 
 

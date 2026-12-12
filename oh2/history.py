@@ -74,7 +74,7 @@ def scores_from_attempts(attempts: list[dict]) -> list[str]:
         judge = attempt.get("judge") or {}
         lines.append(
             f"## k{attempt.get('k')} {attempt.get('candidate')} | score {attempt.get('score')} | "
-            f"achieved {attempt.get('achieved')} | {attempt.get('status')}"
+            f"{attempt.get('status')}"
         )
         checks = judge.get("checks") or {}
         if checks:
