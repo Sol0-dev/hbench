@@ -260,6 +260,23 @@ class CoreFixTests(unittest.TestCase):
         self.assertEqual(overall["per_k"][0]["flags"], 3)
         self.assertEqual(overall["per_k"][1]["flags"], 3)
 
+
+    def test_force_delete_stops_active_run_before_removing_it(self) -> None:
+        from oh2 import dashboard
+        from oh2.domains import Task
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = RunStore(tmp)
+            task = Task(id="recon", title="Recon", objective="test", focus="surface", kind="recon")
+            store.create(run_id="run-active", spec={"domain": "test", "k": 0, "pid": 999999}, tasks=[task], target={"raw": "lab://x"})
+            doc = store.load("run-active")
+            doc["status"] = "running"
+            doc["run"]["pid"] = 999999
+            store.save("run-active", doc)
+            result = dashboard.delete_run(store, "run-active", force=True)
+            self.assertEqual(result["deleted"], "run-active")
+            self.assertFalse((Path(tmp) / "run-active").exists())
+
     def test_single_run_lock_blocks_the_same_request(self) -> None:
         from oh2 import runlock
 

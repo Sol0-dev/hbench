@@ -20,7 +20,7 @@
 
       <nav class="nav" role="tablist" aria-label="Dashboard sections">
         <button class="tab nav-item" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" data-tab="overview"><span class="nav-ico">01</span> Overview</button>
-        <button class="tab nav-item" role="tab" id="tab-tasks" aria-controls="panel-tasks" aria-selected="false" data-tab="tasks"><span class="nav-ico">02</span> Tasks</button>
+        <button class="tab nav-item" role="tab" id="tab-tasks" aria-controls="panel-tasks" aria-selected="false" data-tab="tasks"><span class="nav-ico">02</span> Flags</button>
         <button class="tab nav-item" role="tab" id="tab-runs" aria-controls="panel-runs" aria-selected="false" data-tab="runs"><span class="nav-ico">03</span> All runs</button>
       </nav>
 
@@ -95,21 +95,31 @@
         </section>
 
         <section class="panel" id="panel-tasks" role="tabpanel" aria-labelledby="tab-tasks" hidden>
-          <div class="card">
-            <div class="section-head"><h3>Task heatmap</h3><p>Score by prompted task and k. Empty cells are rounds that did not run.</p></div>
-            <div class="table-wrap"><div id="heatmap"></div></div>
-          </div>
           <div class="card section-card">
-            <div class="section-head"><h3>Flag scorecard</h3><p>Flags for the prompted task or tasks. Extra flags stay visible but are marked as extra and are not accepted.</p></div>
+            <div class="section-head"><h3>Flag scorecard</h3><p>Individual flags found by the agent. Extra flags stay visible but are marked as extra and are not accepted.</p></div>
             <div class="table-wrap"><table id="flagScorecard"></table></div>
-          </div>
-          <div class="card section-card">
-            <div class="section-head"><h3>Task detail</h3><p>Flag, report, and the actual request and response for each prompted task. Extra flags are marked and not accepted.</p></div>
-            <div class="table-wrap"><table id="taskTable"></table></div>
           </div>
         </section>
 
         <section class="panel" id="panel-runs" role="tabpanel" aria-labelledby="tab-runs" hidden>
+          <div class="grid charts">
+            <div class="card chart-card">
+              <div class="section-head"><h3>Speed per run</h3><p>Seconds per accomplished task</p></div>
+              <svg id="runSpeedChart" class="chart" role="img" aria-label="Speed per run"></svg>
+            </div>
+            <div class="card chart-card">
+              <div class="section-head"><h3>Token efficiency per run</h3><p>Score per 1k tokens. Higher is better.</p></div>
+              <svg id="runEfficiencyChart" class="chart" role="img" aria-label="Token efficiency per run"></svg>
+            </div>
+            <div class="card chart-card">
+              <div class="section-head"><h3>Flags passed per run</h3><p>Accepted flags against the requested count</p></div>
+              <svg id="runFlagsChart" class="chart" role="img" aria-label="Flags passed per run"></svg>
+            </div>
+            <div class="card chart-card">
+              <div class="section-head"><h3>New findings per run</h3><p>Unique findings found in each run</p></div>
+              <svg id="runFindingsChart" class="chart" role="img" aria-label="New findings per run"></svg>
+            </div>
+          </div>
           <div class="card">
             <div class="section-head"><h3>Every run</h3><p>Compare models, domains, targets, and k budgets. Delete is localhost only.</p></div>
             <div class="toolbar"><button class="btn danger" type="button" id="stopAllRuns">Stop all runs</button> <button class="btn danger" type="button" id="deleteSelected">Delete selected runs</button> <button class="btn danger" type="button" id="deleteCompleted">Delete completed runs</button></div>

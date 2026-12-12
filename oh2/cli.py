@@ -565,7 +565,7 @@ def _run_from_args(args, intent: str) -> int:
         "standard": standard.id,
         "standard_name": standard.name,
         "profile": profile.to_dict() if profile else {},
-        "refine": "off" if refine_off else "auto",
+        "refine": "off" if k == 0 else "auto",
         "proposer": proposer_mode,
         "adopt": adopt_scope,
         "flags": flags_scope,

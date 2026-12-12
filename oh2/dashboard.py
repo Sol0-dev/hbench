@@ -293,6 +293,42 @@ def _run_status(path: Path) -> str:
     return str(doc.get("status") or "")
 
 
+def _stop_run(store: RunStore, run_id: str) -> None:
+    """Stop one run process before its directory is deleted."""
+    path = store.root / run_id
+    result = path / "results.json"
+    if not result.is_file():
+        return
+    try:
+        doc = json.loads(result.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    control.write(path, "stop")
+    pid = int((doc.get("run") or {}).get("pid") or 0)
+    if pid and pid != os.getpid():
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        for _ in range(40):
+            if not Path(f"/proc/{pid}").exists():
+                break
+            time.sleep(0.1)
+        if Path(f"/proc/{pid}").exists():
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+    doc["status"] = "stopped"
+    doc["finished_at"] = now_iso()
+    doc["live"] = {}
+    for item in doc.get("tasks", []):
+        if item.get("status") in ("pending", "running", "paused"):
+            item["status"] = "stopped"
+            item.setdefault("notes", []).append("stopped before delete")
+    store.save(run_id, doc)
+
+
 def delete_run(store: RunStore, run_id: str, *, force: bool = False) -> dict:
     if not re.fullmatch(r"[A-Za-z0-9._-]+", run_id or ""):
         raise ValueError("invalid run id")
@@ -301,8 +337,10 @@ def delete_run(store: RunStore, run_id: str, *, force: bool = False) -> dict:
     if root not in path.parents or not (path / "results.json").is_file():
         raise FileNotFoundError("run not found")
     status = _run_status(path)
-    if status in ACTIVE_STATUSES and not force:
-        raise RuntimeError("run is active: " + run_id)
+    if status in ACTIVE_STATUSES:
+        if not force:
+            raise RuntimeError("run is active: " + run_id)
+        _stop_run(store, run_id)
     shutil.rmtree(path)
     render(store)
     return {"deleted": run_id}
@@ -318,8 +356,10 @@ def delete_runs(store: RunStore, run_ids: list[str], *, force: bool = False) -> 
         if root not in path.parents or not (path / "results.json").is_file():
             raise FileNotFoundError("run not found: " + run_id)
         status = _run_status(path)
-        if status in ACTIVE_STATUSES and not force:
-            raise RuntimeError("run is active: " + run_id)
+        if status in ACTIVE_STATUSES:
+            if not force:
+                raise RuntimeError("run is active: " + run_id)
+            _stop_run(store, run_id)
         allowed.append(path)
     for path in allowed:
         shutil.rmtree(path)
@@ -394,8 +434,10 @@ def delete_all(store: RunStore, *, force: bool = False) -> dict:
             status = json.loads(result.read_text(encoding="utf-8")).get("status")
         except (OSError, json.JSONDecodeError):
             status = ""
-        if status in ACTIVE_STATUSES and not force:
-            continue
+        if status in ACTIVE_STATUSES:
+            if not force:
+                continue
+            _stop_run(store, result.parent.name)
         removed.append(result.parent.name)
         shutil.rmtree(result.parent, ignore_errors=True)
     render(store)

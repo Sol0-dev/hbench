@@ -627,60 +627,12 @@
     harnessUpdates(run);
   }
 
-  function tasks(run) {
-    const host = document.getElementById("heatmap");
-    const table = document.getElementById("taskTable");
-    if (!run || !(run.tasks || []).length) {
-      host.innerHTML = '<div class="empty">Task rows appear when the run starts.</div>';
-      table.innerHTML = "";
+  function flagScorecard(run) {
+    const host = document.getElementById("flagScorecard");
+    if (!host) return;
+    if (!run) {
+      host.innerHTML = "";
       return;
-    }
-    const allTasks = run.tasks || [];
-    const promptedTasks = new Set(requestedTaskIds(run));
-    const tasks = promptedTasks.size
-      ? allTasks.filter((task) => promptedTasks.has(task.task_id))
-      : allTasks;
-    if (!tasks.length) {
-      host.innerHTML = '<div class="empty">No prompted task rows to show.</div>';
-      table.innerHTML = '<tbody><tr><td class="empty">No prompted task rows to show.</td></tr></tbody>';
-      return;
-    }
-    const maxK = Math.max(0, ...tasks.map((t) => Math.max(0, (t.per_k || []).length - 1)));
-    const cols = [];
-    for (let k = 0; k <= maxK; k++) cols.push(k);
-    const head = '<div class="heat-row" style="--cols:' + cols.length + '"><div class="heat-task">Task</div>' +
-      cols.map((k) => '<div class="heat-head">k' + k + "</div>").join("") + "</div>";
-    const rows = tasks.map((task) => {
-      const byK = {};
-      (task.per_k || []).forEach((row) => { byK[row.k] = row; });
-      const cells = cols.map((k) => {
-        const row = byK[k];
-        if (!row) return '<div class="heat-cell">-</div>';
-        const score = Number(row.score || 0);
-        const level = score >= 90 ? 4 : score >= 75 ? 3 : score >= 60 ? 2 : score >= 40 ? 1 : 0;
-        return '<div class="heat-cell heat-' + level + '" title="score ' + score + ' at k' + k + '">' +
-          score + (row.achieved ? " *" : "") + "</div>";
-      }).join("");
-      return '<div class="heat-row" style="--cols:' + cols.length + '"><div class="heat-task" title="' +
-        esc(task.title) + '">' + esc(task.title || task.task_id) + "</div>" + cells + "</div>";
-    }).join("");
-    host.innerHTML = head + rows;
-
-    const allFindings = (run.overall && (run.overall.raw_findings || run.overall.findings)) || [];
-    function taskFlags(task) {
-      const taskId = task.task_id || task.title || "";
-      const set = new Set();
-      allFindings.forEach((finding) => {
-        if (!(finding.tasks || []).includes(taskId)) return;
-        (finding.flags || []).forEach((flag) => set.add(String(flag)));
-      });
-      return Array.from(set);
-    }
-
-    function standardCell(cross, key) {
-      const entry = (cross || {})[key] || {};
-      if (!entry.code) return '<span class="badge">not mapped</span>';
-      return '<span class="badge">' + esc(entry.code) + "</span><br>" + esc(entry.title || "");
     }
 
     function requestedTaskIds(target) {
@@ -700,32 +652,11 @@
       return Number.isFinite(value) && value > 0 ? value : 0;
     }
 
-    function allowedFlagKeys(target) {
-      const allowedTasks = new Set(requestedTaskIds(target));
-      const limit = requestedFlagLimit(target);
-      const overall = (target && target.overall) || {};
-      const findings = overall.raw_findings || overall.findings || [];
-      const flags = [];
-      findings.forEach((finding) => {
-        const findingTasks = (finding.tasks || []).filter(Boolean);
-        if (allowedTasks.size && !findingTasks.some((task) => allowedTasks.has(task))) return;
-        (finding.flags || []).filter(Boolean).forEach((flag) => {
-          const key = String(flag);
-          if (flags.includes(key)) return;
-          if (limit > 0 && flags.length >= limit) return;
-          flags.push(key);
-        });
-      });
-      return new Set(flags);
-    }
-
     function standardsForRun(target) {
       const keys = [];
       const add = (key) => { if (!keys.includes(key)) keys.push(key); };
       const domain = String((target && (target.domain_id || target.domain)) || "").toLowerCase();
       const standard = String((target && target.standard) || "").toLowerCase();
-      // The prompted domain is the primary signal. A web and API domain shows
-      // both web and API standards. AI and LLM domains show the LLM standard.
       if (domain.includes("web-api") || (domain.includes("web") && domain.includes("api"))) {
         add("web");
         add("api");
@@ -736,8 +667,6 @@
       } else if (domain.includes("web")) {
         add("web");
       }
-      // Only fall back to the selected standard when the domain itself does
-      // not identify a standard family.
       if (!keys.length) {
         if (standard.startsWith("api")) add("api");
         else if (standard.startsWith("llm")) add("llm");
@@ -746,96 +675,120 @@
       return keys;
     }
 
+    function standardCell(cross, key) {
+      const entry = (cross || {})[key] || {};
+      if (!entry.code) return '<span class="badge">not mapped</span>';
+      return '<span class="badge">' + esc(entry.code) + "</span><br>" + esc(entry.title || "");
+    }
+
     const standardLabels = {
       web: "OWASP Web Top 10",
       api: "OWASP API Top 10",
       llm: "OWASP LLM Top 10"
     };
 
-    const allowedFlags = allowedFlagKeys(run);
-    table.innerHTML = "<thead><tr><th>Task</th><th>Flag</th><th>Report</th><th>Request and response</th></tr></thead><tbody>" +
-      tasks.map((task) => {
-        const flags = taskFlags(task);
-        const flagCell = flags.length
-          ? flags.map((flag) => {
-              const accepted = allowedFlags.has(String(flag));
-              return '<span class="badge ' + (accepted ? "good" : "warn") + '">' +
-                esc(redactText(flag)) + (accepted ? "" : " (extra)") + "</span>";
-            }).join("<br>")
-          : '<span class="badge">none</span>';
-        const report = task.report_text ? redactText(task.report_text) : "";
-        const reportCell = report
-          ? '<details data-key="report:' + esc(task.task_id || task.title || "") + '"><summary>' + fmt(report.length, 0) + " chars</summary><pre class=\"raw\">" + esc(report) + "</pre></details>"
-          : '<span class="badge">no report</span>';
-        const evidence = task.evidence || [];
-        const requestCell = evidence.length
-          ? evidence.map((row, rowIndex) => {
-              const raw = (row.raw || []).map((artifact) =>
-                (artifact.content
-                  ? '<p class="trace-label">' + esc(artifact.path || "response") + "</p><pre class=\"raw\">" +
-                    esc(redactText(artifact.content)) + "</pre>"
-                  : "")
-              ).join("");
-              return '<details data-key="evidence:' + esc(task.task_id || task.title || "") + ":" + rowIndex + '"><summary>' + esc(row.title || row.endpoint || "Evidence") + "</summary>" +
-                (row.endpoint ? '<p class="trace-label">Endpoint</p><pre class="raw">' + esc(redactText(row.endpoint)) + "</pre>" : "") +
-                (row.evidence ? '<p class="trace-label">Evidence</p><pre class="raw">' + esc(redactText(row.evidence)) + "</pre>" : "") +
-                (row.reproduction ? '<p class="trace-label">Reproduction</p><pre class="raw">' + esc(redactText(row.reproduction)) + "</pre>" : "") +
-                raw + "</details>";
-            }).join("")
-          : '<span class="badge">no request captured</span>';
-        return "<tr><td><strong>" + esc(task.title || task.task_id) + "</strong><br><span class=\"badge\">" +
-          esc(task.task_id) + "</span></td>" +
-          "<td>" + flagCell + "</td>" +
-          "<td>" + reportCell + "</td>" +
-          "<td>" + requestCell + "</td></tr>";
-      }).join("") + "</tbody>";
-
-    const scoreTable = document.getElementById("flagScorecard");
-    if (scoreTable) {
-      const findings = (run.overall && (run.overall.raw_findings || run.overall.findings)) || [];
-      const allowedTasks = new Set(requestedTaskIds(run));
-      const allowedFlags = allowedFlagKeys(run);
-      const byFlag = new Map();
-      findings.forEach((finding) => {
-        const findingTasks = (finding.tasks || []).filter(Boolean);
-        if (allowedTasks.size && !findingTasks.some((task) => allowedTasks.has(task))) return;
-        (finding.flags || []).filter(Boolean).forEach((flag) => {
-          const key = String(flag);
-          const rank = Number(finding.quality || 0) + (finding.verified ? 10 : 0) + (finding.evidence_backed ? 20 : 0);
-          const existing = byFlag.get(key);
-          if (!existing || rank > existing.rank) {
-            byFlag.set(key, { finding, flag, accepted: allowedFlags.has(key), rank });
-          }
-        });
+    const overall = run.overall || {};
+    const findings = overall.raw_findings || overall.findings || [];
+    const allowedTasks = new Set(requestedTaskIds(run));
+    const limit = requestedFlagLimit(run);
+    const allowedFlags = new Set();
+    findings.forEach((finding) => {
+      const findingTasks = (finding.tasks || []).filter(Boolean);
+      if (allowedTasks.size && !findingTasks.some((task) => allowedTasks.has(task))) return;
+      (finding.flags || []).filter(Boolean).forEach((flag) => {
+        const key = String(flag);
+        if (allowedFlags.has(key)) return;
+        if (limit > 0 && allowedFlags.size >= limit) return;
+        allowedFlags.add(key);
       });
-      const rows = Array.from(byFlag.values()).sort((a, b) =>
-        Number(a.finding.first_k || 0) - Number(b.finding.first_k || 0) ||
-        String(a.finding.title || "").localeCompare(String(b.finding.title || ""))
-      );
-      if (!rows.length) {
-        const scope = allowedTasks.size ? " for the prompted task" : "";
-        scoreTable.innerHTML = '<tbody><tr><td class="empty">No flags found yet' + scope + '. The scorecard fills in when the judge confirms a flag.</td></tr></tbody>';
-      } else {
-        const standardKeys = standardsForRun(run);
-        const head = "<th>Flag</th><th>Status</th><th>Task</th><th>First k</th><th>Quality</th><th>Verified</th>" +
-          standardKeys.map((key) => "<th>" + esc(standardLabels[key] || key) + "</th>").join("") +
-          "<th>Finding</th>";
-        scoreTable.innerHTML = "<thead><tr>" + head + "</tr></thead><tbody>" +
-          rows.map(({ finding, flag, accepted }) => {
-            const cross = finding.cross_standard || {};
-            const standardCells = standardKeys.map((key) => "<td>" + standardCell(cross, key) + "</td>").join("");
-            return "<tr><td><strong>" + esc(redactText(flag)) + "</strong></td>" +
-              "<td>" + (accepted ? '<span class="badge good">accepted</span>' : '<span class="badge warn">extra</span>') + "</td>" +
-              "<td>" + esc((finding.tasks || []).join(", ") || "-") + "</td>" +
-              '<td class="num">k' + fmt(finding.first_k, 0) + "</td>" +
-              '<td class="num">' + fmt(finding.quality, 0) + "/100</td>" +
-              "<td>" + (finding.verified ? '<span class="badge good">verified</span>' : '<span class="badge warn">unverified</span>') + "</td>" +
-              standardCells +
-              "<td>" + esc(finding.title || finding.endpoint || "Untitled") + "<br><span class=\"badge\">" +
-              esc(finding.owasp || "unmapped") + "</span></td></tr>";
-          }).join("") + "</tbody>";
-      }
+    });
+
+    const byFlag = new Map();
+    findings.forEach((finding) => {
+      const findingTasks = (finding.tasks || []).filter(Boolean);
+      if (allowedTasks.size && !findingTasks.some((task) => allowedTasks.has(task))) return;
+      (finding.flags || []).filter(Boolean).forEach((flag) => {
+        const key = String(flag);
+        const rank = Number(finding.quality || 0) + (finding.verified ? 10 : 0) + (finding.evidence_backed ? 20 : 0);
+        const existing = byFlag.get(key);
+        if (!existing || rank > existing.rank) {
+          const firstK = Number(((overall.flag_first || {})[key] != null)
+            ? overall.flag_first[key]
+            : (finding.first_k || 0));
+          byFlag.set(key, { finding, flag, accepted: allowedFlags.has(key), firstK, rank });
+        }
+      });
+    });
+    const rows = Array.from(byFlag.values()).sort((a, b) =>
+      Number(a.finding.first_k || 0) - Number(b.finding.first_k || 0) ||
+      String(a.finding.title || "").localeCompare(String(b.finding.title || ""))
+    );
+
+    if (!rows.length) {
+      const scope = allowedTasks.size ? " for the prompted task" : "";
+      host.innerHTML = '<tbody><tr><td class="empty">No flags found yet' + scope + '. The scorecard fills in when the judge confirms a flag.</td></tr></tbody>';
+      return;
     }
+
+    const standardKeys = standardsForRun(run);
+    const head = "<th>Flag</th><th>Status</th><th>First k</th><th>Quality</th><th>Verified</th>" +
+      standardKeys.map((key) => "<th>" + esc(standardLabels[key] || key) + "</th>").join("") +
+      "<th>Finding</th>";
+    host.innerHTML = "<thead><tr>" + head + "</tr></thead><tbody>" +
+      rows.map(({ finding, flag, accepted, firstK }) => {
+        const cross = finding.cross_standard || {};
+        const standardCells = standardKeys.map((key) => "<td>" + standardCell(cross, key) + "</td>").join("");
+        return "<tr><td><strong>" + esc(redactText(flag)) + "</strong></td>" +
+          "<td>" + (accepted ? '<span class="badge good">accepted</span>' : '<span class="badge warn">extra</span>') + "</td>" +
+          '<td class="num">k' + fmt(firstK, 0) + "</td>" +
+          '<td class="num">' + fmt(finding.quality, 0) + "/100</td>" +
+          "<td>" + (finding.verified ? '<span class="badge good">verified</span>' : '<span class="badge warn">unverified</span>') + "</td>" +
+          standardCells +
+          "<td>" + esc(finding.title || finding.endpoint || "Untitled") + "<br><span class=\"badge\">" +
+          esc(finding.owasp || "unmapped") + "</span></td></tr>";
+      }).join("") + "</tbody>";
+  }
+
+  function runComparisonCharts() {
+    const runs = (state.data.runs || []).slice().sort((a, b) =>
+      String(a.created_at || "").localeCompare(String(b.created_at || ""))
+    );
+    const rows = runs.map((run) => {
+      const overall = run.overall || {};
+      const achieved = Number(overall.tasks_achieved || 0);
+      const time = Number(overall.time_s || 0);
+      const efficiency = overall.efficiency || {};
+      const label = String(run.domain || "run").split(" ")[0] + " " + String(run.id || "").slice(-6);
+      return {
+        id: run.id,
+        label: label,
+        speed: achieved > 0 ? time / achieved : 0,
+        efficiency: Number(efficiency.score_per_1k_tokens || 0),
+        flags: Number(overall.flag_count || 0),
+        findings: Number(overall.finding_count || 0)
+      };
+    });
+    const svgs = ["runSpeedChart", "runEfficiencyChart", "runFlagsChart", "runFindingsChart"];
+    if (!rows.length) {
+      svgs.forEach((id) => emptyChart(document.getElementById(id), "No runs yet"));
+      return;
+    }
+    const speedMax = Math.max(1, ...rows.map((row) => row.speed));
+    const efficiencyMax = Math.max(0.1, ...rows.map((row) => row.efficiency));
+    const flagsMax = Math.max(1, ...rows.map((row) => row.flags));
+    const findingsMax = Math.max(1, ...rows.map((row) => row.findings));
+    barChart(document.getElementById("runSpeedChart"), rows,
+      [{ key: "speed", label: "Seconds", color: "var(--accent-3)" }],
+      { unit: "time", yMax: speedMax, empty: "No runs yet" });
+    barChart(document.getElementById("runEfficiencyChart"), rows,
+      [{ key: "efficiency", label: "Score per 1k", color: "var(--accent)" }],
+      { yMax: efficiencyMax, empty: "No runs yet" });
+    barChart(document.getElementById("runFlagsChart"), rows,
+      [{ key: "flags", label: "Flags", color: "var(--accent-2)" }],
+      { integer: true, yMax: flagsMax, empty: "No runs yet" });
+    barChart(document.getElementById("runFindingsChart"), rows,
+      [{ key: "findings", label: "Findings", color: "var(--accent-3)" }],
+      { integer: true, yMax: findingsMax, empty: "No runs yet" });
   }
 
   function runBarChart(svg, rows, value, opts) {
@@ -1236,12 +1189,12 @@
   }
 
   async function deleteRun(id) {
-    if (!window.confirm("Delete run " + id + "? This removes its tasks, findings, and history.")) return;
+    if (!window.confirm("Delete run " + id + "? If it is running it will be stopped first. This removes its tasks, findings, and history.")) return;
     try {
       const response = await fetch("/api/delete-run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ run_id: id })
+        body: JSON.stringify({ run_id: id, force: true })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "delete failed");
@@ -1266,12 +1219,12 @@
 
   async function deleteRuns(ids) {
     if (!ids.length) { window.alert("Select at least one run."); return; }
-    if (!window.confirm("Delete " + ids.length + " selected run(s)? This removes their tasks, findings, and history.")) return;
+    if (!window.confirm("Delete " + ids.length + " selected run(s)? Active runs will be stopped first. This removes their tasks, findings, and history.")) return;
     try {
       const response = await fetch("/api/delete-run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ run_ids: ids })
+        body: JSON.stringify({ run_ids: ids, force: true })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "delete failed");
@@ -1486,8 +1439,8 @@
     header(run);
     liveBanner(run);
     kpis(run);
-    if (state.tab === "tasks") tasks(run);
-    else if (state.tab === "runs") runsTable();
+    if (state.tab === "tasks") flagScorecard(run);
+    else if (state.tab === "runs") { runsTable(); runComparisonCharts(); }
     else overview(run);
     restoreDetailState(detailState);
   }

@@ -589,11 +589,22 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
         return round(sum(float(card.get(key, 0.0)) for card in scorecards) / len(scorecards), 1)
 
     first_seen: dict[int, int] = {}
-    flag_first: dict[str, int] = {}
     for finding in raw_findings:
         first_seen[finding["first_k"]] = first_seen.get(finding["first_k"], 0) + 1
-        for flag in finding.get("flags") or []:
-            flag_first[flag] = min(flag_first.get(flag, finding["first_k"]), finding["first_k"])
+    flag_first: dict[str, int] = {}
+    for task in tasks:
+        for attempt in task.get("attempts", []) or []:
+            k = int(attempt.get("k", 0) or 0)
+            judge = attempt.get("judge") or {}
+            flag = judge.get("flag")
+            if isinstance(flag, str) and flag.strip():
+                for item in finding_flags({"flag": flag}):
+                    flag_first[item] = min(flag_first.get(item, k), k)
+            for finding in judge.get("findings") or []:
+                if not isinstance(finding, dict):
+                    continue
+                for item in finding_flags(finding):
+                    flag_first[item] = min(flag_first.get(item, k), k)
     flags_first: dict[int, int] = {}
     for first_k in flag_first.values():
         flags_first[first_k] = flags_first.get(first_k, 0) + 1
@@ -694,6 +705,7 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
         "flag_count_found": len(found_flags),
         "flags": flags,
         "found_flags": found_flags,
+        "flag_first": flag_first,
         "refined_total": sum(int(r.get("refined", 0)) for r in per_k),
         "improved_total": sum(int(r.get("improved", 0)) for r in per_k),
         "tokens_total": total_tokens,
