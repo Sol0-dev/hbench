@@ -201,7 +201,7 @@ LAN:   http://<host-ip>:8787/index.html
 Tabs update live every second without a reload: Overview, Tasks, Per-k, Updates.
 
 - Overview: capability, tasks, findings, tokens, time, score composition,
-  OWASP coverage, score and findings per k.
+  OWASP coverage, score and findings per k, and a live agent activity stream.
 - Tasks: task table and inspector with description, mode, rounds, flags, notes.
 - Per-k: probe spread, confirmation scores, token efficiency, task by k
   heatmap, and the aggregate round table.
@@ -267,7 +267,7 @@ python3 -m unittest discover -s tests -v
 
 The suite covers domain inference, task parsing, harness loading, strict
 judging, token efficiency, prompt scorecards, MCP guards, isolation, sandbox
-policy, delete safety, dashboard data, and the mock CLI. Current suite: 95
+policy, delete safety, dashboard data, and the mock CLI. Current suite: 97
 tests.
 
 ## More

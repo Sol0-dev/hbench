@@ -245,6 +245,10 @@ tr.is-focus td:first-child{box-shadow:inset 2px 0 0 var(--accent)}
 .prompt-box + .prompt-box{margin-top:6px}
 .note-list{margin:4px 0 0;padding-left:15px;color:var(--muted);font-size:10.5px;line-height:1.5}
 .note-list li{margin:2px 0}
+.live-card{margin-bottom:12px}
+.live-trace{max-height:260px;overflow:auto;padding-left:0;list-style:none}
+.live-trace li{padding:5px 0;border-bottom:1px solid var(--line)}
+.live-trace code{font-size:10px;word-break:break-all}
 .small-table{font-size:10.5px}
 .small-table th{font-size:8.5px;padding:5px 6px}
 .small-table td{padding:5px 6px}

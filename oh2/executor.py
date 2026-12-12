@@ -100,6 +100,7 @@ class AttemptRequest:
     extra_env: dict[str, str] = field(default_factory=dict)
     project_root: Path | None = None
     harness_scope: str = "project"
+    on_event: object | None = None
 
 
 def _write_solver_agent(workspace: Path, allow_network: bool = False) -> Path:
@@ -287,17 +288,57 @@ def _run_opencode(req: AttemptRequest) -> AttemptOutput:
         argv += ["--agent", req.agent]
     argv.append(req.prompt)
     started = time.monotonic()
+    last_live = 0.0
+
+    def read_output(stream, out) -> None:
+        nonlocal last_live
+        try:
+            for line in stream:
+                out.write(line)
+                out.flush()
+                if not callable(req.on_event):
+                    continue
+                text = line.strip()
+                if not text.startswith("{"):
+                    continue
+                try:
+                    event = json.loads(text)
+                except json.JSONDecodeError:
+                    continue
+                summary = _live_summary(event)
+                if not summary:
+                    continue
+                now = time.monotonic()
+                if summary.get("activity") == "tool" or now - last_live >= 0.5:
+                    last_live = now
+                    try:
+                        req.on_event(summary)
+                    except Exception:
+                        pass
+        finally:
+            try:
+                out.flush()
+            except Exception:
+                pass
+
     try:
         with events.open("w", encoding="utf-8") as out, stderr_path.open("w", encoding="utf-8") as err:
             proc = subprocess.Popen(
                 argv,
                 cwd=str(req.workspace),
-                stdout=out,
+                stdout=subprocess.PIPE,
                 stderr=err,
                 text=True,
+                bufsize=1,
                 env=_env(req),
                 start_new_session=True,
             )
+            reader = threading.Thread(
+                target=read_output,
+                args=(proc.stdout, out),
+                daemon=True,
+            )
+            reader.start()
             with _ACTIVE_LOCK:
                 _ACTIVE.add(proc)
             try:
@@ -310,6 +351,12 @@ def _run_opencode(req: AttemptRequest) -> AttemptOutput:
             finally:
                 with _ACTIVE_LOCK:
                     _ACTIVE.discard(proc)
+                reader.join(timeout=2)
+                try:
+                    if proc.stdout is not None:
+                        proc.stdout.close()
+                except Exception:
+                    pass
     except OSError as exc:
         return AttemptOutput(status="failed", duration_s=0.0, error=str(exc))
 
@@ -341,6 +388,33 @@ def _terminate(proc: subprocess.Popen) -> None:
             os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+
+
+def _live_summary(event: dict) -> dict | None:
+    """Turn one OpenCode JSON event into a small live dashboard update."""
+    if not isinstance(event, dict):
+        return None
+    part = event.get("part") if isinstance(event.get("part"), dict) else event
+    ptype = str(part.get("type", event.get("type", ""))).lower()
+    if ptype in ("reasoning", "thinking"):
+        text = str(part.get("text") or part.get("content") or "").strip()
+        return {"activity": "reasoning", "text": text[:1200]} if text else None
+    if ptype == "text":
+        text = str(part.get("text") or "").strip()
+        return {"activity": "text", "text": text[:1200]} if text else None
+    if ptype in ("tool", "tool_use", "tool_call", "tool-invocation"):
+        state = part.get("state") if isinstance(part.get("state"), dict) else part
+        raw_input = state.get("input") or part.get("input") or part.get("args")
+        if isinstance(raw_input, (dict, list)):
+            raw_input = json.dumps(raw_input, ensure_ascii=False)
+        return {
+            "activity": "tool",
+            "name": str(state.get("tool") or part.get("tool") or part.get("name") or "tool")[:80],
+            "input": str(raw_input or "")[:900],
+            "status": str(state.get("status") or ""),
+            "output": str(state.get("output") or state.get("result") or part.get("output") or "")[:900],
+        }
+    return None
 
 
 def _scan_events(path: Path) -> tuple[int, int, list[str], list[dict], dict, float]:

@@ -745,6 +745,29 @@ def _run_from_args(args, intent: str) -> int:
                 }
                 doc_live["status"] = "running"
                 store.save(run_id, doc_live)
+            elif event.get("type") == "agent_event":
+                doc_live = store.load(run_id)
+                live = dict(doc_live.get("live") or {})
+                live.update(
+                    {
+                        "task_id": event.get("task"),
+                        "k": event.get("k"),
+                        "candidate": event.get("candidate"),
+                        "status": "running",
+                        "at": now_iso(),
+                    }
+                )
+                trace = list(live.get("trace") or [])
+                row = {
+                    key: event.get(key)
+                    for key in ("activity", "text", "name", "input", "status", "output", "at")
+                    if event.get(key) is not None
+                }
+                trace.append(row)
+                live["trace"] = trace[-30:]
+                doc_live["live"] = live
+                doc_live["status"] = "running"
+                store.save(run_id, doc_live)
             elif event.get("type") in ("run_paused", "run_resumed"):
                 doc_live = store.load(run_id)
                 paused = event.get("type") == "run_paused"

@@ -23,7 +23,7 @@ from . import improvement, standards, workspace_updates
 from .domains import DomainPack, Task
 from .executor import AttemptOutput, AttemptRequest, run_attempt
 from .judge import JudgeResult, judge_workspace, weakest_dimension
-from .store import finding_flags
+from .store import finding_flags, now_iso
 
 
 @dataclass
@@ -175,6 +175,15 @@ def _execute(
         remaining = max(1, int(deadline - time.monotonic()))
         timeout = min(timeout, remaining) if timeout > 0 else remaining
     prompt = task.prompt(domain.name, target, target_kind, scope_note, standard_hint)
+    def live_event(event: dict) -> None:
+        if emit:
+            payload = dict(event)
+            payload.update({"type": "agent_event", "task": task.id, "k": k, "candidate": candidate, "at": now_iso()})
+            try:
+                emit(payload)
+            except Exception:
+                pass
+
     req = AttemptRequest(
         run_id=run_id,
         task=task,
@@ -199,6 +208,7 @@ def _execute(
         stop_text=stop_text,
         project_root=project_root,
         harness_scope=harness_scope,
+        on_event=live_event,
     )
     if emit:
         emit({"type": "attempt_start", "task": task.id, "k": k, "candidate": candidate, "harness": harness.id})

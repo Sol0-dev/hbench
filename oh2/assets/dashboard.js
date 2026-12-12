@@ -363,6 +363,25 @@ function kpiCard(label, value, sub) {
     '</span><span class="kpi-sub">' + esc(sub) + "</span></article>";
 }
 
+function liveActivity(run) {
+  const live = (run && run.live) || {};
+  const trace = (live.trace || []).slice(-12).reverse();
+  if (!trace.length) return "";
+  const rows = trace.map((item) => {
+    if (item.activity === "tool") {
+      return '<li><span class="badge good">tool</span> <strong>' + esc(item.name || "tool") + "</strong>" +
+        (item.input ? ' <code>' + esc(item.input) + "</code>" : "") +
+        (item.status ? ' <span class="badge">' + esc(item.status) + "</span>" : "") +
+        (item.output ? '<br><span class="muted">' + esc(item.output) + "</span>" : "") + "</li>";
+    }
+    const label = item.activity === "reasoning" ? "reasoning" : "text";
+    return '<li><span class="badge accent">' + label + "</span> " + esc(item.text || "") + "</li>";
+  }).join("");
+  return '<div class="card live-card"><div class="card-head"><h2>Live activity <span class="sub">streaming from the running agent</span></h2>' +
+    "<p>" + esc(live.task_id || "") + " | k" + esc(live.k == null ? "" : live.k) + " | " + esc(live.candidate || "") + "</p></div>" +
+    '<ul class="note-list live-trace">' + rows + "</ul></div>";
+}
+
 function overviewHTML(run) {
   const o = run.overall || {};
   const perK = o.per_k || [];
@@ -417,7 +436,7 @@ function overviewHTML(run) {
       "<dt>Goal hint</dt><dd class=\"wrap\">" + esc(run.goal_hint || "none") + "</dd>" +
     "</dl>";
 
-  return kpis +
+  return liveActivity(run) + kpis +
     '<div class="chart-grid">' +
       '<div class="card"><div class="card-head"><h2>Score per k <span class="sub">adopted score, probe scores, confirmation</span></h2></div>' +
         '<div class="chart">' + trendChart(perK) + "</div>" +
