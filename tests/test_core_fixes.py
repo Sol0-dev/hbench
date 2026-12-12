@@ -86,12 +86,11 @@ class CoreFixTests(unittest.TestCase):
         self.assertEqual(overall["capability_matrix"]["score_state"], "provisional")
 
     def test_server_side_budget_grows_with_k(self) -> None:
-        self.assertEqual(_budget_minutes(0), 10)
-        self.assertEqual(_budget_minutes(1), 20)
-        self.assertEqual(_budget_minutes(2), 30)
-        self.assertEqual(_budget_minutes(3), 40)
+        self.assertEqual(_budget_minutes(0), 0)
+        self.assertEqual(_budget_minutes(1), 0)
+        self.assertEqual(_budget_minutes(3), 0)
         self.assertEqual(_budget_minutes(3, 7), 7)
-        self.assertEqual(_budget_minutes(3, 0), 1)
+        self.assertEqual(_budget_minutes(3, 0), 0)
         self.assertEqual(_budget_minutes(3, 5000), 5000)
 
     def test_requested_task_count_is_the_flag_cap(self) -> None:

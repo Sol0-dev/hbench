@@ -411,17 +411,16 @@ def _print_plan(domain: DomainPack, tasks: list[Task], k: int, probes: int, mode
 def _budget_minutes(k: int, requested: object = None) -> int:
     """Server-side run budget.
 
-    Without an explicit budget, the run gets 10 minutes for k=0 and 10 extra
-    minutes for every additional k round. There is no fixed upper budget cap;
-    an explicit --max-minutes is honored as given.
+    The default is no time limit. An explicit --max-minutes is honored, and
+    0 or a negative value also means no limit.
     """
-    if requested is not None:
-        try:
-            value = int(requested)
-        except (TypeError, ValueError):
-            value = 0
-        return max(1, value)
-    return max(10, 10 + 10 * max(0, int(k)))
+    if requested is None:
+        return 0
+    try:
+        value = int(requested)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, value)
 
 
 def _run_from_args(args, intent: str) -> int:
@@ -461,7 +460,7 @@ def _run_from_args(args, intent: str) -> int:
     timeout = _pick(args.timeout, parsed, "timeout", DEFAULT_TIMEOUT)
     requested_budget = args.max_minutes if args.max_minutes is not None else parsed.get("max_minutes")
     max_minutes = _budget_minutes(k, requested_budget)
-    deadline = time.monotonic() + max_minutes * 60
+    deadline = time.monotonic() + max_minutes * 60 if max_minutes > 0 else None
     refine_off = bool(getattr(args, "no_refine", False) or getattr(args, "refine", "auto") == "off" or parsed.get("refine") == "off")
     if refine_off or k <= 0:
         k = 0
