@@ -411,7 +411,7 @@ def _print_plan(domain: DomainPack, tasks: list[Task], k: int, probes: int, mode
 def _budget_minutes(k: int, requested: object = None) -> int:
     """Server-side run budget.
 
-    Without an explicit budget, the run gets 10 minutes for k=0 and 5 extra
+    Without an explicit budget, the run gets 10 minutes for k=0 and 10 extra
     minutes for every additional k round. An explicit --max-minutes is honored
     but clamped to a safe range.
     """
@@ -421,7 +421,7 @@ def _budget_minutes(k: int, requested: object = None) -> int:
         except (TypeError, ValueError):
             value = 0
         return max(1, min(1440, value))
-    return max(10, 10 + 5 * max(0, int(k)))
+    return max(10, 10 + 10 * max(0, int(k)))
 
 
 def _run_from_args(args, intent: str) -> int:

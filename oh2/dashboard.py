@@ -115,7 +115,28 @@ def build_data(store: RunStore, current: str | None = None) -> dict:
             meta["overall"] = overall
         except Exception:
             meta["overall"] = {}
-        meta["tasks"] = doc.get("tasks", []) if isinstance(doc.get("tasks"), list) else []
+        raw_tasks = doc.get("tasks", []) if isinstance(doc.get("tasks"), list) else []
+        tasks_payload = []
+        for task in raw_tasks:
+            if not isinstance(task, dict):
+                continue
+            task_copy = dict(task)
+            attempts_payload = []
+            for attempt in task.get("attempts", []) or []:
+                if not isinstance(attempt, dict):
+                    continue
+                attempt_copy = dict(attempt)
+                judge = attempt_copy.get("judge")
+                if isinstance(judge, dict):
+                    attempt_copy["judge"] = {
+                        key: judge.get(key)
+                        for key in ("score", "capability_score", "panel", "checks", "notes", "achieved", "flag")
+                        if key in judge
+                    }
+                attempts_payload.append(attempt_copy)
+            task_copy["attempts"] = attempts_payload
+            tasks_payload.append(task_copy)
+        meta["tasks"] = tasks_payload
         for task in meta["tasks"]:
             if not isinstance(task, dict):
                 continue

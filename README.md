@@ -258,8 +258,8 @@ and rejects calls, so the solver cannot use it to read earlier results.
   invocations of the same request and reports the existing run id instead.
 - A task stops after the exact requested count and then moves to the next task.
 - Active and paused runs require force to delete.
-- Default runs have no time budget, rollout timeout, or output token cap.
-
+- Default runs get 10 minutes for k=0 and 10 extra minutes per k round.
+- Rollout timeout and output token cap remain unset unless the user passes them.
 ## Tests
 
 ```bash

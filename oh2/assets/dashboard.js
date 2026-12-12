@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const state = { data: null, currentId: "", tab: "overview", timer: null, livePaused: false };
+  const state = { data: null, currentId: "", tab: "overview", timer: null, livePaused: false, signature: "" };
   const NS = "http://www.w3.org/2000/svg";
   const REDACT_FLAGS = (() => {
     try { return new URLSearchParams(window.location.search).get("redact") === "1"; } catch (err) { return false; }
@@ -259,10 +259,7 @@
         cls: "accent",
         label: "Capability score",
         value: provisional ? "pending" : fmt(overall.capability_score != null ? overall.capability_score : scorecard.capability, 1) + "/100",
-        sub: "Base " + fmt(overall.baseline_score, 1) + " -> Best " + fmt(overall.avg_score, 1) +
-          " (" + (Number(overall.score_delta || 0) >= 0 ? "+" : "") + fmt(overall.score_delta, 1) + ")" +
-          (provisional ? " | scoring pending" : " | Total " + fmt(overall.total_score != null ? overall.total_score : overall.avg_score, 1) +
-            " | Goal " + fmt(scorecard.goal, 1))
+        sub: provisional ? "Scoring pending until the run finishes" : "Strict nine-dimension matrix"
       },
       {
         cls: "blue",
@@ -537,7 +534,7 @@
       (task.attempts || []).forEach((attempt) => {
         const judge = attempt.judge || {};
         if (!(judge.panel || []).length) return;
-        if (!best || Number(judge.capability_score || 0) > Number(best.judge.capability_score || 0)) {
+        if (!best || Number(attempt.score || 0) > Number(best.attempt.score || 0)) {
           best = { task, attempt, judge };
         }
       });
@@ -552,7 +549,7 @@
       ' | capability ' + fmt(judge.capability_score || best.attempt.score, 0) + '</p>' +
       '<div class="table-wrap"><table><thead><tr><th>Profile</th><th>Score</th><th>Minimum</th><th>Verdict</th><th>Point of view</th></tr></thead><tbody>' +
       (judge.panel || []).map((item) => '<tr><td><strong>' + esc(item.name) + '</strong></td>' +
-        '<td class="num">' + (provisional ? "-" : fmt(item.score, 1)) + '</td>' +
+        '<td class="num">' + fmt(item.score, 1) + '</td>' +
         '<td class="num">' + fmt(item.minimum, 0) + '</td>' +
         '<td><span class="badge ' + (item.passed ? "good" : "bad") + '">' + (item.passed ? "pass" : "fail") + '</span></td>' +
         '<td>' + esc(item.personality) + '</td></tr>').join("") +
@@ -583,7 +580,7 @@
       dimensions.map((item) => '<tr><td><strong>' + esc(item.label || item.key) + '</strong>' +
         (item.estimated ? ' <span class="badge warn">estimate</span>' : '') + '</td>' +
         '<td class="num">' + fmt(Number(item.weight || 0) * 100, 0) + '%</td>' +
-        '<td class="num">' + fmt(item.score, 1) + '</td>' +
+        '<td class="num">' + (provisional ? "-" : fmt(item.score, 1)) + '</td>' +
         '<td>' + esc(item.basis || "") + '</td></tr>').join("") +
       '</tbody></table></div>';
   }
@@ -661,10 +658,13 @@
     }).join("");
     host.innerHTML = head + rows;
 
+    const allFindings = (run.overall && run.overall.findings) || [];
     function taskFlags(task) {
+      const taskId = task.task_id || task.title || "";
       const set = new Set();
-      (task.evidence || []).forEach((row) => {
-        (row.flags || []).forEach((flag) => set.add(flag));
+      allFindings.forEach((finding) => {
+        if (!(finding.tasks || []).includes(taskId)) return;
+        (finding.flags || []).forEach((flag) => set.add(String(flag)));
       });
       return Array.from(set);
     }
@@ -1412,6 +1412,24 @@
         if (!response.ok) throw new Error("no live json");
         const data = await response.json();
         const keep = state.currentId;
+        const signature = (data.runs || []).map((item) => [
+          item.id,
+          item.status,
+          item.updated_at,
+          (item.overall || {}).tasks_achieved,
+          (item.overall || {}).tasks_total,
+          (item.overall || {}).flag_count,
+          (item.overall || {}).finding_count,
+          (item.overall || {}).time_s,
+          (item.live || {}).k,
+          (item.live || {}).status,
+          (item.overall || {}).score_state
+        ].join("|")).join("~");
+        if (signature === state.signature && runById(keep)) {
+          startLive();
+          return;
+        }
+        state.signature = signature;
         state.data = data;
         if (!runById(keep)) {
           state.currentId = data.currentRunId || ((data.runs || [])[0] || {}).id || "";
@@ -1447,9 +1465,9 @@
     header(run);
     liveBanner(run);
     kpis(run);
-    overview(run);
-    tasks(run);
-    runsTable();
+    if (state.tab === "tasks") tasks(run);
+    else if (state.tab === "runs") runsTable();
+    else overview(run);
     restoreDetailState(detailState);
   }
 
@@ -1470,6 +1488,7 @@
         const panel = document.getElementById(item.getAttribute("aria-controls"));
         if (panel) panel.hidden = !active;
       });
+      render();
     }
     tabs.forEach((tab, index) => {
       tab.addEventListener("click", () => activate(tab));

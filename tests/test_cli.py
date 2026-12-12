@@ -127,7 +127,7 @@ class CliTests(unittest.TestCase):
             doc = json.loads(next(Path(tmp).glob("*/results.json")).read_text())
             task = doc["tasks"][0]
             self.assertTrue(task["achieved"])
-            self.assertEqual(doc["run"]["max_minutes"], 25)
+            self.assertEqual(doc["run"]["max_minutes"], 40)
             self.assertEqual(task["per_k"][-1]["k"], task["best_k"])
             self.assertLessEqual(len(task["per_k"]), 3)
             self.assertNotIn("skipped 1 extra probe", " ".join(task.get("notes") or []))

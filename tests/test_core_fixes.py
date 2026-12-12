@@ -87,9 +87,9 @@ class CoreFixTests(unittest.TestCase):
 
     def test_server_side_budget_grows_with_k(self) -> None:
         self.assertEqual(_budget_minutes(0), 10)
-        self.assertEqual(_budget_minutes(1), 15)
-        self.assertEqual(_budget_minutes(2), 20)
-        self.assertEqual(_budget_minutes(3), 25)
+        self.assertEqual(_budget_minutes(1), 20)
+        self.assertEqual(_budget_minutes(2), 30)
+        self.assertEqual(_budget_minutes(3), 40)
         self.assertEqual(_budget_minutes(3, 7), 7)
         self.assertEqual(_budget_minutes(3, 0), 1)
 
