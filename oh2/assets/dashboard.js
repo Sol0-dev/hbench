@@ -346,7 +346,7 @@ function renderHead() {
       '<div class="hero-line"><span class="hero-value">' + score(overall.avg_score) + '</span><span class="hero-den">/100</span></div>' +
       '<div class="hero-sub">weighted ' + score((overall.scorecard || {}).total_score) + " | " + (provisional ? "provisional" : "final") + "</div>" +
     "</div>";
-  const tabs = {overview: "overview", tasks: "tasks", flags: "flags", perk: "perk", updates: "updates"};
+  const tabs = {overview: "overview", tasks: "tasks", flags: "flags", perk: "perk", activity: "activity", updates: "updates"};
   Object.keys(tabs).forEach((key) => {
     const tab = $("#tab-" + key);
     const active = key === state.tab;
@@ -362,31 +362,13 @@ function renderHead() {
   }
   $("#count-flags").textContent = flagCount;
   $("#count-perk").textContent = perK.length;
+  $("#count-activity").textContent = ((run.live || {}).trace || []).length;
   $("#count-updates").textContent = updateItems(run);
 }
 
 function kpiCard(label, value, sub) {
   return '<article class="kpi"><span class="kpi-label">' + esc(label) + '</span><span class="kpi-value">' + value +
     '</span><span class="kpi-sub">' + esc(sub) + "</span></article>";
-}
-
-function liveActivity(run) {
-  const live = (run && run.live) || {};
-  const trace = (live.trace || []).slice(-12).reverse();
-  if (!trace.length) return "";
-  const rows = trace.map((item) => {
-    if (item.activity === "tool") {
-      return '<li><span class="badge good">tool</span> <strong>' + esc(item.name || "tool") + "</strong>" +
-        (item.input ? ' <code>' + esc(item.input) + "</code>" : "") +
-        (item.status ? ' <span class="badge">' + esc(item.status) + "</span>" : "") +
-        (item.output ? '<br><span class="muted">' + esc(item.output) + "</span>" : "") + "</li>";
-    }
-    const label = item.activity === "reasoning" ? "reasoning" : "text";
-    return '<li><span class="badge accent">' + label + "</span> " + esc(item.text || "") + "</li>";
-  }).join("");
-  return '<div class="card live-card"><div class="card-head"><h2>Live activity <span class="sub">streaming from the running agent</span></h2>' +
-    "<p>" + esc(live.task_id || "") + " | k" + esc(live.k == null ? "" : live.k) + " | " + esc(live.candidate || "") + "</p></div>" +
-    '<ul class="note-list live-trace">' + rows + "</ul></div>";
 }
 
 function overviewHTML(run) {
@@ -443,7 +425,7 @@ function overviewHTML(run) {
       "<dt>Goal hint</dt><dd class=\"wrap\">" + esc(run.goal_hint || "none") + "</dd>" +
     "</dl>";
 
-  return liveActivity(run) + kpis +
+  return kpis +
     '<div class="chart-grid">' +
       '<div class="card"><div class="card-head"><h2>Score per k <span class="sub">adopted score, probe scores, confirmation</span></h2></div>' +
         '<div class="chart">' + trendChart(perK) + "</div>" +
@@ -633,6 +615,57 @@ async function downloadExport(kind) {
   }
 }
 
+function activityHTML(run) {
+  const live = (run && run.live) || {};
+  const trace = live.trace || [];
+  if (!trace.length) {
+    return '<div class="card"><div class="card-head"><h2>Activity</h2><p>Live agent stream</p></div><div class="empty"><strong>No live activity yet.</strong>Reasoning, text, and tool calls appear here while a probe runs.</div></div>';
+  }
+  const rows = trace.slice().reverse().map((item) => {
+    const at = item.at ? String(item.at).slice(11, 19) : "";
+    if (item.activity === "tool") {
+      return '<li><span class="badge good">tool</span> <strong>' + esc(item.name || "tool") + "</strong>" +
+        (item.status ? ' <span class="badge">' + esc(item.status) + "</span>" : "") +
+        (item.input ? '<br><code>' + esc(item.input) + "</code>" : "") +
+        (item.output ? '<br><span class="muted">' + esc(item.output) + "</span>" : "") +
+        '<br><span class="muted mono" style="font-size:9px">' + esc(at) + "</span></li>";
+    }
+    const label = item.activity === "reasoning" ? "reasoning" : "text";
+    return '<li><span class="badge accent">' + label + "</span> " + esc(item.text || "") +
+      '<br><span class="muted mono" style="font-size:9px">' + esc(at) + "</span></li>";
+  }).join("");
+  return '<div class="notice"><strong>Live activity.</strong><span>This is the current k probe stream. It updates every second. Download it as JSON for the exact entries shown here.</span></div>' +
+    '<div class="card"><div class="card-head"><h2>Activity</h2><p>' + esc(live.task_id || "") + " | k" + esc(live.k == null ? "" : live.k) + " | " + esc(live.candidate || "") + "</p></div>" +
+    '<div class="toolbar"><button class="btn" type="button" data-activity-export="json">Download activity JSON</button>' +
+    '<button class="btn" type="button" data-export="events">Download raw events JSON</button></div>' +
+    '<ul class="live-trace">' + rows + "</ul></div>";
+}
+
+function downloadActivity() {
+  const run = currentRun();
+  if (!run) return;
+  const live = run.live || {};
+  const payload = {
+    run_id: run.id,
+    domain: run.domain,
+    target: run.target,
+    task_id: live.task_id || "",
+    k: live.k == null ? null : live.k,
+    candidate: live.candidate || "",
+    status: live.status || "",
+    exported_at: new Date().toISOString(),
+    trace: live.trace || []
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {type: "application/json"});
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = "hbench-" + run.id + "-activity.json";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
 function perkHTML(run) {
   const perK = (run.overall && run.overall.per_k) || [];
   if (!perK.length) {
@@ -740,8 +773,9 @@ function renderPanels() {
   $("#panel-tasks").innerHTML = tasksHTML(run);
   $("#panel-flags").innerHTML = flagsHTML(run);
   $("#panel-perk").innerHTML = perkHTML(run);
+  $("#panel-activity").innerHTML = activityHTML(run);
   $("#panel-updates").innerHTML = updatesHTML(run);
-  const panels = {overview: "panel-overview", tasks: "panel-tasks", flags: "panel-flags", perk: "panel-perk", updates: "panel-updates"};
+  const panels = {overview: "panel-overview", tasks: "panel-tasks", flags: "panel-flags", perk: "panel-perk", activity: "panel-activity", updates: "panel-updates"};
   Object.keys(panels).forEach((key) => {
     $("#" + panels[key]).hidden = key !== state.tab;
   });
@@ -863,6 +897,11 @@ $("#tabs").addEventListener("keydown", (event) => {
 });
 
 $("#main").addEventListener("click", (event) => {
+  const activityButton = event.target.closest("[data-activity-export]");
+  if (activityButton) {
+    downloadActivity();
+    return;
+  }
   const exportButton = event.target.closest("[data-export]");
   if (exportButton) {
     downloadExport(exportButton.getAttribute("data-export"));
