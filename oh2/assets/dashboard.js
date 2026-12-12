@@ -252,12 +252,17 @@
     const requestedTasks = Number(prompt.requested_tasks || total || 0);
 
     const scorecard = overall.scorecard || {};
+    const scoreState = overall.score_state || (run && run.status === "running" ? "provisional" : "final");
+    const provisional = scoreState === "provisional";
     const cards = [
       {
         cls: "accent",
         label: "Capability score",
-        value: fmt(overall.total_score != null ? overall.total_score : overall.avg_score, 1) + "/100",
-        sub: "Capability " + fmt(scorecard.capability, 1) + " | Goal " + fmt(scorecard.goal, 1) + " | Efficiency " + fmt(scorecard.efficiency, 1) + " | Speed " + fmt(scorecard.speed, 1)
+        value: provisional ? "pending" : fmt(overall.capability_score != null ? overall.capability_score : scorecard.capability, 1) + "/100",
+        sub: "Base " + fmt(overall.baseline_score, 1) + " -> Best " + fmt(overall.avg_score, 1) +
+          " (" + (Number(overall.score_delta || 0) >= 0 ? "+" : "") + fmt(overall.score_delta, 1) + ")" +
+          (provisional ? " | scoring pending" : " | Total " + fmt(overall.total_score != null ? overall.total_score : overall.avg_score, 1) +
+            " | Goal " + fmt(scorecard.goal, 1))
       },
       {
         cls: "blue",
@@ -268,8 +273,9 @@
       {
         cls: "",
         label: "Token efficiency",
-        value: efficiency.grade || "n/a",
-        sub: fmt(efficiency.total_tokens || 0, 0) + " tokens | " + fmt(efficiency.score_per_1k_tokens || 0, 2) + " score per 1k"
+        value: achieved > 0 ? (efficiency.grade || "n/a") : "n/a",
+        sub: fmt(efficiency.tokens_per_achieved_task || 0, 0) + " tokens per accomplished task | " +
+          fmt(achieved > 0 ? Number(overall.time_s || 0) / achieved : 0, 1) + "s per accomplished task"
       },
       {
         cls: "blue",
@@ -546,10 +552,39 @@
       ' | capability ' + fmt(judge.capability_score || best.attempt.score, 0) + '</p>' +
       '<div class="table-wrap"><table><thead><tr><th>Profile</th><th>Score</th><th>Minimum</th><th>Verdict</th><th>Point of view</th></tr></thead><tbody>' +
       (judge.panel || []).map((item) => '<tr><td><strong>' + esc(item.name) + '</strong></td>' +
-        '<td class="num">' + fmt(item.score, 1) + '</td>' +
+        '<td class="num">' + (provisional ? "-" : fmt(item.score, 1)) + '</td>' +
         '<td class="num">' + fmt(item.minimum, 0) + '</td>' +
         '<td><span class="badge ' + (item.passed ? "good" : "bad") + '">' + (item.passed ? "pass" : "fail") + '</span></td>' +
         '<td>' + esc(item.personality) + '</td></tr>').join("") +
+      '</tbody></table></div>';
+  }
+
+  function capabilityMatrix(run) {
+    const host = document.getElementById("capabilityMatrix");
+    if (!host) return;
+    const matrix = (run && run.overall && run.overall.capability_matrix) || null;
+    const dimensions = (matrix && matrix.dimensions) || [];
+    if (!dimensions.length) {
+      host.innerHTML = '<div class="empty">The capability matrix appears after the first judged attempt.</div>';
+      return;
+    }
+    const state = matrix.score_state || (run && run.status === "running" ? "provisional" : "final");
+    const provisional = state === "provisional";
+    const banner = provisional
+      ? '<p style="margin:0 0 8px;color:var(--muted)"><span class="badge warn">provisional</span> Scoring stays provisional until the run finishes. Baseline ' +
+        fmt(matrix.baseline_score, 1) + ' -> Current ' + fmt(matrix.current_score, 1) +
+        ' (' + (Number(matrix.delta || 0) >= 0 ? "+" : "") + fmt(matrix.delta, 1) + ').</p>'
+      : '<p style="margin:0 0 8px;color:var(--muted)"><span class="badge good">final</span> Baseline ' +
+        fmt(matrix.baseline_score, 1) + ' -> Final ' + fmt(matrix.current_score, 1) +
+        ' (' + (Number(matrix.delta || 0) >= 0 ? "+" : "") + fmt(matrix.delta, 1) + ').</p>';
+    host.innerHTML = banner + '<p style="margin:0 0 8px;color:var(--muted)">Capability matrix score: <strong>' +
+      (provisional ? "pending" : fmt(matrix.score, 1) + "/100") + '</strong></p>' +
+      '<div class="table-wrap"><table><thead><tr><th>Dimension</th><th>Weight</th><th>Score</th><th>Basis</th></tr></thead><tbody>' +
+      dimensions.map((item) => '<tr><td><strong>' + esc(item.label || item.key) + '</strong>' +
+        (item.estimated ? ' <span class="badge warn">estimate</span>' : '') + '</td>' +
+        '<td class="num">' + fmt(Number(item.weight || 0) * 100, 0) + '%</td>' +
+        '<td class="num">' + fmt(item.score, 1) + '</td>' +
+        '<td>' + esc(item.basis || "") + '</td></tr>').join("") +
       '</tbody></table></div>';
   }
 
@@ -582,6 +617,7 @@
       [{ key: "improved", label: "Points gained", color: "var(--accent-3)" }],
       { integer: true, yMax: gainMax, empty: "Points appear after an adopted round" });
     judgePanel(run);
+    capabilityMatrix(run);
     agentTrace(run);
     harnessUpdates(run);
   }

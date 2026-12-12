@@ -111,6 +111,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual([attempt["k"] for attempt in task["attempts"]], [0])
             self.assertEqual(doc["run"]["requested"]["tasks"], 1)
             self.assertEqual(doc["run"]["requested"]["flags"], 1)
+            self.assertEqual(doc["run"]["max_minutes"], 10)
             self.assertIn("probes per round: 1", proc.stdout)
 
     def test_task_stops_after_pass_and_moves_to_post_task_phase(self) -> None:
@@ -126,6 +127,7 @@ class CliTests(unittest.TestCase):
             doc = json.loads(next(Path(tmp).glob("*/results.json")).read_text())
             task = doc["tasks"][0]
             self.assertTrue(task["achieved"])
+            self.assertEqual(doc["run"]["max_minutes"], 25)
             self.assertEqual(task["per_k"][-1]["k"], task["best_k"])
             self.assertLessEqual(len(task["per_k"]), 3)
             self.assertNotIn("skipped 1 extra probe", " ".join(task.get("notes") or []))

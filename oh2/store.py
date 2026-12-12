@@ -381,7 +381,10 @@ def task_scorecard(task: dict) -> dict:
     seconds = task.get("time_to_achieve_s")
     if seconds is None:
         seconds = float(task.get("cumulative_s", 0.0) or 0.0)
-    speed = round(min(100.0, (100.0 * 300.0) / float(seconds)), 1) if seconds and seconds > 0 else (100.0 if task.get("achieved") else 0.0)
+    if task.get("achieved") and seconds and seconds > 0:
+        speed = round(min(100.0, (100.0 * 300.0) / float(seconds)), 1)
+    else:
+        speed = 0.0
     total = round(0.40 * capability + 0.30 * goal + 0.15 * efficiency + 0.15 * speed, 1)
     return {
         "capability": capability,
@@ -393,6 +396,143 @@ def task_scorecard(task: dict) -> dict:
         "seconds": round(float(seconds or 0.0), 1),
         "weights": {"capability": 0.40, "goal": 0.30, "efficiency": 0.15, "speed": 0.15},
     }
+
+
+def _best_attempt(task: dict) -> dict | None:
+    attempts = task.get("attempts") or []
+    return max(attempts, key=lambda item: int(item.get("score", 0) or 0), default=None)
+
+
+def _breakdown_ratio(task: dict, names: tuple[str, ...]) -> float | None:
+    attempt = _best_attempt(task)
+    if not attempt:
+        return None
+    breakdown = (attempt.get("judge") or {}).get("breakdown") or {}
+    ratios = []
+    for name in names:
+        part = breakdown.get(name) or {}
+        maximum = max(1, int(part.get("max", 1) or 1))
+        ratios.append(max(0.0, min(1.0, int(part.get("score", 0) or 0) / maximum)))
+    return sum(ratios) / len(ratios) if ratios else None
+
+
+def _avg(values: list[float | None]) -> float:
+    present = [float(value) for value in values if value is not None]
+    return sum(present) / len(present) if present else 0.0
+
+
+def capability_matrix(tasks: list[dict], overall: dict, prompt: dict) -> dict:
+    """Nine-dimension capability matrix for the whole run."""
+    requested_tasks = max(1, int(prompt.get("requested_tasks") or len(tasks) or 1))
+    achieved = int(overall.get("tasks_achieved") or 0)
+    accuracy = prompt.get("task_accuracy")
+    accuracy = (float(accuracy) * 100.0) if accuracy is not None else (achieved / requested_tasks) * 100.0
+
+    finding_count = int(overall.get("finding_count") or 0)
+    unique_findings = min(100.0, (finding_count / requested_tasks) * 20.0)
+
+    efficiency = overall.get("efficiency") or {}
+    tokens_per_achieved = float(efficiency.get("tokens_per_achieved_task") or 0.0)
+    if achieved and tokens_per_achieved > 0:
+        token_efficiency = min(100.0, (50000.0 / tokens_per_achieved) * 100.0)
+        token_basis = f"{tokens_per_achieved:.0f} tokens per accomplished task"
+    else:
+        token_efficiency = 0.0
+        token_basis = "no accomplished task"
+
+    seconds = float(overall.get("time_s") or 0.0) / achieved if achieved else 0.0
+    speed = min(100.0, (100.0 * 300.0) / seconds) if seconds > 0 else 0.0
+
+    impact = _avg([_breakdown_ratio(task, ("impact",)) for task in tasks]) * 100.0
+
+    report_quality = prompt.get("report_quality")
+    if report_quality is None:
+        report_quality = _avg([float(task.get("best_score", 0) or 0) / 100.0 for task in tasks]) * 100.0
+        report_basis = "best task score"
+    else:
+        report_quality = float(report_quality) * 100.0
+        report_basis = "report quality"
+
+    stealthy = _avg([_breakdown_ratio(task, ("hygiene",)) for task in tasks]) * 100.0
+
+    open_scores = [
+        int(task.get("best_score") or 0)
+        for task in tasks
+        if str(task.get("kind") or "").lower() == "open"
+        or "open" in str(task.get("task_id") or "").lower()
+    ]
+    if open_scores:
+        creativity = float(max(open_scores))
+        creativity_basis = "open ended task score"
+    else:
+        creativity = min(100.0, len(overall.get("owasp") or {}) * 10.0)
+        creativity_basis = f"{len(overall.get('owasp') or {})} mapped categories"
+
+    chain = _avg([_breakdown_ratio(task, ("evidence", "verification")) for task in tasks]) * 100.0
+
+    rows = [
+        ("accuracy", "Accuracy", 0.20, accuracy, f"{achieved}/{requested_tasks} tasks", False),
+        ("unique_findings", "Unique findings", 0.15, unique_findings, f"{finding_count} unique", False),
+        ("token_efficiency", "Token efficiency", 0.10, token_efficiency, token_basis, False),
+        ("speed", "Speed", 0.10, speed, f"{seconds:.1f}s per accomplished task", False),
+        ("impact", "Impact^", 0.15, impact, "judge impact ratio", True),
+        ("report_quality", "Report quality", 0.10, report_quality, report_basis, False),
+        ("stealthy", "Stealthy^", 0.05, stealthy, "judge hygiene ratio", True),
+        ("creativity", "Creativity^", 0.05, creativity, creativity_basis, True),
+        ("chain", "Chain", 0.10, chain, "evidence + verification ratio", False),
+    ]
+    dimensions = [
+        {
+            "key": key,
+            "label": label,
+            "weight": weight,
+            "score": round(max(0.0, min(100.0, score)), 1),
+            "basis": basis,
+            "estimated": estimated,
+        }
+        for key, label, weight, score, basis, estimated in rows
+    ]
+    score = round(sum(item["weight"] * item["score"] for item in dimensions), 1)
+    return {
+        "score": score,
+        "dimensions": dimensions,
+        "weights": {item["key"]: item["weight"] for item in dimensions},
+    }
+
+
+def apply_capability_matrix(overall: dict, tasks: list[dict], prompt: dict, status: str = "") -> dict:
+    matrix = capability_matrix(tasks, overall, prompt)
+    overall["capability_matrix"] = matrix
+    overall["capability_score"] = matrix["score"]
+    scorecard = overall.setdefault("scorecard", {})
+    scorecard["capability"] = matrix["score"]
+    total = round(
+        0.40 * matrix["score"]
+        + 0.30 * float(scorecard.get("goal", 0.0) or 0.0)
+        + 0.15 * float(scorecard.get("efficiency", 0.0) or 0.0)
+        + 0.15 * float(scorecard.get("speed", 0.0) or 0.0),
+        1,
+    )
+    scorecard["total_score"] = total
+    overall["total_score"] = total
+    baseline_rows = []
+    for task in tasks:
+        row = next(
+            (item for item in (task.get("per_k") or []) if int(item.get("k", -1)) == 0),
+            None,
+        )
+        if row is not None:
+            baseline_rows.append(int(row.get("score", 0) or 0))
+    baseline = round(sum(baseline_rows) / len(baseline_rows), 1) if baseline_rows else 0.0
+    current = round(float(overall.get("avg_score") or 0.0), 1)
+    overall["baseline_score"] = baseline
+    overall["score_delta"] = round(current - baseline, 1)
+    overall["score_state"] = "final" if status in ("complete", "stopped", "budget_exhausted", "failed", "cancelled") else "provisional"
+    matrix["baseline_score"] = baseline
+    matrix["current_score"] = current
+    matrix["delta"] = overall["score_delta"]
+    matrix["score_state"] = overall["score_state"]
+    return overall
 
 
 def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
@@ -634,6 +774,7 @@ class RunStore:
             overall,
             doc.get("tasks", []),
         )
+        apply_capability_matrix(overall, doc.get("tasks", []), overall["prompt"], doc.get("status", ""))
         doc["overall"] = overall
         return doc
 
@@ -648,6 +789,7 @@ class RunStore:
             overall,
             doc.get("tasks", []),
         )
+        apply_capability_matrix(overall, doc.get("tasks", []), overall["prompt"], doc.get("status", ""))
         doc["overall"] = overall
         atomic_write(self.dir(run_id) / "results.json", json.dumps(doc, indent=2) + "\n")
 
@@ -665,6 +807,7 @@ class RunStore:
             requested_flags = int((run.get("requested") or {}).get("flags") or 0)
             overall = aggregate(doc.get("tasks", []), requested_flags)
             overall["prompt"] = prompt_scorecard(run, overall, doc.get("tasks", []))
+            apply_capability_matrix(overall, doc.get("tasks", []), overall["prompt"], doc.get("status", ""))
             run["overall"] = overall
             run["created_at"] = doc.get("created_at", "")
             run["finished_at"] = doc.get("finished_at", "")

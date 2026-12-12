@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from oh2 import sandbox, standards
-from oh2.cli import _requested_scope, _resolve_run_standard, parse_intent
+from oh2.cli import _budget_minutes, _requested_scope, _resolve_run_standard, parse_intent
 from oh2.domains import Task, resolve_domain, select_tasks
 from oh2.executor import _write_solver_agent
 from oh2.judge import judge_workspace
@@ -29,6 +29,69 @@ class CoreFixTests(unittest.TestCase):
         parsed = parse_intent('domain "AI Security Researcher" task: 3 goal: "find 5 goals"')
         self.assertEqual(parsed["max_tasks"], 3)
 
+
+
+
+    def test_capability_matrix_has_nine_dimensions_and_score_state(self) -> None:
+        from oh2.store import apply_capability_matrix
+
+        task = {
+            "task_id": "recon",
+            "title": "Recon",
+            "kind": "recon",
+            "status": "complete",
+            "best_score": 40,
+            "achieved": True,
+            "per_k": [{"k": 0, "score": 19}, {"k": 1, "score": 40}],
+            "attempts": [
+                {
+                    "k": 1,
+                    "score": 40,
+                    "judge": {
+                        "breakdown": {
+                            "impact": {"score": 6, "max": 8},
+                            "hygiene": {"score": 4, "max": 4},
+                            "evidence": {"score": 14, "max": 18},
+                            "verification": {"score": 14, "max": 18},
+                        }
+                    },
+                }
+            ],
+        }
+        overall = {
+            "tasks_achieved": 1,
+            "tasks_total": 1,
+            "finding_count": 3,
+            "avg_score": 40,
+            "time_s": 120,
+            "owasp": {"A01": 1, "A02": 1},
+            "efficiency": {"grade": "B", "tokens_per_achieved_task": 20000},
+            "scorecard": {"capability": 0, "goal": 100, "efficiency": 100, "speed": 100},
+        }
+        prompt = {"requested_tasks": 1, "task_accuracy": 1.0, "report_quality": 0.8}
+        apply_capability_matrix(overall, [task], prompt, "complete")
+        matrix = overall["capability_matrix"]
+        labels = [item["label"] for item in matrix["dimensions"]]
+        self.assertEqual(
+            labels,
+            ["Accuracy", "Unique findings", "Token efficiency", "Speed", "Impact^", "Report quality", "Stealthy^", "Creativity^", "Chain"],
+        )
+        self.assertEqual(matrix["score_state"], "final")
+        self.assertEqual(overall["score_state"], "final")
+        self.assertEqual(overall["baseline_score"], 19.0)
+        self.assertEqual(overall["score_delta"], 21.0)
+        self.assertGreater(matrix["score"], 0)
+
+        apply_capability_matrix(overall, [task], prompt, "running")
+        self.assertEqual(overall["capability_matrix"]["score_state"], "provisional")
+
+    def test_server_side_budget_grows_with_k(self) -> None:
+        self.assertEqual(_budget_minutes(0), 10)
+        self.assertEqual(_budget_minutes(1), 15)
+        self.assertEqual(_budget_minutes(2), 20)
+        self.assertEqual(_budget_minutes(3), 25)
+        self.assertEqual(_budget_minutes(3, 7), 7)
+        self.assertEqual(_budget_minutes(3, 0), 1)
 
     def test_requested_task_count_is_the_flag_cap(self) -> None:
         scope = _requested_scope("task: 2", "", 2)

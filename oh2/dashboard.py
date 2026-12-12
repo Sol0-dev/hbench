@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from . import config, control, standards
-from .store import RunStore, aggregate, atomic_write, finding_flags, intent_goal, now_iso, prompt_scorecard
+from .store import RunStore, aggregate, apply_capability_matrix, atomic_write, finding_flags, intent_goal, now_iso, prompt_scorecard
 
 
 def _assets() -> tuple[str, str, str]:
@@ -111,6 +111,7 @@ def build_data(store: RunStore, current: str | None = None) -> dict:
             requested_flags = int((meta.get("requested") or {}).get("flags") or 0)
             overall = aggregate(doc.get("tasks", []), requested_flags)
             overall["prompt"] = prompt_scorecard(meta, overall, doc.get("tasks", []))
+            apply_capability_matrix(overall, doc.get("tasks", []), overall["prompt"], doc.get("status", ""))
             meta["overall"] = overall
         except Exception:
             meta["overall"] = {}

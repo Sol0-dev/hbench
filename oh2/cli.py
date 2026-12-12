@@ -408,6 +408,22 @@ def _print_plan(domain: DomainPack, tasks: list[Task], k: int, probes: int, mode
     return runs
 
 
+def _budget_minutes(k: int, requested: object = None) -> int:
+    """Server-side run budget.
+
+    Without an explicit budget, the run gets 10 minutes for k=0 and 5 extra
+    minutes for every additional k round. An explicit --max-minutes is honored
+    but clamped to a safe range.
+    """
+    if requested is not None:
+        try:
+            value = int(requested)
+        except (TypeError, ValueError):
+            value = 0
+        return max(1, min(1440, value))
+    return max(10, 10 + 5 * max(0, int(k)))
+
+
 def _run_from_args(args, intent: str) -> int:
     parsed = parse_intent(intent)
     project_root = Path(getattr(args, "project", "") or Path.cwd()).expanduser().resolve()
@@ -443,12 +459,9 @@ def _run_from_args(args, intent: str) -> int:
     if engine == "demo":
         engine = "mock"
     timeout = _pick(args.timeout, parsed, "timeout", DEFAULT_TIMEOUT)
-    max_minutes = _pick(args.max_minutes, parsed, "max_minutes", DEFAULT_MAX_MINUTES)
-    try:
-        max_minutes = int(max_minutes)
-    except (TypeError, ValueError):
-        max_minutes = DEFAULT_MAX_MINUTES
-    deadline = time.monotonic() + max_minutes * 60 if max_minutes > 0 else None
+    requested_budget = args.max_minutes if args.max_minutes is not None else parsed.get("max_minutes")
+    max_minutes = _budget_minutes(k, requested_budget)
+    deadline = time.monotonic() + max_minutes * 60
     refine_off = bool(getattr(args, "no_refine", False) or getattr(args, "refine", "auto") == "off" or parsed.get("refine") == "off")
     if refine_off or k <= 0:
         k = 0
@@ -956,6 +969,16 @@ def _run_from_args(args, intent: str) -> int:
                 f" | {'achieved' if task_run.achieved else 'not achieved'}"
                 f" | {task_run.cumulative_s:.1f}s"
             )
+            if deadline is not None and time.monotonic() >= deadline:
+                print(
+                    f"  k budget exhausted after {max_minutes} minute(s); "
+                    "stopping the benchmark and moving to the post-run phase"
+                )
+                doc_phase = store.load(run_id)
+                doc_phase["status"] = "budget_exhausted"
+                doc_phase["run"]["phase"] = "post_run"
+                store.save(run_id, doc_phase)
+                break
 
         adoption = adopt.apply(
             run_id=run_id,
@@ -1068,7 +1091,7 @@ def cmd_demo(args) -> int:
         "model": None, "agent": None, "open_ended": True, "authorized": False,
         "up": False, "exec_cmd": None, "run_id": None, "resume": None,
         "dry_run": False, "keep_up": False, "open": False, "intent": None,
-        "no_scan": True, "no_refine": False, "refine": "auto", "max_minutes": DEFAULT_MAX_MINUTES,
+        "no_scan": True, "no_refine": False, "refine": "auto", "max_minutes": None,
         "serve": True, "host": "0.0.0.0", "port": 8787, "selection": "auto", "tunnel": True,
         "no_open_ended": False, "adopt": None, "proposer": "auto", "flags": "all", "flag_task": None,
     }
