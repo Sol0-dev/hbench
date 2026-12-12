@@ -75,7 +75,8 @@ Use the dashboard tabs Overview, Tasks, Per-k, and Updates. Updates is read
 only.
 
 Defaults: domain and target from the project scan, `--harness project`,
-`--proposer model`, `--adopt project`, dashboard on port 8787 with a tunnel.
+`--proposer model`, `--adopt project`, dashboard binding on `0.0.0.0:8787`
+with a tunnel.
 Add `--no-tunnel` for local only, `--adopt none` to avoid writing guidance back
 to the project, and `--k-pause` for manual update selection. Use `-k 0
 --no-refine` for the baseline only.
@@ -191,12 +192,12 @@ and OWASP distribution.
 
 ## Dashboard
 
-One dashboard serves every run at:
+The dashboard binds to `0.0.0.0:8787` by default:
 
 ```text
-http://127.0.0.1:8787/index.html
+local: http://127.0.0.1:8787/index.html
+LAN:   http://<host-ip>:8787/index.html
 ```
-
 Tabs: Overview, Tasks, Per-k, Updates.
 
 - Overview: capability, tasks, findings, tokens, time, score composition,
