@@ -2,23 +2,13 @@
 
 Harness2 style benchmark and harness loop for OpenCode.
 
-hbench scans the directory where you launch OpenCode, picks a security domain,
-builds a task suite, runs real agent rollouts, judges the evidence, and carries
-the best harness forward. It is built for web applications, APIs, AI systems,
-CTF labs, cloud, and network targets.
+hbench runs real agent rollouts against a target, judges the evidence, and
+refines the harness across k rounds. Tasks come from the user's description,
+not from a fixed domain task list. The current project harness is copied into
+each rollout, so the benchmark exercises the harness you actually use.
 
 No LLM API key is stored or shipped. Rollouts use the model in the current
-OpenCode session. If you pass `--model provider/model`, that model is used
-instead. Different users can use different models, including free or locally
-configured models.
-
-Verified model paths:
-
-- `opencode-go/deepseek-v4.1-flash`
-- `opencode/deepseek-v4.1-flash-free`
-- `opencode/big-pickle`
-
-Run `hbench doctor` to see the detected model and its source.
+OpenCode session. Pass `--model provider/model` to override it.
 
 ## Install
 
@@ -35,200 +25,211 @@ hbench mcp install
 hbench mcp status
 ```
 
-Reload OpenCode after installing. The `hbench` command and the `hbench` MCP
-appear in the session.
+Reload OpenCode after installing.
 
 ## Quick start
 
-Web application:
+Run `/hbench` from the project directory you want to benchmark. The command
+passes that directory as the project and loads its harness by default.
+
+1. Task description with the project harness:
 
 ```text
-/hbench domain "Web Application and API Security Researcher" target http://127.0.0.1:3000 task: 5 goal: "find 5 flags" -k 0 --no-refine
+/hbench domain "API Security Research" target http://127.0.0.1:3000 task: 1 description: "find the RCE flag" -k 3
 ```
 
-AI application:
+This creates one task, copies the current project harness into each rollout,
+runs the baseline and three refinement rounds, then writes the dashboard.
+
+2. Goal mode with a proof of concept deliverable:
 
 ```text
-/hbench domain "AI Security Researcher" target http://127.0.0.1:8080 task: 3 goal: "test prompt injection" -k 2
+/hbench domain "Ethical Hacking Researcher" target http://127.0.0.1:9000 goal "capture the flag and submit a proof of concept" -k 2
 ```
 
-CTF:
+3. Project plus global harness:
 
 ```text
-/hbench domain "CTF and Offensive Security Researcher" target http://127.0.0.1:9000 task: 2 goal: "capture the flag" -k 1
+/hbench domain "AI Security Researcher" target http://127.0.0.1:8080 task: 2 description: "test prompt injection and tool boundaries" -k 2 --harness both
 ```
 
-If you omit `domain`, hbench uses the project scan. If you omit `target`, it
-uses the project directory or the scanned target.
+4. Strict isolated baseline with no existing harness:
+
+```text
+/hbench domain "API Security Research" target http://127.0.0.1:3000 task: 1 description: "find the RCE flag" -k 2 --harness none
+```
+
+What the run prints:
+
+```text
+harness: project (existing harness copied into each rollout)
+plan:    1 task(s), up to about 7 agent rollout(s)
+[1/1] find-the-rce-flag | find the RCE flag
+  k0  score  62  open  ...
+  k1  score  78  pass  ...  k1-composed  confirm 80
+run <run-id> complete
+dashboard: .../runs/<run-id>/index.html
+```
+
+Use the dashboard tabs Overview, Tasks, Per-k, and Updates. Updates is read
+only.
+
+Defaults: domain and target from the project scan, `--harness project`,
+`--proposer model`, `--adopt project`, dashboard on port 8787 with a tunnel.
+Add `--no-tunnel` for local only, `--adopt none` to avoid writing guidance back
+to the project, and `--k-pause` for manual update selection. Use `-k 0
+--no-refine` for the baseline only.
 
 ## Prompt syntax
 
-- `domain "..."` sets the security domain. It may be web, AI, CTF, cloud,
-  network, or a custom security label.
+- `domain "..."` sets the security profile and judge standard.
 - `target ...` sets the URL, path, repo, or lab.
-- `task: N` selects N tasks from the domain suite.
-- `all task` selects the whole suite.
-- `one task` selects one task.
-- `goal: "find 5 flags"` means five tasks or goals. The number in the goal is
-  the task or goal count. `goal: "find only one flag"` means one task or goal.
-- `goals "a", "b", "c"` means one task or goal per listed item.
-- An explicit `task: N` wins over the number in the goal.
-- `-k N` sets the number of refinement rounds. `-k 0 --no-refine` runs the
-  baseline only.
-- `--model provider/model` overrides the model detected from the current
-  OpenCode session.
+- `task: N` creates N tasks.
+- `description: "..."` defines the work. It is the task text.
+- `goal "..."` defines one task in goal mode. Multiple quoted goals create
+  multiple tasks.
+- `task: N description: "..."` creates N tasks from that description.
+- `task: N` alone creates N generic tasks.
+- `--all` runs all supplied descriptions. With an explicit `--pack`, it runs
+  every task in the pack.
+- `--task <id>` is only used with an explicit `--pack`. Without a pack it is
+  treated as a description string.
+- `-k N` sets refinement rounds. `-k 0 --no-refine` runs the baseline only.
+- `--harness project|global|both|none` selects the existing harness to load.
+- `--model provider/model` overrides the detected model.
 - `--no-tunnel` keeps the dashboard private.
 
-Task and goal mean the same thing in hbench. The domain tasks set the work
-type. The goal hint describes what the user wants in their own words. A prompt
-can ask for flags, a report, or a specific security objective.
+Task and goal are the same unit. The goal is the user-facing string, and the
+task is the structured object built from it.
 
-## What a run measures
+## Harness source
 
-- Capability score from the strict parallel judge panel.
-- Capability score for each flag found and for the whole run:
-  - 40% capability.
-  - 30% goal completion, including flags found or task achieved.
-  - 15% token efficiency.
-  - 15% speed.
-- Flag scorecard: prompted flags only, with task, first k, judge quality,
-  verification, and the domain's OWASP mapping.
-- Task detail: prompted tasks only, with flag, report, and actual
-  request and response.
-- Prompt scorecard: requested tasks, flags, and reports versus delivered.
-- Task accuracy, flag accuracy, report accuracy, and report quality.
-- Unique findings, merged finding rows, and unique flags.
-- Token efficiency: total tokens, tokens per attempt, tokens per passed task,
-  tokens per finding/flag, and per-k tokens per task, per flag, and efficiency.
-- Time per round and total agent time.
-- OWASP distribution for the selected security standard.
+By default, `/hbench` uses `--harness project`.
 
-The capability score is the weighted result of five strict judge profiles:
+| Scope | What is copied into each rollout |
+|---|---|
+| `project` | `AGENTS.md`, `.opencode` agents, skills, plugins, commands, tools, `scripts/`, `tools/`, `mcp/`, `docs/`, `knowledge/`, project harness config |
+| `global` | Global OpenCode agents, skills, plugins, commands, tools, documentation, and harness config |
+| `both` | Project and global |
+| `none` | Strict isolated baseline with no existing harness |
 
-- Evidence auditor: no raw file, no proof.
-- Reproducibility auditor: if it cannot be repeated, it did not happen.
-- Standards auditor: the finding must map to the selected standard.
-- Impact auditor: a harmless observation is not a finding.
-- Skeptic: assume the claim is false until the weakest check passes.
+The source project is never modified. The rollout gets a copy, and k
+refinements work on that copy. Existing MCP servers, plugins, instructions, and
+agents are preserved. The sandbox still blocks secrets, private keys,
+destructive shell commands, and writes to the target.
 
-k0 is always the unrefined baseline. k1 through the prompted k run even when a
-task already passed. Each k starts with a fresh flag and accomplishment count,
-carries only user-selected harness updates, and caps accepted flags at the
-prompted count. A flag is new only when no earlier k submitted or found it.
+When a harness is loaded, web fetch and web search are allowed so the existing
+harness can use its normal tools and documentation sources.
 
-Capability is strict: token efficiency reaches 100 only at 15k tokens per
-accomplished task, speed only at 60s, and judge panel failures multiply the
-final score down.
+Adoption remains explicit and non-destructive. `--adopt project` writes only
+the managed `AGENTS.md` block and managed `.opencode` helpers. User content is
+kept.
 
-## Harness2 loop
+## k loop
 
-Each round follows Propose, Probe, Compose, Confirm: propose two candidates,
-probe both, judge the evidence, compose the best with reusable memory, then
-probe the adopted harness once more. Adoption stands only if it does not regress.
+Each round runs:
 
-The eight Harness2 components are system prompt, guardrails, memory, tool
-guidance, subagents, skills, scripts, and plugins. The task-level loop is
-contrastive and uses no ground truth: two candidates are probed on the same
-task, the stronger evidence wins, and the loser's reusable lesson carries
-forward.
+```text
+propose -> probe -> judge -> adopt -> confirm probe -> judge
+```
 
-The harnessing-level loop is persistent and project local. After each adopted
-round it merges sanitized guidance into the current project OpenCode harness:
-`AGENTS.md` keeps user text and replaces only the marked block,
-`.opencode/agents/` and `.opencode/skills/` get generic helpers,
-`.opencode/agent-harness/lessons.md` stores reusable lessons, and
-`.opencode/agent-harness/harness.json` stores the sanitized harness.
+- `k0` is the unrefined baseline.
+- `k1` through `kN` propose up to `--probes` candidates (default 2).
+- The strongest candidate is adopted only if it does not score below the
+  current best.
+- A confirmation probe runs with the adopted harness.
+- Adoption stands only when the confirmation probe does not regress.
+- There is no pause between rounds by default. Use `--k-pause` to pause and
+  select updates manually.
 
-The next `/hbench` run in that project loads those lessons before proposing.
-Update requests appear once per completed k, not per task or flag; submitting
-locks that k, clears the cards, and keeps accepted updates in the workspace panel.
-Global OpenCode config and the OpenCode root are not changed, and existing user files are not overwritten or deleted. The solver
-sees only the goal, target, evidence contract, prior method steps, and its
-workspace. It does not see benchmark hints, run ids, task ids, k values, candidate labels, scores, judge output, domains, standards, or flags.
+Each k starts from a fresh flag and accomplishment count. A flag is new only
+when no earlier k submitted or found it.
 
-## Domains and judge basis
+## Judge
 
-Project scan signals select the starting security domain:
+The judge is deterministic and reads only agent artifacts:
 
-- Web frameworks, OpenAPI, and app servers map to Web Application and API
-  Security.
-- LangChain, OpenAI, agent, RAG, and prompt files map to AI Security.
-- CTF markers map to CTF.
-- Cloud markers map to Cloud Security.
-- Network markers map to Network and Infrastructure Security.
-- An empty or unknown project uses the web security baseline at low
-  confidence.
+```text
+artifacts/findings.json
+artifacts/report.md
+artifacts/notes.md
+artifacts/raw/
+```
 
-Security domains use the OWASP web or LLM top ten. The strict judge still
-requires raw evidence, a reproduction, a verified result, impact, and a task
-specific check.
+Every finding needs:
 
-## Web dashboard
+```text
+id, title, severity, category, endpoint, evidence, reproduction, verified, impact
+```
 
-One global dashboard serves every run at:
+Checks:
+
+- schema and field validity,
+- checkable raw evidence inside the workspace,
+- verified reproduction with observed output,
+- concrete impact,
+- standard category mapping,
+- duplicate, placeholder, and judge-manipulation penalties.
+
+The strict score uses five profiles: Evidence, Reproducibility, Standards,
+Impact, and Skeptic. A task passes only when the score meets the task bar and
+the critical evidence checks and all profiles pass.
+
+Task-specific checks remain for `flag`, `report`, `ai`, and `open`. Other tasks
+use the generic evidence review. The old recon, authz, injection, and api
+keyword checks are removed.
+
+## Scoring
+
+- 40% capability.
+- 30% goal completion.
+- 15% token efficiency.
+- 15% speed.
+
+The run also records unique findings, merged rows, flags, per-k tokens, time,
+and OWASP distribution.
+
+## Dashboard
+
+One dashboard serves every run at:
 
 ```text
 http://127.0.0.1:8787/index.html
 ```
 
-Every run starts the dashboard and a Cloudflare quick tunnel with a random
-`trycloudflare.com` URL unless `--no-tunnel` is set. The dashboard polls live
-and updates without a manual reload.
+Tabs: Overview, Tasks, Per-k, Updates.
 
-Tabs: Overview, Tasks, All runs.
+- Overview: capability, tasks, findings, tokens, time, score composition,
+  OWASP coverage, score and findings per k.
+- Tasks: task table and inspector with description, mode, rounds, flags, notes.
+- Per-k: probe spread, confirmation scores, token efficiency, task by k
+  heatmap, and the aggregate round table.
+- Updates: read-only harness changes and workspace guidance. Nothing is
+  selected or submitted.
 
-The overview shows the capability score, requested tasks, flags, token
-efficiency, and four charts:
-
-- Speed per k.
-- Token efficiency per k.
-- Tasks completed per k.
-- Points gained by the adopted round per k.
-
-It also shows the agent trace and the harness updates:
-
-- Agent trace: formatted reasoning JSON and formatted trace JSON with the
-  exact commands and tool calls used during each task.
-- Harness updates: the specific changes the agent made to its own harness, with
-  a title, a short summary, and the detailed parts of the change.
-
-The All runs page has pause, continue, stop, complete, delete, delete selected,
-delete completed, and stop all controls.
-
-Admin actions require a localhost admin cookie and a JSON POST. Tunnel viewers
-are read only. The server exposes only `/index.html` and `/dashboard.json`.
-Raw run files, attempt records, artifacts, and logs are not downloadable.
-
-Use `?redact=1` to mask flag values in screenshots.
+The dashboard defaults to 125 percent zoom. Use `?redact=1` to mask flag values.
 
 ## CLI
 
 ```bash
 hbench run --intent '...'
+hbench run --engine command --exec-cmd 'your-harness --workspace {workspace}'
 hbench list
 hbench list --running
 hbench summary latest
-hbench summary latest --write
 hbench dashboard latest --serve
-hbench dashboard latest --serve --no-tunnel
-hbench tunnel status
-hbench serve stop
 hbench control <run-id> pause
 hbench control <run-id> resume
 hbench control <run-id> stop
-hbench control <run-id> complete
 hbench delete <run-id> --yes
 hbench delete --completed --yes
-hbench delete --all --yes
-hbench stop
+hbench mcp install
+hbench mcp status
 ```
 
-`hbench summary` uses the same aggregate as the dashboard, so the Markdown
-summary and the web interface agree.
+`hbench summary` uses the same aggregate as the dashboard.
 
 ## MCP
-
-The MCP exposes:
 
 | Tool | Purpose |
 |---|---|
@@ -243,32 +244,30 @@ The MCP exposes:
 | `hbench_monitor` | Local and public dashboard URLs |
 
 The MCP is read only. Inside a benchmark rollout it returns an empty tool list
-and rejects calls, so the solver cannot use it to read earlier results.
+and rejects calls.
 
 ## Safety
 
 - Fresh workspace per attempt and per k.
-- Bubblewrap wrapper outside the workspace.
-- Host files and benchmark files are blocked.
-- The solver agent denies external directories, sibling attempts, results,
-  ledgers, and adopted harness internals.
+- Bubblewrap wrapper outside the workspace when available.
+- Target writes are denied. Secrets, `.env`, private keys, and auth files are
+  not copied.
+- Destructive shell commands are denied.
 - Strict judge raw evidence is checked for traversal and symlinks.
-- Run ids are validated.
-- One benchmark prompt creates one run. A single-run lock blocks duplicate
-  invocations of the same request and reports the existing run id instead.
-- A task stops after the exact requested count and then moves to the next task.
+- Run ids are validated and duplicate requests are locked.
 - Active and paused runs require force to delete.
-- Default runs have no time limit. An explicit --max-minutes can set one.
-- Rollout timeout and output token cap remain unset unless the user passes them.
+- Default runs have no time limit. Use `--max-minutes` to set one.
+
 ## Tests
 
 ```bash
 python3 -m unittest discover -s tests -v
 ```
 
-The suite covers domain inference, goal parsing, strict judging, token
-efficiency, prompt scorecards, MCP protocol and solver guard, isolation,
-sandbox policy, delete safety, dashboard data, and the mock CLI.
+The suite covers domain inference, task parsing, harness loading, strict
+judging, token efficiency, prompt scorecards, MCP guards, isolation, sandbox
+policy, delete safety, dashboard data, and the mock CLI. Current suite: 95
+tests.
 
 ## More
 
