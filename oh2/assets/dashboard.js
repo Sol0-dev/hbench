@@ -647,9 +647,15 @@ function renderPanels() {
 }
 
 function render() {
+  const openDetails = Array.prototype.map.call(document.querySelectorAll("details"), (item) => item.open);
+  const scrollY = window.scrollY;
   renderSidebar();
   renderHead();
   renderPanels();
+  document.querySelectorAll("details").forEach((item, index) => {
+    if (index < openDetails.length) item.open = openDetails[index];
+  });
+  window.scrollTo(0, scrollY);
 }
 
 function announce(text) {
@@ -841,16 +847,21 @@ function applyData(data) {
 }
 
 const LIVE_DATA = location.protocol === "http:" || location.protocol === "https:";
+let refreshInFlight = false;
 
 async function refreshData() {
-  if (!LIVE_DATA || document.hidden) return;
+  if (!LIVE_DATA || document.hidden || refreshInFlight) return;
   const active = document.activeElement;
   if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT")) return;
+  refreshInFlight = true;
   try {
     const response = await fetch("dashboard.json?ts=" + Date.now(), {cache: "no-store"});
     if (!response.ok) return;
     applyData(await response.json());
-  } catch (err) {}
+  } catch (err) {
+  } finally {
+    refreshInFlight = false;
+  }
 }
 
 const boot = window.HBENCH_DATA || {runs: []};
@@ -858,5 +869,5 @@ if (boot.runs && boot.runs.length) { applyData(boot); } else { renderEmpty(); }
 if (LIVE_DATA) {
   window.addEventListener("focus", refreshData);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshData(); });
-  window.setInterval(refreshData, 3000);
+  window.setInterval(refreshData, 1000);
 }

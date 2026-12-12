@@ -198,7 +198,7 @@ The dashboard binds to `0.0.0.0:8787` by default:
 local: http://127.0.0.1:8787/index.html
 LAN:   http://<host-ip>:8787/index.html
 ```
-Tabs: Overview, Tasks, Per-k, Updates.
+Tabs update live every second without a reload: Overview, Tasks, Per-k, Updates.
 
 - Overview: capability, tasks, findings, tokens, time, score composition,
   OWASP coverage, score and findings per k.
