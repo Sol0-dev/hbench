@@ -281,7 +281,6 @@ class TaskSession:
     best_judged: JudgeResult | None = None
     seen_ids: set[str] = field(default_factory=set)
     known_flags: set[str] = field(default_factory=set)
-    accepted_flags: set[str] = field(default_factory=set)
     time_to_achieve: float | None = None
 
 
@@ -302,16 +301,6 @@ def _split_flags(flags: list[str], flag_target: int) -> tuple[list[str], list[st
     if flag_target > 0:
         return unique[:flag_target], unique[flag_target:]
     return [], unique
-
-
-def _allocate_flags(
-    fresh: list[str], accepted_total: set[str], flag_target: int
-) -> tuple[list[str], list[str]]:
-    """Assign fresh flags to the remaining task target, extras beyond it."""
-    if flag_target <= 0:
-        return [], list(fresh)
-    remaining = max(0, flag_target - len(accepted_total))
-    return list(fresh[:remaining]), list(fresh[remaining:])
 
 
 def _stop_text(flag_target: int) -> str:
@@ -447,6 +436,10 @@ def start_task(
             "submitted": len(accepted_flags),
             "extra_flags": extra_flags,
             "extra_count": len(extra_flags),
+            "new_flags": sorted(baseline_flags),
+            "repeat_flags": [],
+            "unique_new": len(baseline_flags),
+            "repeat_count": 0,
         }
     )
     run.harness_history.append(
@@ -470,7 +463,6 @@ def start_task(
         best_judged=judged,
         seen_ids=seen_ids,
         known_flags=set(baseline_flags),
-        accepted_flags=set(accepted_flags),
         time_to_achieve=time_to_achieve,
     )
 
@@ -715,16 +707,14 @@ def refine_round(
     if confirm_rec is not None:
         all_results.append((confirm_rec, confirm_judged, confirm_harness, confirm_duration))
     round_flags = _flags_for_records([item[0] for item in all_results])
-    # A flag counts once per run. Flags submitted in k0 or an earlier k are
-    # excluded before the accepted/extra split, so the same flag can never
-    # complete a later k or fill its task total again.
-    fresh_flags = _fresh_flags(round_flags, session.known_flags)
-    accepted_flags, extra_flags = _allocate_flags(
-        fresh_flags, session.accepted_flags, flag_target
-    )
-    session.accepted_flags.update(accepted_flags)
+    # Each k is an independent flag run: acceptance resets, so the same flag
+    # can count in another k if the agent rediscovers it. The known set is only
+    # used to tell admin which flags are new versus repeats for this k.
+    accepted_flags, extra_flags = _split_flags(round_flags, flag_target)
+    new_flags = _fresh_flags(round_flags, session.known_flags)
+    repeat_flags = sorted(set(round_flags) & session.known_flags)
     stage_achieved = (
-        len(session.accepted_flags) >= flag_target
+        len(accepted_flags) >= flag_target
         if flag_target > 0
         else any(item[0].achieved for item in all_results)
     )
@@ -772,7 +762,7 @@ def refine_round(
             "confirmed": bool(confirmed),
             "adopted_candidate": winner_rec.candidate if adopted_ok else "kept-best",
             "improved": improved,
-            "new": len(fresh_flags),
+            "new": len(new_flags),
             "refined": refined,
             "time_s": round(round_duration, 3),
             "cumulative_s": round(run.cumulative_s, 3),
@@ -784,6 +774,10 @@ def refine_round(
             "submitted": len(accepted_flags),
             "extra_flags": extra_flags,
             "extra_count": len(extra_flags),
+            "new_flags": new_flags,
+            "repeat_flags": repeat_flags,
+            "unique_new": len(new_flags),
+            "repeat_count": len(repeat_flags),
         }
     )
     run.harness_history.append(

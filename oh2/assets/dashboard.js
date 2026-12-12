@@ -549,49 +549,81 @@ function flagsHTML(run) {
   findings.forEach((finding) => {
     (finding.flags || []).forEach((flag) => { byFlag[flag] = finding; });
   });
+  const perK = (overall.per_k || []).slice().sort((a, b) => Number(a.k) - Number(b.k));
   const rows = [];
-  const seen = new Set();
-  const add = (k, flag, status) => {
-    if (!flag || seen.has(flag + "|" + k + "|" + status)) return;
-    seen.add(flag + "|" + k + "|" + status);
-    rows.push({k: k, flag: flag, status: status, finding: byFlag[flag] || {}});
+  let summary = [];
+  const seenBefore = new Set();
+  const add = (k, flag, status, novelty) => {
+    if (!flag) return;
+    rows.push({k: k, flag: flag, status: status, novelty: novelty, finding: byFlag[flag] || {}});
   };
-  (overall.per_k || []).forEach((row) => {
-    (row.flag_values || []).forEach((flag) => add(row.k, flag, "accepted"));
-    (row.extra_flags || []).forEach((flag) => add(row.k, flag, "extra"));
-  });
-  (run.tasks || []).forEach((task) => {
-    (task.per_k || []).forEach((row) => {
-      if (Array.isArray(row.flags)) row.flags.forEach((flag) => add(row.k, flag, "accepted"));
-      if (Array.isArray(row.extra_flags)) row.extra_flags.forEach((flag) => add(row.k, flag, "extra"));
+  perK.forEach((row) => {
+    const accepted = row.flag_values || [];
+    const extra = row.extra_flags || [];
+    const newSet = new Set(row.new_flags || []);
+    const repeatSet = new Set(row.repeat_flags || []);
+    const noveltyOf = (flag) => {
+      if (newSet.has(flag)) return "new";
+      if (repeatSet.has(flag)) return "repeat";
+      return seenBefore.has(flag) ? "repeat" : "new";
+    };
+    accepted.forEach((flag) => add(row.k, flag, "accepted", noveltyOf(flag)));
+    extra.forEach((flag) => add(row.k, flag, "extra", noveltyOf(flag)));
+    summary.push({
+      k: row.k,
+      accepted: accepted.length,
+      extra: extra.length,
+      uniqueNew: row.unique_new != null ? row.unique_new : accepted.concat(extra).filter((flag) => !seenBefore.has(flag)).length,
+      repeats: row.repeat_count != null ? row.repeat_count : accepted.concat(extra).filter((flag) => seenBefore.has(flag)).length
     });
-    (task.flags || []).forEach((flag) => add(task.achieved_k != null ? task.achieved_k : (task.best_k || 0), flag, "accepted"));
+    accepted.concat(extra).forEach((flag) => seenBefore.add(flag));
   });
-  (overall.flags || []).forEach((flag) => {
-    if (!rows.some((row) => row.flag === flag)) add(overall.flag_first && overall.flag_first[flag] != null ? overall.flag_first[flag] : 0, flag, "accepted");
-  });
+  if (!rows.length) {
+    (run.tasks || []).forEach((task) => (task.flags || []).forEach((flag) => {
+      add(task.achieved_k != null ? task.achieved_k : (task.best_k || 0), flag, "accepted", "new");
+    }));
+  }
   if (!rows.length) {
     return '<div class="card"><div class="card-head"><h2>Flags by k</h2></div><div class="empty"><strong>No flags submitted yet.</strong>The flag table fills as each k round is judged.</div></div>';
   }
+  if (!summary.some((row) => row.accepted + row.extra > 0)) {
+    const grouped = {};
+    rows.forEach((row) => {
+      const key = String(row.k);
+      if (!grouped[key]) grouped[key] = {k: row.k, accepted: 0, extra: 0, uniqueNew: 0, repeats: 0};
+      grouped[key][row.status === "accepted" ? "accepted" : "extra"] += 1;
+      grouped[key][row.novelty === "new" ? "uniqueNew" : "repeats"] += 1;
+    });
+    summary = Object.values(grouped).sort((a, b) => Number(a.k) - Number(b.k));
+  }
   rows.sort((a, b) => Number(a.k) - Number(b.k) || String(a.flag).localeCompare(String(b.flag)));
+  const summaryTable = summary.length
+    ? '<div class="table-wrap"><table class="task-table"><caption class="sr-only">Flag uniqueness summary by k</caption><thead><tr>' +
+      '<th>k</th><th class="num">Accepted</th><th class="num">Extra</th><th class="num">New unique</th><th class="num">Repeats</th></tr></thead><tbody>' +
+      summary.map((row) => '<tr><td class="mono">k' + esc(row.k) + '</td><td class="num">' + int(row.accepted) + '</td><td class="num">' + int(row.extra) +
+        '</td><td class="num">' + int(row.uniqueNew) + '</td><td class="num">' + int(row.repeats) + '</td></tr>').join("") +
+      '</tbody></table></div>'
+    : "";
   const table = '<div class="table-wrap"><table class="task-table"><caption class="sr-only">Flags submitted by k</caption><thead><tr>' +
-    '<th>k</th><th>Flag</th><th>Status</th><th>Task</th><th>Finding</th><th class="num">Quality</th><th>Verified</th><th>Endpoint</th>' +
+    '<th>k</th><th>Flag</th><th>Status</th><th>Uniqueness</th><th>Task</th><th>Finding</th><th class="num">Quality</th><th>Verified</th><th>Endpoint</th>' +
     '</tr></thead><tbody>' + rows.map((row) => {
       const finding = row.finding || {};
       return '<tr><td class="mono">k' + esc(row.k) + '</td><td><code class="flag">' + esc(row.flag) + '</code></td>' +
         '<td><span class="badge ' + (row.status === "accepted" ? "good" : "warn") + '">' + esc(row.status) + '</span></td>' +
+        '<td><span class="badge ' + (row.novelty === "new" ? "accent" : "") + '">' + esc(row.novelty) + '</span></td>' +
         '<td>' + esc((finding.tasks || []).join(", ") || "-") + '</td>' +
         '<td>' + esc(finding.title || "-") + '</td>' +
         '<td class="num">' + (finding.quality != null ? score(finding.quality) : "-") + '</td>' +
         '<td>' + (finding.verified ? '<span class="badge good">verified</span>' : '<span class="badge">no</span>') + '</td>' +
         '<td><code>' + esc(finding.endpoint || "-") + '</code></td></tr>';
     }).join("") + '</tbody></table></div>';
-  return '<div class="notice"><strong>Admin export.</strong><span>Flags beyond the task target for that k are marked extra. Downloads include COT, transcript, and exact raw events. The admin session cookie is required.</span></div>' +
+  return '<div class="notice"><strong>Admin view.</strong><span>Each k resets its flag target. Accepted flags are up to the task total. Extra flags are beyond it. New unique means not seen in an earlier k. Repeats were seen before but can still count in this k.</span></div>' +
     '<div class="card"><div class="card-head"><h2>Flags by k</h2><p>' + rows.length + ' submitted flag(s)</p></div>' +
     '<div class="toolbar"><button class="btn" type="button" data-export="full">Download full JSON</button>' +
     '<button class="btn" type="button" data-export="cot">Download COT JSON</button>' +
     '<button class="btn" type="button" data-export="transcript">Download exact outputs JSON</button>' +
-    '<button class="btn" type="button" data-export="events">Download raw events JSON</button></div>' + table + '</div>';
+    '<button class="btn" type="button" data-export="events">Download raw events JSON</button></div>' +
+    summaryTable + table + '</div>';
 }
 
 async function downloadExport(kind) {

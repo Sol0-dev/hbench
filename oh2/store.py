@@ -701,6 +701,22 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
             if r.get("confirm_score") is not None
             and (isinstance(r.get("confirm_score"), (int, float)) or str(r.get("confirm_score")).replace(".", "", 1).isdigit())
         ]
+        new_flags = sorted(
+            {
+                str(item)
+                for r in rows
+                for item in (r.get("new_flags") if isinstance(r.get("new_flags"), list) else [])
+                if item
+            }
+        )
+        repeat_flags = sorted(
+            {
+                str(item)
+                for r in rows
+                for item in (r.get("repeat_flags") if isinstance(r.get("repeat_flags"), list) else [])
+                if item
+            }
+        )
         k_flags = sorted(
             {
                 str(item)
@@ -752,6 +768,10 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
                 "flag_values": k_flags,
                 "extra_count": len(k_extra),
                 "extra_flags": k_extra,
+                "new_flags": new_flags,
+                "repeat_flags": repeat_flags,
+                "unique_new": len(new_flags),
+                "repeat_count": len(repeat_flags),
                 "refined": sum(int(r.get("refined", 0)) for r in rows),
                 "status": [r.get("status", "") for r in rows],
                 "notes": [note for r in rows for note in (r.get("notes") or [])][:8],
