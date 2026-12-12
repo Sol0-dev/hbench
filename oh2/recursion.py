@@ -382,8 +382,8 @@ def start_task(
         seed=seed,
         standard=standard,
         persist=persist,
-        history_text=history_mod.render([], library.entries() if library else []),
-        scores_text=history_mod.render_scores([], library.entries() if library else []),
+        history_text="",
+        scores_text="",
         other_runs_text=other_runs_text,
         stop_text=stop_text,
         deadline=deadline,
@@ -521,14 +521,8 @@ def refine_round(
             )
             session.best_harness = best_harness
 
-    history_text_now = history_mod.render(
-        [attempt.to_dict() for attempt in run.attempts],
-        library.entries() if library else [],
-    )
-    scores_text_now = history_mod.render_scores(
-        [attempt.to_dict() for attempt in run.attempts],
-        library.entries() if library else [],
-    )
+    history_text_now = ""
+    scores_text_now = ""
     weakest = weakest_dimension(best_judged) if best_judged else "evidence"
     history_labels = [
         {"focus": h.get("label", ""), "k": h.get("k")} for h in run.harness_history
@@ -588,7 +582,8 @@ def refine_round(
 
     def probe(candidate: H.Harness) -> tuple[AttemptRecord, JudgeResult, H.Harness, float]:
         ws = _new_workspace(work_root)
-        return _execute(
+        current_history = history_mod.render_current_k([item[0].to_dict() for item in round_attempts])
+        result = _execute(
             run_id=run_id,
             task=task,
             domain=domain,
@@ -607,8 +602,8 @@ def refine_round(
             seed=seed + k,
             standard=standard,
             persist=persist,
-            history_text=history_text_now,
-            scores_text=scores_text_now,
+            history_text=current_history,
+            scores_text="",
             other_runs_text=other_runs_text,
             stop_text=_stop_text(flag_target),
             deadline=deadline,
@@ -616,13 +611,11 @@ def refine_round(
             project_root=project_root,
             harness_scope=harness_scope,
         )
+        round_attempts.append(result)
+        return result
 
-    if mode == "sequential":
-        results = [probe(c) for c in candidates]
-    else:
-        with ThreadPoolExecutor(max_workers=min(len(candidates), 4)) as pool:
-            futures = [pool.submit(probe, c) for c in candidates]
-            results = [future.result() for future in futures]
+    round_attempts: list[tuple[AttemptRecord, JudgeResult, H.Harness, float]] = []
+    results = [probe(c) for c in candidates]
 
     round_duration = max((item[3] for item in results), default=time.monotonic() - started)
     for rec, _judged, _harness, _duration in results:

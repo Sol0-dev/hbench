@@ -134,6 +134,41 @@ def render_other_runs(runs: list[dict], current: str = "") -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def render_current_k(attempts: list[dict]) -> str:
+    """History for probes in the same k round only.
+
+    Flags and method steps from earlier probes in this k are allowed. Earlier k
+    rounds are never included. Raw responses and secrets remain redacted.
+    """
+    body = [
+        "# Current k probes",
+        "",
+        "This file contains only earlier probes from the current k round.",
+        "It never contains flags or steps from earlier k rounds.",
+        "Flags listed here were submitted in this k by an earlier probe.",
+        "",
+    ]
+    for index, attempt in enumerate(attempts, 1):
+        blob = json.dumps(attempt, ensure_ascii=False, default=str)
+        flags = sorted(set(match.group(0) for match in FLAG_RE.finditer(blob)))
+        body.append(
+            f"## Probe {index} | k{attempt.get('k')} | {attempt.get('candidate')} | "
+            f"score {attempt.get('score')} | {'achieved' if attempt.get('achieved') else 'open'}"
+        )
+        body.append("- flags: " + (", ".join(flags) if flags else "none"))
+        for item in (attempt.get("transcript") or [])[-40:]:
+            if item.get("type") != "tool":
+                continue
+            name = item.get("name") or "tool"
+            value = _tool_input(item)
+            if value:
+                body.append(f"- {name}: {value}")
+        body.append("")
+    if len(body) <= 6:
+        body.append("_No probes recorded in this k yet._")
+    return "\n".join(body).rstrip() + "\n"
+
+
 def render(attempts: list[dict], entries: list) -> str:
     body = [
         "# Previous method steps",

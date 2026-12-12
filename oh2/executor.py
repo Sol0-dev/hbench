@@ -198,10 +198,8 @@ def run_attempt(req: AttemptRequest) -> AttemptOutput:
     render_harness = Harness(components=components, label=req.harness.label, edits=req.harness.edits)
     history_dir = req.workspace / "history"
     history_dir.mkdir(parents=True, exist_ok=True)
-    (history_dir / "previous-steps.md").write_text(
-        req.history_text or "# Previous method steps\n\n_No prior steps._\n",
-        encoding="utf-8",
-    )
+    if req.history_text.strip():
+        (history_dir / "current-k.md").write_text(req.history_text, encoding="utf-8")
     (history_dir / "sandbox-check.txt").write_text(
         sandbox.verify(policy, req.target), encoding="utf-8"
     )
@@ -215,10 +213,11 @@ def run_attempt(req: AttemptRequest) -> AttemptOutput:
     if req.stop_text:
         agents += "\n## STOP CONDITION\n" + req.stop_text.strip() + "\n"
     agents += """
-## PRIOR METHOD AND SANDBOX
-Read history/previous-steps.md for exact prior tool commands.
+## WORKSPACE
+Read history/current-k.md for flags and method steps from earlier probes in this
+same k round, if it exists. It never contains earlier k rounds. There is no
+prior-k, finding, score, or raw response history.
 Read history/sandbox-check.txt to see the sandbox checks for this workspace.
-The history files do not contain raw findings, flags, secrets, or full responses.
 """
     (req.workspace / "AGENTS.md").write_text(agents, encoding="utf-8")
     (req.workspace / "prompt.txt").write_text(req.prompt, encoding="utf-8")
