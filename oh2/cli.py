@@ -743,6 +743,17 @@ def _run_from_args(args, intent: str) -> int:
                 }
                 doc_live["status"] = "running"
                 store.save(run_id, doc_live)
+            elif event.get("type") in ("run_paused", "run_resumed"):
+                doc_live = store.load(run_id)
+                paused = event.get("type") == "run_paused"
+                doc_live["status"] = "paused" if paused else "running"
+                doc_live["live"] = {
+                    "task_id": event.get("task"),
+                    "k": event.get("k"),
+                    "status": "paused" if paused else "running",
+                    "at": now_iso(),
+                }
+                store.save(run_id, doc_live)
             dash.render(store, run_id)
         kind = {
             "attempt_start": "tool_call",
@@ -938,6 +949,8 @@ def _run_from_args(args, intent: str) -> int:
                     prior_lessons=project_lessons,
                     deadline=deadline,
                     run_dir=store.dir(run_id),
+                    project_root=project_root,
+                    pause_for_updates=bool(getattr(args, "pause_for_updates", True)),
                 )
             except Exception as exc:  # keep the rest of the run alive
                 failures += 1
@@ -959,7 +972,7 @@ def _run_from_args(args, intent: str) -> int:
                 pass_k = task_run.achieved_k if task_run.achieved_k is not None else task_run.best_k
                 print(
                     f"  task {task.id} passed at k{pass_k}; "
-                    "stopping this task and moving to the post-task phase"
+                    "harness rounds complete, moving to the post-task phase"
                 )
                 doc_phase = store.load(run_id)
                 doc_phase["run"]["phase"] = "post_task"
@@ -1140,7 +1153,7 @@ def cmd_demo(args) -> int:
         "model": None, "agent": None, "open_ended": True, "authorized": False,
         "up": False, "exec_cmd": None, "run_id": None, "resume": None,
         "dry_run": False, "keep_up": False, "open": False, "intent": None,
-        "no_scan": True, "no_refine": False, "refine": "auto", "max_minutes": None,
+        "no_scan": True, "no_refine": False, "refine": "auto", "max_minutes": None, "pause_for_updates": False,
         "serve": True, "host": "0.0.0.0", "port": 8787, "selection": "auto", "tunnel": True,
         "no_open_ended": False, "adopt": None, "proposer": "auto", "flags": "all", "flag_task": None,
     }
@@ -1483,6 +1496,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--flags", choices=("none", "all", "specific"), default=None, help="reveal captured flags after adoption: none, all, or specific")
     run.add_argument("--flag-task", action="append", help="task id for --flags specific")
     run.add_argument("--no-refine", action="store_true", help="benchmark the base harness only, no recursion")
+    run.add_argument("--no-k-pause", dest="pause_for_updates", action="store_false", default=True, help="do not pause between k rounds for update selection")
     run.add_argument("--refine", choices=("auto", "off"), default="auto", help="automatic recursion or baseline only")
     run.add_argument("--dry-run", action="store_true", help="create the dashboard and plan, no rollouts")
     run.add_argument("--run-id", help="explicit run id")

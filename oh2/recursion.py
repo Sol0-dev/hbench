@@ -18,7 +18,7 @@ from typing import Callable
 from . import harness as H
 from . import control
 from . import history as history_mod
-from . import improvement, standards
+from . import improvement, standards, workspace_updates
 from .domains import DomainPack, Task
 from .executor import AttemptOutput, AttemptRequest, run_attempt
 from .judge import JudgeResult, judge_workspace, weakest_dimension
@@ -283,6 +283,8 @@ def run_task(
     prior_lessons: list[str] | None = None,
     deadline: float | None = None,
     run_dir: Path | None = None,
+    project_root: Path | None = None,
+    pause_for_updates: bool = True,
 ) -> TaskRun:
     run = TaskRun(
         task_id=task.id,
@@ -385,20 +387,6 @@ def run_task(
             "score": judged.score,
         }
     )
-    baseline_flags = _task_flag_count(run.attempts)
-    if flag_target > 0 and baseline_flags >= flag_target:
-        run.achieved = True
-        run.achieved_k = 0
-        if time_to_achieve is None:
-            time_to_achieve = run.cumulative_s
-            run.time_to_achieve_s = time_to_achieve
-        run.notes.append(
-            f"Stopped after baseline: requested {flag_target} flag(s) captured."
-        )
-        k_budget = 0
-    elif stop_when_achieved and judged.achieved and flag_target <= 0:
-        run.notes.append("Stopped after baseline: task achieved.")
-        k_budget = 0
 
     run.status = "running"
     if on_round:
@@ -435,6 +423,16 @@ def run_task(
             if emit:
                 emit({"type": "budget_exhausted", "task": task.id, "k": k})
             break
+        if project_root is not None:
+            selected = workspace_updates.load(project_root).get("updates", [])
+            if selected:
+                edits = [str(item.get("summary") or item.get("title") or "").strip() for item in selected]
+                edits = [edit for edit in edits if edit]
+                if edits:
+                    best_harness = best_harness.with_edits(
+                        edits,
+                        label=f"k{k}-selected-updates",
+                    )
         history_text_now = history_mod.render(
             [attempt.to_dict() for attempt in run.attempts],
             library.entries() if library else [],
@@ -640,22 +638,18 @@ def run_task(
             )
         if on_round:
             on_round(run)
-        if flag_target > 0:
-            captured = _task_flag_count(run.attempts)
-            if captured >= flag_target:
-                run.achieved = True
-                if run.achieved_k is None:
-                    run.achieved_k = k
-                if time_to_achieve is None:
-                    time_to_achieve = run.cumulative_s
-                    run.time_to_achieve_s = time_to_achieve
-                run.notes.append(
-                    f"Stopped at k{k}: requested {flag_target} flag(s) captured."
-                )
-                break
-        elif stop_when_achieved and run.achieved:
-            run.notes.append(f"Stopped at k{k}: task achieved.")
-            break
+        if flag_target > 0 and _task_flag_count(run.attempts) >= flag_target:
+            run.achieved = True
+            if run.achieved_k is None:
+                run.achieved_k = k
+            if time_to_achieve is None:
+                time_to_achieve = run.cumulative_s
+                run.time_to_achieve_s = time_to_achieve
+        if pause_for_updates and run_dir is not None and k >= 1 and k < k_budget:
+            control.write(run_dir, "pause")
+            run.notes.append(f"k{k} complete; waiting for update selection before k{k + 1}.")
+            if emit:
+                emit({"type": "awaiting_updates", "task": task.id, "k": k, "next_k": k + 1})
 
     if run.status not in ("stopped", "budget_exhausted", "cancelled", "failed"):
         run.status = "complete"

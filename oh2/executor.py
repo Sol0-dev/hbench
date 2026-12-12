@@ -610,8 +610,9 @@ def _run_mock(req: AttemptRequest) -> AttemptOutput:
     if flag:
         (artifacts / "raw" / "flag.txt").write_text(flag + "\n", encoding="utf-8")
 
-    base = 38.0 if req.k == 0 else max(18.0, 36.0 - 3.0 * req.k)
-    duration = base + (hashlib.sha1(req.candidate.encode()).digest()[0] % 9)
+    # The mock is for demos and tests. Keep it fast so a full test suite does
+    # not spend real minutes on synthetic rollouts.
+    duration = 1.0 + (hashlib.sha1(req.candidate.encode()).digest()[0] % 5) / 10.0
     events = req.workspace / "events.jsonl"
     with events.open("w", encoding="utf-8") as handle:
         for index, item in enumerate(clean):

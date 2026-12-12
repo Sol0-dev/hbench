@@ -45,7 +45,7 @@ class IsolationTests(unittest.TestCase):
                     sys.executable, str(ENTRY), "run", "--engine", "mock", "--no-scan",
                     "--domain", "Web Application and API Security Researcher",
                     "--target", "lab://isolation", "--one", "--task", "authz",
-                    "-k", "2", "--no-serve", "--no-open-ended", "--runs-dir", tmp,
+                    "-k", "2", "--no-k-pause", "--no-serve", "--no-open-ended", "--runs-dir", tmp,
                 ],
                 cwd=str(REPO), capture_output=True, text=True, timeout=120,
             )

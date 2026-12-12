@@ -546,11 +546,18 @@
     });
     state.updates = {};
     rows.forEach((row) => { state.updates[row.id] = row; });
+    const continueButton = document.getElementById("continueK");
+    if (continueButton) {
+      continueButton.style.display = ["paused", "pausing"].includes(String(run.status || "")) ? "" : "none";
+    }
     if (notice) {
       const latest = rows.length ? Math.max(...rows.map((row) => Number(row.k || 0))) : 0;
       notice.textContent = latest
         ? "k" + latest + " complete | " + rows.length + " update request(s)"
         : "No harness update requests yet.";
+      if (["paused", "pausing"].includes(String(run.status || ""))) {
+        notice.textContent += " | run paused for update selection";
+      }
     }
     if (!rows.length) {
       host.innerHTML = '<div class="empty">No harness update requests yet. Updates from k1 and above appear here.</div>';
@@ -685,7 +692,12 @@
       : '<p style="margin:0 0 8px;color:var(--muted)"><span class="badge good">final</span> Baseline ' +
         fmt(matrix.baseline_score, 1) + ' -> Final ' + fmt(matrix.current_score, 1) +
         ' (' + (Number(matrix.delta || 0) >= 0 ? "+" : "") + fmt(matrix.delta, 1) + ').</p>';
-    host.innerHTML = banner + '<p style="margin:0 0 8px;color:var(--muted)">Capability matrix score: <strong>' +
+    const penalty = Number(matrix.penalty != null ? matrix.penalty : 1);
+    const strict = (penalty < 1 && !provisional)
+      ? '<p style="margin:0 0 8px;color:var(--muted)"><span class="badge warn">strict penalty</span> ' +
+        fmt(matrix.panel_failures || 0, 0) + ' judge profile failure(s) | score x' + fmt(penalty, 2) + '</p>'
+      : '';
+    host.innerHTML = banner + strict + '<p style="margin:0 0 8px;color:var(--muted)">Capability matrix score: <strong>' +
       (provisional ? "pending" : fmt(matrix.score, 1) + "/100") + '</strong></p>' +
       '<div class="table-wrap"><table><thead><tr><th>Dimension</th><th>Weight</th><th>Score</th><th>Basis</th></tr></thead><tbody>' +
       dimensions.map((item) => '<tr><td><strong>' + esc(item.label || item.key) + '</strong>' +
@@ -1668,6 +1680,13 @@
     }
     const submitUpdates = document.getElementById("submitUpdates");
     if (submitUpdates) submitUpdates.addEventListener("click", submitSelectedUpdates);
+    const continueK = document.getElementById("continueK");
+    if (continueK) {
+      continueK.addEventListener("click", () => {
+        const run = current();
+        if (run) controlRun(run.id, "resume");
+      });
+    }
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) refreshNow();
     });

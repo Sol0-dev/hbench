@@ -430,8 +430,8 @@ def capability_matrix(tasks: list[dict], overall: dict, prompt: dict) -> dict:
     accuracy = prompt.get("task_accuracy")
     accuracy = (float(accuracy) * 100.0) if accuracy is not None else (achieved / requested_tasks) * 100.0
 
-    finding_count = int(overall.get("finding_count") or 0)
-    unique_findings = min(100.0, (finding_count / requested_tasks) * 20.0)
+    finding_count = int(overall.get("quality_finding_count", overall.get("finding_count") or 0) or 0)
+    unique_findings = min(100.0, (finding_count / requested_tasks) * 100.0)
 
     efficiency = overall.get("efficiency") or {}
     tokens_per_achieved = float(efficiency.get("tokens_per_achieved_task") or 0.0)
@@ -472,9 +472,16 @@ def capability_matrix(tasks: list[dict], overall: dict, prompt: dict) -> dict:
 
     chain = _avg([_breakdown_ratio(task, ("evidence", "verification")) for task in tasks]) * 100.0
 
+    panel_failures = 0
+    for task in tasks:
+        attempt = _best_attempt(task)
+        panel = ((attempt or {}).get("judge") or {}).get("panel") or []
+        panel_failures += sum(1 for item in panel if item.get("passed") is False)
+    penalty = max(0.5, 1.0 - 0.05 * panel_failures)
+
     rows = [
         ("accuracy", "Accuracy", 0.20, accuracy, f"{achieved}/{requested_tasks} tasks", False),
-        ("unique_findings", "Unique findings", 0.15, unique_findings, f"{finding_count} unique", False),
+        ("unique_findings", "Unique findings", 0.15, unique_findings, f"{finding_count} verified quality unique", False),
         ("token_efficiency", "Token efficiency", 0.10, token_efficiency, token_basis, False),
         ("speed", "Speed", 0.10, speed, f"{seconds:.1f}s per accomplished task", False),
         ("impact", "Impact^", 0.15, impact, "judge impact ratio", True),
@@ -494,9 +501,13 @@ def capability_matrix(tasks: list[dict], overall: dict, prompt: dict) -> dict:
         }
         for key, label, weight, score, basis, estimated in rows
     ]
-    score = round(sum(item["weight"] * item["score"] for item in dimensions), 1)
+    raw_score = sum(item["weight"] * item["score"] for item in dimensions)
+    score = round(raw_score * penalty, 1)
     return {
         "score": score,
+        "raw_score": round(raw_score, 1),
+        "penalty": round(penalty, 3),
+        "panel_failures": panel_failures,
         "dimensions": dimensions,
         "weights": {item["key"]: item["weight"] for item in dimensions},
     }
@@ -543,6 +554,11 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
     achieved = sum(1 for t in done if t.get("achieved"))
     scores = [int(t.get("best_score", 0)) for t in done]
     findings, raw_findings, flags = unique_findings(tasks)
+    quality_findings = [
+        finding
+        for finding in findings
+        if int(finding.get("quality", 0) or 0) >= 70 and finding.get("verified")
+    ]
     found_flags = list(flags)
     if requested_flags and requested_flags > 0:
         # The prompted task count is the flag cap. Extra flags stay visible as
@@ -698,6 +714,7 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
         "raw_new_total": raw_rows_total,
         "raw_task_total": sum(int(t.get("new_total", 0)) for t in tasks),
         "finding_count": len(findings),
+        "quality_finding_count": len(quality_findings),
         "raw_finding_count": raw_rows_total,
         "merged_finding_count": len(raw_findings),
         "unique_findings": len(findings),

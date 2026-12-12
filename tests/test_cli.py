@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+
+from oh2 import control, workspace_updates
 
 REPO = Path(__file__).resolve().parents[1]
 ENTRY = REPO / "hbench.py"
@@ -29,7 +33,7 @@ class CliTests(unittest.TestCase):
                 "--no-scan",
                 "--domain", "Web Application and API Security Researcher",
                 "--target", "lab://test",
-                "-k", "2",
+                "-k", "2", "--no-k-pause",
                 "--task", "recon",
                 "--task", "authz",
                 "--open-ended",
@@ -83,6 +87,70 @@ class CliTests(unittest.TestCase):
             self.assertEqual(doc["run"]["refine"], "off")
 
 
+
+    def test_k_rounds_pause_for_updates_and_resume_with_selected_update(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = root / "project"
+            project.mkdir()
+            runs = root / "runs"
+            env = dict(os.environ)
+            env["HBENCH_FAST_MOCK"] = "1"
+            proc = subprocess.Popen(
+                [
+                    sys.executable, str(ENTRY), "run", "--engine", "mock", "--no-scan",
+                    "--domain", "Web Application and API Security Researcher",
+                    "--target", "lab://pause", "--one", "--task", "recon",
+                    "-k", "2", "--probes", "1", "--no-serve", "--no-open-ended",
+                    "--project", str(project), "--adopt", "project",
+                    "--runs-dir", str(runs),
+                ],
+                cwd=str(project), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            run_dir = None
+            try:
+                for _ in range(200):
+                    found = list(runs.glob("*/results.json"))
+                    if found:
+                        run_dir = found[0].parent
+                        doc = json.loads(found[0].read_text())
+                        if doc.get("status") == "paused":
+                            break
+                    time.sleep(0.1)
+                self.assertIsNotNone(run_dir, "run did not pause after k1")
+                doc = json.loads((run_dir / "results.json").read_text())
+                self.assertEqual(doc.get("status"), "paused")
+                workspace_updates.apply(
+                    project,
+                    [
+                        {
+                            "id": "u-test",
+                            "title": "Compare roles",
+                            "summary": "Compare roles before claiming access control.",
+                            "details": "Use two identities.",
+                            "task": "recon",
+                            "k": 1,
+                            "edit": "Round 1 targeted fix: compare roles",
+                        }
+                    ],
+                )
+                control.write(run_dir, "resume")
+                stdout, stderr = proc.communicate(timeout=30)
+                self.assertEqual(proc.returncode, 0, stdout + stderr)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+            doc = json.loads((run_dir / "results.json").read_text())
+            task = doc["tasks"][0]
+            self.assertEqual([row["k"] for row in task["per_k"]], [0, 1, 2])
+            k2_edits = [
+                edit
+                for attempt in task.get("attempts", [])
+                if attempt.get("k") == 2
+                for edit in attempt.get("harness_edits", [])
+            ]
+            self.assertTrue(any("Compare roles before claiming access control." in edit for edit in k2_edits))
+
     def test_default_runs_one_prompted_task_and_no_open_ended(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc = self.run_cli(
@@ -115,22 +183,21 @@ class CliTests(unittest.TestCase):
             self.assertEqual(doc["run"]["refine"], "off")
             self.assertIn("probes per round: 1", proc.stdout)
 
-    def test_task_stops_after_pass_and_moves_to_post_task_phase(self) -> None:
+    def test_task_continues_through_prompted_k_rounds(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc = self.run_cli(
                 "run", "--engine", "mock", "--no-scan", "--no-serve",
                 "--domain", "Web Application and API Security Researcher",
                 "--target", "lab://stop", "--one", "--task", "recon",
-                "-k", "3", "--runs-dir", tmp,
+                "-k", "3", "--no-k-pause", "--runs-dir", tmp,
             )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            self.assertIn("stopping this task", proc.stdout)
+            self.assertIn("harness rounds complete", proc.stdout)
             doc = json.loads(next(Path(tmp).glob("*/results.json")).read_text())
             task = doc["tasks"][0]
             self.assertTrue(task["achieved"])
             self.assertEqual(doc["run"]["max_minutes"], 0)
-            self.assertEqual(task["per_k"][-1]["k"], task["best_k"])
-            self.assertLessEqual(len(task["per_k"]), 3)
+            self.assertEqual([row["k"] for row in task["per_k"]], [0, 1, 2, 3])
             self.assertNotIn("skipped 1 extra probe", " ".join(task.get("notes") or []))
             self.assertEqual(len(task["per_k"][-1]["probe_scores"]), 2)
             self.assertNotIn("requested task count reached", proc.stdout)
