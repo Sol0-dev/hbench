@@ -80,6 +80,35 @@ class AggregateTests(unittest.TestCase):
         self.assertEqual(tasks[0]["flag_count"], 2)
         self.assertEqual(tasks[1]["flag_count"], 2)
 
+    def test_per_k_target_falls_back_to_task_target(self) -> None:
+        tasks = [
+            {
+                "task_id": "flag",
+                "status": "complete",
+                "best_score": 60,
+                "achieved": True,
+                "cumulative_s": 5,
+                "flag_target": 2,
+                "per_k": [
+                    {
+                        "k": 1,
+                        "score": 60,
+                        "achieved": True,
+                        "new": 3,
+                        "time_s": 5,
+                        "findings": [],
+                        "flags": ["FLAG{one}", "FLAG{two}", "FLAG{three}"],
+                    }
+                ],
+                "attempts": [],
+            }
+        ]
+        overall = aggregate(tasks)
+        row = overall["per_k"][0]
+        self.assertEqual(row["flag_target"], 2)
+        self.assertEqual(row["accepted_count"], 3)
+        self.assertEqual(row["accepted_delivered"], 2)
+
     def test_accepted_flags_determine_achieved_without_going_over_total(self) -> None:
         base = {
             "status": "complete",

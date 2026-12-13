@@ -969,6 +969,8 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
             }
         )
         row_flag_target = sum(int(r.get("flag_target") or 0) for r in rows)
+        if not row_flag_target:
+            row_flag_target = sum(int(task.get("flag_target") or 0) for task in tasks) or requested_flags
         accepted_count = len(k_flags)
         accepted_delivered = (
             min(accepted_count, row_flag_target) if row_flag_target > 0 else accepted_count
