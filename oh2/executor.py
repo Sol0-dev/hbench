@@ -450,6 +450,53 @@ def _live_summary(event: dict) -> dict | None:
     return None
 
 
+def _add_token_usage(tokens: dict, raw: object) -> None:
+    if not isinstance(raw, dict):
+        return
+    cache = raw.get("cache") if isinstance(raw.get("cache"), dict) else {}
+
+    def first(*keys: str) -> int:
+        for key in keys:
+            value = raw.get(key)
+            if value is not None:
+                try:
+                    return int(value)
+                except (TypeError, ValueError):
+                    continue
+        return 0
+
+    tokens["input"] = int(tokens.get("input", 0) or 0) + first(
+        "input", "input_tokens", "prompt_tokens"
+    )
+    tokens["output"] = int(tokens.get("output", 0) or 0) + first(
+        "output", "output_tokens", "completion_tokens"
+    )
+    tokens["reasoning"] = int(tokens.get("reasoning", 0) or 0) + first(
+        "reasoning", "reasoning_tokens"
+    )
+    cache_read = 0
+    for key in ("read", "read_tokens", "cache_read", "cache_read_input_tokens", "prompt_cache_hit_tokens"):
+        value = cache.get(key) if key in cache else raw.get(key)
+        if value is not None:
+            try:
+                cache_read = int(value)
+            except (TypeError, ValueError):
+                cache_read = 0
+            break
+    cache_write = 0
+    for key in ("write", "write_tokens", "cache_write", "cache_write_input_tokens"):
+        value = cache.get(key) if key in cache else raw.get(key)
+        if value is not None:
+            try:
+                cache_write = int(value)
+            except (TypeError, ValueError):
+                cache_write = 0
+            break
+    current_cache = tokens.setdefault("cache", {"read": 0, "write": 0})
+    current_cache["read"] = int(current_cache.get("read", 0) or 0) + cache_read
+    current_cache["write"] = int(current_cache.get("write", 0) or 0) + cache_write
+
+
 def _scan_events(path: Path) -> tuple[int, int, list[str], list[dict], dict, float]:
     actions = 0
     errors = 0
@@ -496,8 +543,7 @@ def _scan_events(path: Path) -> tuple[int, int, list[str], list[dict], dict, flo
                 }
             )
         elif ptype in ("step-finish", "step_finish"):
-            if isinstance(part.get("tokens"), dict):
-                tokens = part["tokens"]
+            _add_token_usage(tokens, part.get("tokens"))
             try:
                 cost += float(part.get("cost") or 0)
             except (TypeError, ValueError):
