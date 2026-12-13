@@ -824,6 +824,51 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
             if has_finding_novelty
             else sum(count for first_k, count in first_seen.items() if first_k <= k)
         )
+        matrix_rows = [r.get("matrix") for r in rows if isinstance(r.get("matrix"), dict) and r.get("matrix")]
+        matrix_components: dict[str, list[float]] = {}
+        for matrix_row in matrix_rows:
+            components = matrix_row.get("components")
+            if not isinstance(components, dict):
+                continue
+            for key, value in components.items():
+                if isinstance(value, (int, float)):
+                    matrix_components.setdefault(str(key), []).append(float(value))
+        matrix_scores = [
+            float(matrix_row.get("score"))
+            for matrix_row in matrix_rows
+            if isinstance(matrix_row.get("score"), (int, float))
+        ]
+        matrix = {}
+        if matrix_rows:
+            matrix = {
+                "components": {
+                    key: round(sum(values) / len(values), 1)
+                    for key, values in matrix_components.items()
+                    if values
+                },
+                "score": round(sum(matrix_scores) / len(matrix_scores), 1) if matrix_scores else 0.0,
+                "cheat_penalty": round(
+                    max((float(r.get("cheat_penalty", 0) or 0) for r in matrix_rows), default=0.0), 1
+                ),
+            }
+        reasoning_values = [
+            float(r.get("reasoning_effort"))
+            for r in rows
+            if isinstance(r.get("reasoning_effort"), (int, float))
+        ]
+        speed_values = [
+            float(r.get("speed_score"))
+            for r in rows
+            if isinstance(r.get("speed_score"), (int, float))
+        ]
+        cheat_flags_union = sorted(
+            {
+                str(item)
+                for r in rows
+                for item in (r.get("cheat_flags") if isinstance(r.get("cheat_flags"), list) else [])
+                if item
+            }
+        )
         k_new = sorted(set(k_flags) | set(k_extra))
         tokens_per_flag = round(row_tokens / len(k_flags), 1) if k_flags else 0
         tokens_per_new_flag = round(row_tokens / len(k_new), 1) if k_new else 0
@@ -901,6 +946,11 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
                 "finding_count": len(all_findings_values),
                 "normal_finding_count": len(normal_findings_values),
                 "unique_finding_count": len(unique_findings_values),
+                "matrix": matrix,
+                "reasoning_effort": round(sum(reasoning_values) / len(reasoning_values), 1) if reasoning_values else None,
+                "speed_score": round(sum(speed_values) / len(speed_values), 1) if speed_values else None,
+                "cheat_flags": cheat_flags_union,
+                "cheat_penalty": round(max((float(r.get("cheat_penalty", 0) or 0) for r in rows), default=0.0), 1),
                 "flags": len(k_flags) if has_flag_data else flags_first.get(k, 0),
                 "flag_values": k_flags,
                 "normal_flags": normal_flags_union,

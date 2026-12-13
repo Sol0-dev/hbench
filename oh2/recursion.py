@@ -318,6 +318,13 @@ def _findings_for_records(records: list[AttemptRecord]) -> list[dict]:
     ]
 
 
+def _matrix_signal(records: list[AttemptRecord]) -> dict:
+    try:
+        return improvement.build_signals([record.to_dict() for record in records]).get("latest") or {}
+    except Exception:
+        return {}
+
+
 def _fresh_flags(flags: list[str], known: set[str]) -> list[str]:
     """Return only flags not submitted or found in an earlier k run."""
     return sorted({str(flag) for flag in flags if flag and str(flag) not in known})
@@ -464,6 +471,7 @@ def start_task(
         f"Baseline scored {judged.score}. "
         + (judged.notes[0] if judged.notes else "No judge notes.")
     )
+    baseline_signal = _matrix_signal([record])
     run.per_k.append(
         {
             "k": 0,
@@ -491,6 +499,12 @@ def start_task(
             "finding_count": len(baseline_findings),
             "normal_finding_count": len(baseline_findings),
             "unique_finding_count": 0,
+            "matrix": baseline_signal.get("matrix") or {},
+            "reasoning_effort": baseline_signal.get("reasoning_effort"),
+            "cheat_flags": baseline_signal.get("cheat_flags") or [],
+            "cheat_penalty": baseline_signal.get("cheat_penalty", 0),
+            "judge_score": baseline_signal.get("judge_score"),
+            "speed_score": (baseline_signal.get("matrix") or {}).get("components", {}).get("speed"),
             "flags": accepted_flags,
             "flag_count": len(accepted_flags),
             "submitted": len(accepted_flags),
@@ -843,6 +857,7 @@ def refine_round(
         notes.insert(0, "Confirmation rejected: prior best kept.")
     if not adopted:
         notes.insert(0, "No regression: prior best kept.")
+    current_signal = _matrix_signal(run.attempts)
     run.per_k.append(
         {
             "k": k,
@@ -872,6 +887,12 @@ def refine_round(
             "finding_count": len(finding_rows),
             "normal_finding_count": len(normal_finding_rows),
             "unique_finding_count": len(unique_finding_rows),
+            "matrix": current_signal.get("matrix") or {},
+            "reasoning_effort": current_signal.get("reasoning_effort"),
+            "cheat_flags": current_signal.get("cheat_flags") or [],
+            "cheat_penalty": current_signal.get("cheat_penalty", 0),
+            "judge_score": current_signal.get("judge_score"),
+            "speed_score": (current_signal.get("matrix") or {}).get("components", {}).get("speed"),
             "flags": accepted_flags,
             "flag_count": len(accepted_flags),
             "submitted": len(accepted_flags),

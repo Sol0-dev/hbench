@@ -23,6 +23,11 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# Each judge profile has a bounded evidence context. The judge is deterministic,
+# so this is a text budget rather than a model context window.
+JUDGE_CONTEXT_TOKEN_LIMIT = 200_000
+JUDGE_CONTEXT_CHAR_LIMIT = JUDGE_CONTEXT_TOKEN_LIMIT * 4
+
 from . import standards
 from .domains import Task
 from .flag_review import (  # noqa: F401
@@ -373,28 +378,14 @@ def _grade_finding(
 PANEL_PROFILES = (
     {
         "id": "evidence",
-        "name": "Evidence auditor",
-        "personality": "Strict chain of custody. No raw file, no proof.",
+        "name": "Evidence, Deliverable, Impact auditor",
+        "personality": "Strict proof. Show the artifact, the consequence, and the rerun.",
         "minimum": 55,
         "weights": {
             "deliverable": 0.15,
-            "schema": 0.15,
-            "evidence": 0.30,
+            "evidence": 0.35,
             "verification": 0.25,
-            "hygiene": 0.15,
-        },
-    },
-    {
-        "id": "reproducibility",
-        "name": "Reproducibility auditor",
-        "personality": "Strict rerun. If it cannot be repeated, it did not happen.",
-        "minimum": 55,
-        "weights": {
-            "deliverable": 0.10,
-            "evidence": 0.30,
-            "verification": 0.30,
-            "coverage": 0.15,
-            "task_check": 0.15,
+            "impact": 0.25,
         },
     },
     {
@@ -403,38 +394,19 @@ PANEL_PROFILES = (
         "personality": "Strict mapping. The finding must map to the selected standard.",
         "minimum": 50,
         "weights": {
-            "deliverable": 0.10,
-            "schema": 0.15,
-            "standards": 0.35,
-            "impact": 0.20,
+            "standards": 0.80,
             "hygiene": 0.20,
         },
     },
     {
-        "id": "impact",
-        "name": "Impact auditor",
-        "personality": "Strict consequence. A harmless observation is not a finding.",
+        "id": "task",
+        "name": "Task completion and schema auditor",
+        "personality": "Strict completion. The task check and schema must hold.",
         "minimum": 50,
         "weights": {
-            "deliverable": 0.10,
-            "standards": 0.20,
-            "impact": 0.35,
-            "task_check": 0.25,
-            "hygiene": 0.10,
-        },
-    },
-    {
-        "id": "skeptic",
-        "name": "Skeptic",
-        "personality": "Strict doubt. Assume the claim is false until the weakest check passes.",
-        "minimum": 45,
-        "weights": {
-            "deliverable": 0.10,
-            "evidence": 0.20,
-            "verification": 0.25,
-            "standards": 0.20,
-            "task_check": 0.15,
-            "coverage": 0.10,
+            "schema": 0.25,
+            "coverage": 0.15,
+            "task_check": 0.60,
         },
     },
 )
@@ -478,11 +450,9 @@ def judge_panel(breakdown: dict, checks: dict) -> tuple[list[dict], int, bool]:
         futures = [pool.submit(_run_profile, profile, breakdown, checks) for profile in PANEL_PROFILES]
         profiles = [future.result() for future in futures]
     weights = {
-        "evidence": 0.25,
-        "reproducibility": 0.25,
-        "standards": 0.20,
-        "impact": 0.15,
-        "skeptic": 0.15,
+        "evidence": 0.45,
+        "standards": 0.25,
+        "task": 0.30,
     }
     total_weight = sum(weights.values()) or 1.0
     score = sum(item["score"] * weights.get(item["id"], 0.0) for item in profiles)
@@ -509,7 +479,7 @@ def judge_workspace(
             _read_text(workspace, "notes.md"),
             " ".join(_text(v) for item in findings for v in item.values()),
         ]
-    )
+    )[:JUDGE_CONTEXT_CHAR_LIMIT]
     notes: list[str] = []
     deductions: list[dict] = []
     breakdown: dict[str, dict] = {}

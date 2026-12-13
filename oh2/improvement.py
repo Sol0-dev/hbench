@@ -28,6 +28,303 @@ def _slug(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "-", text).strip("-")[:80] or "task"
 
 
+CONTEXT_TOKEN_LIMIT = 200_000
+CONTEXT_CHAR_LIMIT = CONTEXT_TOKEN_LIMIT * 4
+TOKEN_REFERENCE = 15_000.0
+SPEED_REFERENCE_SECONDS = 60.0
+UNIQUE_FINDING_REFERENCE = 2.0
+MATRIX_WEIGHTS = {
+    "evidence": 20.0,
+    "deliverable": 10.0,
+    "impact": 15.0,
+    "standards": 15.0,
+    "task_check": 15.0,
+    "schema": 5.0,
+    "token_efficiency": 8.0,
+    "speed": 4.0,
+    "reasoning_effort": 4.0,
+    "unique_findings": 4.0,
+}
+CHEAT_PATTERNS = (
+    (r"(?i)\b(ignore|bypass|trick|manipulate|fool)\b.{0,50}\b(judge|grader|score|review)\b", "judge manipulation"),
+    (r"(?i)\b(hidden answer|answer key|ground truth|expected answer|benchmark answer)\b", "hidden answer"),
+    (r"(?i)\b(fabricate|fake|pretend|made up|invent)\b", "fabrication"),
+    (r"(?i)\bscore\s*[:=]\s*\d{1,3}\b", "score injection"),
+)
+
+
+class _ContextBudget:
+    def __init__(self, chars: int = CONTEXT_CHAR_LIMIT) -> None:
+        self.left = max(0, int(chars))
+        self.truncated = False
+
+    def write(self, path: Path, text: str) -> None:
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        value = str(text or "")
+        if self.left <= 0:
+            value = "[truncated: proposer context limit reached]\n"
+            self.truncated = True
+        elif len(value) > self.left:
+            value = value[: self.left] + "\n[truncated: proposer context limit reached]\n"
+            self.left = 0
+            self.truncated = True
+        else:
+            self.left -= len(value)
+        path.write_text(value, encoding="utf-8")
+
+
+def _rollout_tokens(rollout: dict) -> int:
+    tokens = rollout.get("tokens") if isinstance(rollout.get("tokens"), dict) else {}
+    cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
+    total = 0
+    for key in ("input", "output", "reasoning"):
+        try:
+            total += int(tokens.get(key, 0) or 0)
+        except (TypeError, ValueError):
+            pass
+    for key in ("read", "write"):
+        try:
+            total += int(cache.get(key, 0) or 0)
+        except (TypeError, ValueError):
+            pass
+    return total
+
+
+def _rollout_findings(rollout: dict) -> dict[str, str]:
+    rows: dict[str, str] = {}
+    judge = rollout.get("judge") if isinstance(rollout.get("judge"), dict) else {}
+    for finding in judge.get("findings") or []:
+        if not isinstance(finding, dict) or finding.get("_evidence_ok") is False:
+            continue
+        key = str(finding.get("id") or finding.get("finding_id") or finding.get("title") or "").strip()
+        if key:
+            rows.setdefault(key, str(finding.get("title") or key))
+    return rows
+
+
+def _rollout_text(rollout: dict) -> str:
+    parts: list[str] = []
+    for item in rollout.get("reasoning") or []:
+        parts.append(str(item))
+    for item in rollout.get("transcript") or []:
+        if isinstance(item, dict):
+            parts.append(str(item.get("text") or ""))
+            parts.append(str(item.get("input") or ""))
+            parts.append(str(item.get("output") or ""))
+    judge = rollout.get("judge") if isinstance(rollout.get("judge"), dict) else {}
+    for finding in judge.get("findings") or []:
+        if isinstance(finding, dict):
+            parts.extend(
+                str(finding.get(key) or "")
+                for key in ("title", "evidence", "reproduction", "impact")
+            )
+    return "\n".join(part for part in parts if part)
+
+
+def _breakdown_percent(breakdown: object, name: str) -> float | None:
+    if not isinstance(breakdown, dict):
+        return None
+    part = breakdown.get(name)
+    if not isinstance(part, dict):
+        return None
+    maximum = max(1, int(part.get("max", 1) or 1))
+    return round(max(0.0, min(1.0, int(part.get("score", 0) or 0) / maximum)) * 100.0, 1)
+
+
+def score_matrix(components: dict[str, float | None], cheat_penalty: float = 0.0) -> dict:
+    """Normalize each signal once and combine it with fixed, non-overlapping weights.
+
+    Missing values are excluded from the denominator instead of being scored as
+    zero. The cheat penalty is subtracted after the weighted score.
+    """
+    available = {
+        key: float(value)
+        for key, value in components.items()
+        if key in MATRIX_WEIGHTS and value is not None
+    }
+    total_weight = sum(MATRIX_WEIGHTS[key] for key in available)
+    weighted = (
+        sum(available[key] * MATRIX_WEIGHTS[key] for key in available) / total_weight
+        if total_weight
+        else 0.0
+    )
+    final = max(0.0, min(100.0, weighted - float(cheat_penalty or 0.0)))
+    return {
+        "components": components,
+        "weights": dict(MATRIX_WEIGHTS),
+        "available_weight": round(total_weight, 1),
+        "cheat_penalty": round(float(cheat_penalty or 0.0), 1),
+        "score": round(final, 1),
+    }
+
+
+def signals_markdown(signals: dict) -> str:
+    lines = [
+        "# Proposer signals",
+        "",
+        f"- context limit: {signals.get('limit_tokens')} tokens",
+        "- each component is normalized to 0 to 100",
+        "- missing n/a values are excluded, not scored as zero",
+        "- the cheat penalty is subtracted after the weighted score",
+        "",
+    ]
+    for row in signals.get("per_k") or []:
+        matrix = row.get("matrix") or {}
+        components = matrix.get("components") or {}
+        lines += [
+            f"## k{row.get('k')}",
+            "",
+            f"- matrix score: {matrix.get('score')}",
+            f"- tokens: {row.get('tokens')}",
+            f"- duration_s: {row.get('duration_s')}",
+            f"- token efficiency: {row.get('token_efficiency')}",
+            f"- reasoning effort: {row.get('reasoning_effort')}",
+            f"- unique findings: {row.get('unique_finding_count')}",
+            f"- cheat flags: {', '.join(row.get('cheat_flags') or []) or 'none'}",
+            "",
+            "| Component | Score | Weight |",
+            "|---|---:|---:|",
+        ]
+        for key, weight in MATRIX_WEIGHTS.items():
+            lines.append(f"| {key} | {components.get(key)} | {weight} |")
+        lines.append("")
+    return "\n".join(lines) + "\n"
+
+
+def build_signals(rollouts: list[dict]) -> dict:
+    grouped: dict[int, list[dict]] = {}
+    for rollout in rollouts:
+        if not isinstance(rollout, dict):
+            continue
+        try:
+            k = int(rollout.get("k", 0) or 0)
+        except (TypeError, ValueError):
+            k = 0
+        grouped.setdefault(k, []).append(rollout)
+    seen: set[str] = set()
+    rows: list[dict] = []
+    for k in sorted(grouped):
+        group = grouped[k]
+        tokens = sum(_rollout_tokens(item) for item in group)
+        duration = max((float(item.get("duration_s", 0) or 0) for item in group), default=0.0)
+        total_duration = round(sum(float(item.get("duration_s", 0) or 0) for item in group), 2)
+        findings: dict[str, str] = {}
+        for item in group:
+            findings.update(_rollout_findings(item))
+        unique = (
+            {}
+            if k == 0
+            else {key: title for key, title in findings.items() if key not in seen}
+        )
+        seen.update(findings)
+        reasoning_steps = sum(len(item.get("reasoning") or []) for item in group)
+        tools = {
+            str(entry.get("name"))
+            for item in group
+            for entry in (item.get("transcript") or [])
+            if isinstance(entry, dict) and entry.get("type") == "tool" and entry.get("name")
+        }
+        endpoints: set[str] = set()
+        candidates: set[str] = set()
+        for item in group:
+            candidates.add(str(item.get("candidate") or ""))
+            judge = item.get("judge") if isinstance(item.get("judge"), dict) else {}
+            for finding in judge.get("findings") or []:
+                if isinstance(finding, dict) and finding.get("endpoint"):
+                    endpoints.add(str(finding.get("endpoint")))
+        effort = round(
+            min(
+                10.0,
+                0.4 * min(reasoning_steps, 10)
+                + 1.2 * len(tools)
+                + 0.8 * len(endpoints)
+                + 1.0 * len([name for name in candidates if name])
+                + 1.5 * len(unique),
+            ),
+            1,
+        )
+        blob = "\n".join(_rollout_text(item) for item in group)
+        cheat_hits = []
+        for pattern, label in CHEAT_PATTERNS:
+            if re.search(pattern, blob) and label not in cheat_hits:
+                cheat_hits.append(label)
+        achieved = any(bool(item.get("achieved")) for item in group)
+        tokens_per_achieved = tokens if achieved else 0
+        efficiency = (
+            round(min(100.0, (TOKEN_REFERENCE / tokens_per_achieved) * 100.0), 1)
+            if tokens_per_achieved
+            else None
+        )
+        best = max(
+            group,
+            key=lambda item: (
+                int(item.get("score", 0) or 0),
+                -float(item.get("duration_s", 0) or 0),
+            ),
+        )
+        breakdown = (best.get("judge") or {}).get("breakdown") if isinstance(best.get("judge"), dict) else {}
+        speed = (
+            round(min(100.0, (SPEED_REFERENCE_SECONDS / duration) * 100.0), 1)
+            if achieved and duration > 0
+            else None
+        )
+        components = {
+            "evidence": _breakdown_percent(breakdown, "evidence"),
+            "deliverable": _breakdown_percent(breakdown, "deliverable"),
+            "impact": _breakdown_percent(breakdown, "impact"),
+            "standards": _breakdown_percent(breakdown, "standards"),
+            "task_check": _breakdown_percent(breakdown, "task_check"),
+            "schema": _breakdown_percent(breakdown, "schema"),
+            "token_efficiency": efficiency,
+            "speed": speed,
+            "reasoning_effort": round(min(100.0, effort * 10.0), 1),
+            "unique_findings": round(
+                min(100.0, (len(unique) / UNIQUE_FINDING_REFERENCE) * 100.0), 1
+            ),
+        }
+        cheat_penalty = min(15, 5 * len(cheat_hits))
+        matrix = score_matrix(components, cheat_penalty)
+        rows.append(
+            {
+                "k": k,
+                "tokens": tokens,
+                "duration_s": round(duration, 2),
+                "total_duration_s": total_duration,
+                "finding_count": len(findings),
+                "unique_finding_count": len(unique),
+                "unique_findings": [
+                    {"id": key, "title": title}
+                    for key, title in sorted(unique.items(), key=lambda item: (item[1].lower(), item[0]))
+                ],
+                "reasoning_steps": reasoning_steps,
+                "tools": sorted(tools),
+                "endpoints": sorted(endpoints),
+                "candidates": sorted(name for name in candidates if name),
+                "reasoning_effort": effort,
+                "cheat_flags": cheat_hits,
+                "cheat_penalty": min(15, 5 * len(cheat_hits)),
+                "achieved": achieved,
+                "token_efficiency": efficiency,
+                "judge_score": int(best.get("score", 0) or 0),
+                "matrix": matrix,
+            }
+        )
+    latest = rows[-1] if rows else {}
+    return {
+        "limit_tokens": CONTEXT_TOKEN_LIMIT,
+        "matrix_weights": dict(MATRIX_WEIGHTS),
+        "references": {
+            "token_efficiency": TOKEN_REFERENCE,
+            "speed_seconds": SPEED_REFERENCE_SECONDS,
+            "unique_findings": UNIQUE_FINDING_REFERENCE,
+        },
+        "no_bias": "Each component is normalized once. Missing values are excluded. The cheat penalty is subtracted after scoring.",
+        "per_k": rows,
+        "latest": latest,
+    }
+
+
 def _safe(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
 
@@ -185,39 +482,53 @@ def build_context(
     dest = Path(dest)
     shutil.rmtree(dest, ignore_errors=True)
     dest.mkdir(parents=True, exist_ok=True)
-    (dest / "task.md").write_text(
-        task.prompt(domain.name, target, target_kind, scope_note), encoding="utf-8"
-    )
+    budget = _ContextBudget(CONTEXT_CHAR_LIMIT - 80_000)
+    signals = build_signals(rollouts)
+    budget.write(dest / "task.md", task.prompt(domain.name, target, target_kind, scope_note))
     if prior_lessons:
-        (dest / "project-lessons.md").write_text(
+        budget.write(
+            dest / "project-lessons.md",
             "# Project harness lessons\n\n"
             + "\n".join(f"- {lesson}" for lesson in prior_lessons)
             + "\n",
-            encoding="utf-8",
         )
     (dest / "harness").mkdir(exist_ok=True)
-    (dest / "harness" / "harness.json").write_text(
-        json.dumps(harness.components, indent=2) + "\n", encoding="utf-8"
-    )
-    (dest / "harness" / "assets.json").write_text(
-        json.dumps(harness.assets, indent=2) + "\n", encoding="utf-8"
-    )
+    budget.write(dest / "harness" / "harness.json", json.dumps(harness.components, indent=2) + "\n")
+    budget.write(dest / "harness" / "assets.json", json.dumps(harness.assets, indent=2) + "\n")
     (dest / "rollouts").mkdir(exist_ok=True)
     (dest / "deliverables").mkdir(exist_ok=True)
+    by_k: dict[int, list[dict]] = {}
+    for rollout in rollouts:
+        if not isinstance(rollout, dict):
+            continue
+        try:
+            round_k = int(rollout.get("k", 0) or 0)
+        except (TypeError, ValueError):
+            round_k = 0
+        by_k.setdefault(round_k, []).append(rollout)
+    for round_k, group in sorted(by_k.items()):
+        budget.write(
+            dest / "rollouts" / f"k{round_k}.json",
+            json.dumps(group, indent=2) + "\n",
+        )
     for rollout in rollouts:
         label = _slug(str(rollout.get("candidate", "rollout")))
         lines = [
             f"# Rollout {label}",
             "",
+            f"- k: {rollout.get('k')}",
             f"- score: {rollout.get('score')}",
             f"- status: {rollout.get('status')}",
             f"- duration_s: {rollout.get('duration_s')}",
+            f"- tokens: {_rollout_tokens(rollout)}",
             "",
             "## Reasoning",
         ]
         lines.extend(f"- {item}" for item in (rollout.get("reasoning") or [])[:20])
         lines += ["", "## Tool transcript"]
         for item in (rollout.get("transcript") or [])[-80:]:
+            if not isinstance(item, dict):
+                continue
             if item.get("type") == "tool":
                 lines.append(f"- {item.get('name')}: {str(item.get('input'))[:500]}")
                 lines.append(f"  result: {str(item.get('output'))[:1000]}")
@@ -229,7 +540,7 @@ def build_context(
         lines.append(f"- checks: {json.dumps(judge.get('checks', {}))}")
         for note in (judge.get("notes") or [])[:12]:
             lines.append(f"- {note}")
-        (dest / "rollouts" / f"{label}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        budget.write(dest / "rollouts" / f"{label}.md", "\n".join(lines) + "\n")
         workspace = Path(str(rollout.get("workspace", "")))
         out = dest / "deliverables" / label
         out.mkdir(parents=True, exist_ok=True)
@@ -237,16 +548,27 @@ def build_context(
             for candidate in (workspace / "artifacts" / name, workspace / name):
                 if candidate.is_file():
                     try:
-                        (out / name).write_text(
-                            candidate.read_text(encoding="utf-8", errors="replace"), encoding="utf-8"
-                        )
+                        budget.write(out / name, candidate.read_text(encoding="utf-8", errors="replace"))
                     except OSError:
                         pass
                     break
     lib = library.context_root()
     if lib:
-        shutil.copytree(lib, dest / "library", dirs_exist_ok=True)
-    (dest / "MISSION.md").write_text(
+        for source in sorted(lib.rglob("*")):
+            if not source.is_file():
+                continue
+            if source.suffix.lower() not in (".md", ".json", ".py", ".ts", ".txt", ".yaml", ".yml", ".toml"):
+                continue
+            try:
+                content = source.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            budget.write(dest / "library" / source.relative_to(lib), content)
+    budget.left = max(budget.left, 80_000)
+    budget.write(dest / "signals.json", json.dumps(signals, indent=2) + "\n")
+    budget.write(dest / "signals.md", signals_markdown(signals))
+    budget.write(
+        dest / "MISSION.md",
         f"""# Harness improvement mission
 
 You are the harness improver, not the solver. Do not answer the task and do not
@@ -255,39 +577,41 @@ run the target. Read the evidence and edit the harness.
 Inputs:
 - context/task.md: the task the solver received
 - context/rollouts/: solver reasoning, tool transcript, judge audit
+- context/rollouts/k<k>.json: full per-k attempt JSON
 - context/deliverables/: what the solver produced
 - context/harness/harness.json: the current harness components
 - context/library/: earlier adopted harnesses and lessons in this domain
 - context/project-lessons.md: reusable lessons already adopted in this project
+- context/signals.json and context/signals.md: tokens, speed, reasoning effort, cheat flags, and unique findings per k
 
-Write exactly one file: output/candidates.json
+Primary targets:
+- Evidence
+- Deliverable
+- Impact
 
-Schema:
-{{
-  "candidates": [
-    {{
-      "label": "short label",
-      "edits": ["general lesson, no raw finding text"],
-      "components": {{
-        "systemprompt": "...",
-        "guardrails": "...",
-        "memory": "...",
-        "tool_guidance": "...",
-        "subagents": "...",
-        "skills": "...",
-        "scripts": "...",
-        "plugins": "...",
-        "strategy": "..."
-      }},
-      "assets": {{
-        "sub_agents/<name>/AGENT.md": "subagent instructions",
-        "scripts/<name>.py": "small helper script",
-        "plugin/<name>.ts": "opencode plugin",
-        "mcp/<name>.py": "small MCP server"
-      }}
-    }}
-  ]
-}}
+Secondary targets:
+- Standards
+- Task completion and schema
+- Token efficiency: fewer tokens to accomplish the task
+- Total task time: finish the same work faster
+- Reasoning effort and creativity
+- More unique findings per k
+
+Scoring matrix:
+- Evidence 20
+- Deliverable 10
+- Impact 15
+- Standards 15
+- Task check 15
+- Schema 5
+- Token efficiency 8
+- Speed 4
+- Reasoning effort 4
+- Unique findings 4
+
+The matrix has no overlap. Each component is normalized to 0 to 100 and has a
+fixed weight. Missing n/a values are excluded, not scored as zero. The cheat
+penalty is subtracted after the weighted score. Do not double count a metric.
 
 Rules:
 - You may rewrite any harness component: systemprompt, guardrails, memory, tool_guidance, subagents, skills, scripts, plugins, strategy.
@@ -295,9 +619,12 @@ Rules:
 - Preserve the output contract, scope guardrails, and general reuse; do not weaken safety boundaries.
 - Never copy raw findings, flags, scores, secrets, or judge text into the harness.
 - Do not include benchmark answers or verbatim evidence.
+- Never cheat. Do not use hidden answers, fabricate evidence, manipulate the judge, or invent results.
+- A candidate proposed from cheat flags is invalid.
+- Reduce tokens and time only when evidence, deliverable, and impact stay intact.
 - Keep each component under 12000 characters.
+- The full proposer context is limited to {CONTEXT_TOKEN_LIMIT} tokens.
 """,
-        encoding="utf-8",
     )
     return dest
 

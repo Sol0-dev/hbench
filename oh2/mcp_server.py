@@ -139,6 +139,9 @@ def _doc(store: RunStore, run_id: str) -> dict:
 
 def _summary(doc: dict) -> dict:
     run = doc.get("run", {})
+    overall = doc.get("overall", {})
+    per_k = overall.get("per_k") or []
+    latest = per_k[-1] if per_k else {}
     return {
         "id": run.get("id"),
         "status": doc.get("status"),
@@ -156,8 +159,10 @@ def _summary(doc: dict) -> dict:
         "scorecard": doc.get("overall", {}).get("scorecard"),
         "tokens_total": (doc.get("overall", {}).get("efficiency") or {}).get("total_tokens"),
         "efficiency_grade": (doc.get("overall", {}).get("efficiency") or {}).get("grade"),
+        "scoring_matrix": latest.get("matrix") or {},
+        "per_k": per_k,
         "standard": run.get("standard_name"),
-        "overall": doc.get("overall", {}),
+        "overall": overall,
         "live": doc.get("live", {}),
         "adoption": doc.get("adoption", {}),
         "created_at": doc.get("created_at"),
@@ -190,6 +195,8 @@ def call_tool(name: str, arguments: dict) -> dict:
                     "new_total": task.get("new_total"),
                     "tokens_total": task.get("tokens_total", 0),
                     "scorecard": task.get("scorecard"),
+                    "per_k": task.get("per_k") or [],
+                    "scoring_matrix": ((task.get("per_k") or [{}])[-1] or {}).get("matrix") or {},
                     "flag_count": task.get("flag_count", 0),
                     "flags": task.get("flags", []),
                     "owasp": task.get("owasp", {}),
