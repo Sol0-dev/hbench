@@ -228,6 +228,11 @@ Read history/current-k.md for flags and method steps from earlier probes in this
 same k round, if it exists. It never contains earlier k rounds. There is no
 prior-k, finding, score, or raw response history.
 Read history/sandbox-check.txt to see the sandbox checks for this workspace.
+
+## HARNESS DATABASE
+The harness MySQL database and account already exist and are managed by the
+harness. Do not create, alter, drop, or grant databases, users, or privileges.
+Do not change or delete harness data.
 """
     (req.workspace / "AGENTS.md").write_text(agents, encoding="utf-8")
     (req.workspace / "prompt.txt").write_text(req.prompt, encoding="utf-8")
@@ -253,6 +258,13 @@ def _env(req: AttemptRequest) -> dict[str, str]:
     env = dict(os.environ)
     # The parent OpenCode session must not override the rollout workspace.
     for key in ("OPENCODE_SESSION_ID", "OPENCODE", "OPENCODE_TERMINAL", "AI_AGENT", "OLDPWD", "PWD"):
+        env.pop(key, None)
+    # Benchmark database credentials and settings stay outside the rollout.
+    for key in (
+        "HBENCH_MYSQL_URL", "HBENCH_DB_SYNC", "HBENCH_DB_REQUIRED",
+        "HBENCH_DB_INTERVAL", "HBENCH_DB_PASSWORD", "HBENCH_DB_USER",
+        "HBENCH_DB_NAME", "HBENCH_DB_HOST", "HBENCH_DB_PORT", "MYSQL_PWD",
+    ):
         env.pop(key, None)
     # Neutral marker used only by the local MCP guard. No run id, task id, k,
     # candidate, benchmark name, or score is exposed to the child process.

@@ -308,7 +308,26 @@ DDL = (
 
 
 def _env_url() -> str:
-    return os.environ.get("HBENCH_MYSQL_URL", "").strip()
+    value = os.environ.get("HBENCH_MYSQL_URL", "").strip()
+    if value:
+        return value
+    config_home = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(config_home) if config_home else Path.home() / ".config"
+    path = base / "harness2-opencode" / "mysql.env"
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ""
+    for line in lines:
+        text = line.strip()
+        if not text or text.startswith("#"):
+            continue
+        if text.startswith("export "):
+            text = text[7:].strip()
+        name, sep, raw = text.partition("=")
+        if sep and name.strip() == "HBENCH_MYSQL_URL":
+            return raw.strip().strip("'\"")
+    return ""
 
 
 def enabled() -> bool:

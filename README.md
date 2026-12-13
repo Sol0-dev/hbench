@@ -28,6 +28,26 @@ hbench mcp install
 
 Reload OpenCode after installing.
 
+## Automatic setup
+
+The setup script starts the database, creates the hbench account, initializes
+the schema, runs the safe demo, starts the dashboard without a tunnel, and opens
+it with `xdg-open`:
+
+```bash
+./scripts/hbench-setup.sh
+```
+
+Useful flags:
+
+```bash
+./scripts/hbench-setup.sh --no-demo
+./scripts/hbench-setup.sh --no-open
+```
+
+The account password is written to
+`~/.config/harness2-opencode/mysql.env` with mode 600. It is not printed.
+
 ## Quick start from zero
 
 ### 1. Start and prepare MySQL
@@ -56,16 +76,6 @@ same password in the DSN:
 
 ```bash
 export HBENCH_MYSQL_URL='mysql://hbench:YOUR_PASSWORD@127.0.0.1:3306/hbench'
-```
-
-Docker alternative:
-
-```bash
-docker run --name hbench-mysql \
-  -e MYSQL_ALLOW_EMPTY_PASSWORD=yes \
-  -e MYSQL_DATABASE=hbench \
-  -p 3306:3306 -d mysql:8
-export HBENCH_MYSQL_URL='mysql://root@127.0.0.1:3306/hbench'
 ```
 
 Do not use an empty root password outside a local test machine.

@@ -299,6 +299,7 @@ def guardrail_text(policy: dict) -> str:
         f"- Workspace: {policy.get('workspace')}",
         "- You may read and write only inside the workspace. The parent directory, home directory, and host files are out of scope.",
         "- Do not read environment files, private keys, credential stores, or files outside the workspace.",
+        "- The harness MySQL database and account are managed outside this workspace. Do not create, alter, drop, or grant databases, users, or privileges. Do not change harness data.",
     ]
     if host:
         lines.append(f"- Network scope: only the target host {host}. Do not contact any other host.")
