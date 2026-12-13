@@ -546,22 +546,26 @@ def _run_from_args(args, intent: str) -> int:
     other_runs_text = history.render_other_runs(store.list(), run_id)
     lock_key = ""
     if existing is None and not (args.run_id or args.resume):
-        lock_key = runlock.fingerprint(
-            intent=intent,
-            domain=domain.id,
-            target=target,
-            task_ids=[task.id for task in tasks],
-            k=k,
-            model=model,
-        )
+        active = runlock.active_other(store.root, run_id)
+        if active:
+            active_id = str(active.get("run_id") or "")
+            if active_id:
+                print(f"note: another benchmark is already running as {active_id}")
+                print("one benchmark runs at a time per store. Wait for it or stop it first.")
+                print(f"dashboard: {dash.render(store, active_id)}")
+            else:
+                print("note: another benchmark is already starting")
+            return 0
+        lock_key = "run"
         acquired, active = runlock.acquire(store.root, lock_key, run_id, intent)
         if not acquired:
             active_id = str(active.get("run_id") or "")
             if active_id:
-                print(f"note: this benchmark request is already running as {active_id}")
+                print(f"note: another benchmark is already running as {active_id}")
+                print("one benchmark runs at a time per store. Wait for it or stop it first.")
                 print(f"dashboard: {dash.render(store, active_id)}")
             else:
-                print("note: another identical benchmark request is already starting")
+                print("note: another benchmark is already starting")
             return 0
     store.dir(run_id).mkdir(parents=True, exist_ok=True)
     (store.dir(run_id) / "other-runs.md").write_text(other_runs_text, encoding="utf-8")
@@ -642,8 +646,11 @@ def _run_from_args(args, intent: str) -> int:
             port=getattr(args, "port", 8787),
             tunnel=getattr(args, "tunnel", True),
         )
-        print(f"live:      {server.get('url', 'http://127.0.0.1:8787/index.html')}")
-        print(f"local:     {server.get('local', 'http://127.0.0.1:8787/index.html')}")
+        if server.get("error"):
+            print(f"live:      {server['error']}")
+        else:
+            print(f"live:      {server.get('url', 'http://127.0.0.1:8787/index.html')}")
+            print(f"local:     {server.get('local', 'http://127.0.0.1:8787/index.html')}")
         tunnel = server.get("tunnel") or {}
         if tunnel.get("url"):
             print(f"public:    {tunnel['url']}")
@@ -1611,6 +1618,9 @@ def cmd_serve(args) -> int:
             print("not running")
         return 0
     meta = dash.start_background(store, host=args.host, port=args.port, tunnel=args.tunnel)
+    if meta.get("error"):
+        print(f"dashboard: {meta['error']}")
+        return 1
     print(f"dashboard bind: http://{args.host}:{args.port}/index.html")
     print(f"dashboard local: {meta.get('local')}")
     print(f"dashboard LAN:   {meta.get('url')}")

@@ -250,6 +250,7 @@ flags, private keys, `.env` values, customer data, and target credentials.
 ## Safety
 
 - Fresh run state for each attempt and k round.
+- One active benchmark per store, so a second request reports the running one.
 - Target writes denied.
 - Destructive shell commands denied.
 - Judge evidence checked for traversal and symlinks.

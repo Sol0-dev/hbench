@@ -11,6 +11,11 @@ from __future__ import annotations
 import json
 import os
 import re
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows fallback
+    fcntl = None
 import shutil
 import sys
 import tempfile
@@ -432,13 +437,22 @@ def apply_project_guidance(*, project_root: Path, task_runs: list[dict]) -> dict
             if old_skill.is_dir():
                 shutil.rmtree(old_skill, ignore_errors=True)
     path = root / "AGENTS.md"
-    text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
-    text = _strip_legacy_hbench(text)
-    text = _strip_managed_blocks(text)
-    block = f"{PROJECT_START}\n{body.strip()}\n{PROJECT_END}\n"
-    text = (text.rstrip() + "\n\n" if text.strip() else "") + block
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    lock_path = root / ".hbench" / "adopt.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+") as lock:
+        if fcntl is not None:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+            text = _strip_legacy_hbench(text)
+            text = _strip_managed_blocks(text)
+            block = f"{PROJECT_START}\n{body.strip()}\n{PROJECT_END}\n"
+            text = (text.rstrip() + "\n\n" if text.strip() else "") + block
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        finally:
+            if fcntl is not None:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
     written = [str(path)]
     # Improve the OpenCode harness in the current project. Only create files

@@ -551,6 +551,23 @@ class CoreFixTests(unittest.TestCase):
         self.assertLessEqual(len(components["memory"]), MAX_MEMORY_CHARS)
         self.assertLessEqual(len(components["memory"].splitlines()), MAX_MEMORY_LINES)
 
+    def test_active_other_finds_any_live_benchmark_lock(self) -> None:
+        import os
+
+        from oh2 import runlock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / ".active"
+            folder.mkdir(parents=True)
+            (folder / "a.json").write_text(
+                json.dumps({"pid": os.getpid(), "run_id": "run-live"}), encoding="utf-8"
+            )
+            (folder / "b.json").write_text(
+                json.dumps({"pid": 999999, "run_id": "run-dead"}), encoding="utf-8"
+            )
+            self.assertEqual(runlock.active_other(Path(tmp)).get("run_id"), "run-live")
+            self.assertEqual(runlock.active_other(Path(tmp), "run-live"), {})
+
     def test_dimension_asset_is_proposed_for_weakest(self) -> None:
         from oh2.harness import build_base, propose
 

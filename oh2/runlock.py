@@ -53,6 +53,22 @@ def _read(path: Path) -> dict:
     return doc if isinstance(doc, dict) else {}
 
 
+def active_other(root: Path, run_id: str = "") -> dict:
+    """Return any other live benchmark lock for this store, regardless of key."""
+    folder = Path(root) / ".active"
+    if not folder.is_dir():
+        return {}
+    for path in sorted(folder.glob("*.json")):
+        doc = _read(path)
+        pid = int(doc.get("pid", 0) or 0)
+        if not pid or not _alive(pid):
+            continue
+        if run_id and str(doc.get("run_id") or "") == run_id:
+            continue
+        return doc
+    return {}
+
+
 def acquire(root: Path, key: str, run_id: str, intent: str) -> tuple[bool, dict]:
     """Try to own one benchmark request.
 

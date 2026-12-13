@@ -62,6 +62,17 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(dashboard._server_matches({"host": "127.0.0.1", "port": 8787}, "0.0.0.0", 8787))
         self.assertFalse(dashboard._server_matches({"host": "0.0.0.0", "port": 9000}, "0.0.0.0", 8787))
 
+    def test_start_background_refuses_a_busy_port(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = RunStore(tmp)
+            with mock.patch.object(dashboard, "server_status", return_value={"running": False}), \
+                 mock.patch.object(dashboard, "_port_open", return_value=True), \
+                 mock.patch.object(dashboard.subprocess, "Popen") as popen:
+                meta = dashboard.start_background(store, host="0.0.0.0", port=8787, tunnel=False)
+            popen.assert_not_called()
+            self.assertFalse(meta["running"])
+            self.assertIn("already in use", meta["error"])
+
     def test_start_background_restarts_on_a_new_bind_address(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store = RunStore(tmp)

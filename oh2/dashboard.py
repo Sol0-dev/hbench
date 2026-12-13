@@ -972,6 +972,18 @@ def _health(url: str, timeout: float = 1.0) -> bool:
         return False
 
 
+def _port_open(host: str, port: int) -> bool:
+    import socket
+
+    probe_host = "127.0.0.1" if str(host) in ("0.0.0.0", "::", "") else str(host)
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(0.4)
+            return sock.connect_ex((probe_host, int(port))) == 0
+    except (OSError, TypeError, ValueError):
+        return False
+
+
 def _server_matches(status: dict, host: str, port: int) -> bool:
     try:
         same_host = str(status.get("host") or "") == str(host)
@@ -994,6 +1006,17 @@ def start_background(
             return status
         # The requested bind address or port changed, so restart on the new one.
         stop_background(store)
+        for _ in range(20):
+            if not _port_open(host, port):
+                break
+            time.sleep(0.1)
+    if _port_open(host, port):
+        return {
+            "running": False,
+            "host": host,
+            "port": port,
+            "error": f"port {port} is already in use by another dashboard",
+        }
     render(store)
     admin_token = secrets.token_urlsafe(24)
     env = dict(os.environ)
