@@ -155,6 +155,8 @@ main{width:100%;max-width:1540px;margin:0 auto;padding:15px 26px 34px;min-width:
 .chart .gridline{stroke:#edf0f5;stroke-width:1}
 .chart .axis{stroke:#d7dde6;stroke-width:1}
 .chart .series{fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.chart .series-missing{fill:none;stroke:var(--faint);stroke-width:1.5;stroke-dasharray:4 4;stroke-linecap:round;opacity:.55}
+.chart .point-missing{fill:var(--surface);stroke:var(--faint);stroke-width:1.1;stroke-dasharray:2 2;opacity:.7}
 .chart .area{fill:var(--accent);opacity:.08}
 .chart .point{fill:var(--accent);stroke:#fff;stroke-width:1.4}
 .chart .probe{fill:#95a1b3;stroke:#fff;stroke-width:1}
@@ -168,10 +170,10 @@ main{width:100%;max-width:1540px;margin:0 auto;padding:15px 26px 34px;min-width:
 
 .chart .pending-label{fill:var(--muted);font-size:9px;letter-spacing:.04em}
 .chart .confirm-label{fill:var(--accent);font-size:9px;font-weight:600;letter-spacing:.02em}
-.chart .na-label{fill:var(--faint);font-size:9px;letter-spacing:.03em}
-.chart-caption{margin:5px 0 0;font-size:9.5px;color:var(--muted);line-height:1.4}
+.chart .na-label{fill:var(--muted);font-size:9px;letter-spacing:.03em}
+.chart-caption{margin:8px 0 0;font-size:9.5px;color:var(--muted);line-height:1.5}
 .legend{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:8px;font-size:9.5px;line-height:1;color:var(--muted)}
-.legend.inline-legend{margin-top:0}
+.legend.inline-legend{margin-top:0;align-self:center;margin-left:auto}
 .legend span{display:inline-flex;align-items:center;gap:6px;line-height:1;white-space:nowrap}
 .legend i{width:8px;height:8px;border-radius:50%;background:var(--accent);display:inline-block;flex:0 0 8px;box-sizing:border-box}
 .legend i.gray{background:#95a1b3}

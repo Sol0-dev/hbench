@@ -341,17 +341,18 @@ function efficiencyChart(rows) {
   const points = data.map((row, index) => ({row: row, index: index, value: effOf(row)}));
   const valid = points.filter((point) => point.value != null);
   if (!valid.length) return emptyChart("No token efficiency recorded yet", true);
-  const W = chartWidth(520), H = 170, L = 42, R = 18, T = 34, B = 34;
+  const W = chartWidth(520), H = 174, L = 42, R = 18, T = 38, B = 34;
   const iw = W - L - R, ih = H - T - B;
   const peak = Math.max.apply(null, valid.map((point) => point.value).concat([1]));
   const maxVal = Math.max(10, Math.min(100, Math.ceil(peak / 10) * 10));
   const x = (i) => data.length === 1 ? L + iw / 2 : L + (i * iw) / (data.length - 1);
   const y = (v) => T + ih - (Math.max(0, Math.min(maxVal, Number(v) || 0)) / maxVal) * ih;
   const baseY = T + ih;
+  const missingY = baseY - 16;
   const ticks = [0, maxVal / 2, maxVal];
   const tickText = (tick) => Number.isInteger(tick) ? String(tick) : tick.toFixed(1);
   let out = '<svg class="compact-chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Token efficiency per k">' +
-    "<title>Token efficiency per k</title><desc>Token efficiency on a zero to " + Math.round(maxVal) + " scale. Higher means fewer tokens per accomplished task. Rounds without an accomplished task show n/a and break the line.</desc>";
+    "<title>Token efficiency per k</title><desc>Token efficiency on a zero to " + Math.round(maxVal) + " scale. Higher means fewer tokens per accomplished task. Dashed muted markers show rounds without an accomplished task and connect into the first measured round.</desc>";
   ticks.forEach((tick) => {
     const yy = y(tick).toFixed(1);
     out += '<line class="gridline" x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '"/>';
@@ -376,10 +377,32 @@ function efficiencyChart(rows) {
       pts.join(" ") + " " + x(segment[segment.length - 1].index).toFixed(1) + "," + baseY.toFixed(1) + '"/>';
     out += '<polyline class="series" points="' + pts.join(" ") + '"/>';
   });
+  let missIndex = 0;
+  while (missIndex < points.length) {
+    if (points[missIndex].value != null) {
+      missIndex += 1;
+      continue;
+    }
+    let end = missIndex;
+    while (end + 1 < points.length && points[end + 1].value == null) end += 1;
+    const chain = [];
+    if (missIndex > 0) chain.push(points[missIndex - 1]);
+    for (let index = missIndex; index <= end; index += 1) chain.push(points[index]);
+    if (end + 1 < points.length) chain.push(points[end + 1]);
+    if (chain.length >= 2) {
+      const pts = chain.map((point) =>
+        x(point.index).toFixed(1) + "," + (point.value == null ? missingY : y(point.value)).toFixed(1)
+      );
+      out += '<polyline class="series-missing" points="' + pts.join(" ") + '"/>';
+    }
+    missIndex = end + 1;
+  }
   points.forEach((point) => {
     const cx = x(point.index).toFixed(1);
     if (point.value == null) {
-      out += '<text class="na-label" x="' + cx + '" y="' + (baseY - 6).toFixed(1) + '" text-anchor="middle">n/a</text>';
+      out += '<circle class="point-missing" cx="' + cx + '" cy="' + missingY.toFixed(1) + '" r="3">' +
+        "<title>k" + point.row.k + " no accomplished task</title></circle>";
+      out += '<text class="na-label" x="' + cx + '" y="' + (missingY - 8).toFixed(1) + '" text-anchor="middle">n/a</text>';
     } else {
       const cy = y(point.value).toFixed(1);
       const perTask = Number(point.row.tokens_per_achieved_task || 0);
@@ -388,7 +411,7 @@ function efficiencyChart(rows) {
       const capNote = isFinite(raw) && raw > point.value + 0.05 ? " (capped from " + score(raw) + ")" : "";
       out += '<circle class="point" cx="' + cx + '" cy="' + cy + '" r="3.6">' +
         "<title>k" + point.row.k + " token efficiency: " + score(point.value) + capNote + " | " + detail + "</title></circle>";
-      out += '<text class="val" x="' + cx + '" y="' + (Number(cy) - 7).toFixed(1) + '" text-anchor="middle">' + score(point.value) + "</text>";
+      out += '<text class="val" x="' + cx + '" y="' + (Number(cy) - 8).toFixed(1) + '" text-anchor="middle">' + score(point.value) + "</text>";
     }
     out += '<text x="' + cx + '" y="' + (H - 10) + '" text-anchor="middle">k' + esc(point.row.k) + "</text>";
   });
