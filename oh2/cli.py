@@ -1360,7 +1360,7 @@ def cmd_doctor(args) -> int:
             print(f"mysql:           ready at {database.redacted_url()}")
         except Exception as exc:
             print(f"mysql:           unavailable ({exc})")
-    server = dash.server_status(RunStore(args.runs_dir or config.DEFAULT_RUNS_DIR, require_db=False))
+    server = dash.server_status(RunStore(args.runs_dir or config.DEFAULT_RUNS_DIR, mirror=False, require_db=False))
     print(f"dashboard server:{' running at ' + str(server.get('url')) if server.get('running') else ' stopped'}")
     print()
     profile = discovery.scan_project(Path.cwd())
@@ -1765,7 +1765,7 @@ def build_parser() -> argparse.ArgumentParser:
     db.add_argument(
         "action",
         choices=(
-            "init", "sync", "stats", "url", "runs", "show", "list", "get",
+            "init", "bootstrap", "sync", "stats", "url", "runs", "show", "list", "get",
             "put", "export", "insert", "update", "delete", "delete-run",
         ),
     )
@@ -1793,10 +1793,32 @@ def cmd_db(args) -> int:
     """MySQL mirror and row level CRUD."""
     from . import db as db_layer
 
+    if args.action == "bootstrap":
+        print("Run these commands in a MySQL admin shell, for example: sudo mysql")
+        print()
+        print("CREATE DATABASE IF NOT EXISTS hbench CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;")
+        print("CREATE USER IF NOT EXISTS 'hbench'@'127.0.0.1' IDENTIFIED BY 'CHANGE_ME';")
+        print("GRANT ALL PRIVILEGES ON hbench.* TO 'hbench'@'127.0.0.1';")
+        print("FLUSH PRIVILEGES;")
+        print("EXIT;")
+        print()
+        print("Use a strong password instead of CHANGE_ME, then run:")
+        print()
+        print("export HBENCH_MYSQL_URL='mysql://hbench:CHANGE_ME@127.0.0.1:3306/hbench'")
+        print("hbench db init")
+        print()
+        print("Do not commit or paste the password anywhere public.")
+        return 0
     try:
         database = db_layer.Database(args.url)
     except Exception as exc:
+        text = str(exc)
         print(f"error: {exc}", file=sys.stderr)
+        if "1698" in text or "1045" in text:
+            print("hint: MySQL rejected the login. Fix HBENCH_MYSQL_URL or run:", file=sys.stderr)
+            print("      hbench db bootstrap", file=sys.stderr)
+        elif "2003" in text:
+            print("hint: start MySQL or MariaDB, or set the correct host and port in HBENCH_MYSQL_URL.", file=sys.stderr)
         return 1
     action = args.action
     if action == "url":

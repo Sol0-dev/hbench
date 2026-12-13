@@ -189,6 +189,38 @@ backend. Row level CRUD edits MySQL directly. Use `db put` or `db sync` to
 update a full run and its related tables together. Artifacts are stored only
 while the attempt workspace still exists.
 
+### MySQL login error
+
+If `hbench db init` says `Access denied` with code 1698 or 1045, create a
+dedicated user. Run `hbench db bootstrap` to print these commands:
+
+```bash
+sudo mysql
+```
+
+```sql
+CREATE DATABASE IF NOT EXISTS hbench CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS 'hbench'@'127.0.0.1' IDENTIFIED BY 'YOUR_PASSWORD';
+GRANT ALL PRIVILEGES ON hbench.* TO 'hbench'@'127.0.0.1';
+FLUSH PRIVILEGES;
+EXIT;
+```
+
+```bash
+export HBENCH_MYSQL_URL='mysql://hbench:YOUR_PASSWORD@127.0.0.1:3306/hbench'
+hbench db init
+```
+
+If the error names a user you did not expect, check the current override:
+
+```bash
+echo "$HBENCH_MYSQL_URL"
+unset HBENCH_MYSQL_URL
+```
+
+Then set the DSN that matches the user you created. Never commit or share the
+password.
+
 ## Secrets and support
 
 Do not share secrets anywhere public. That includes API keys, tokens, cookies,
