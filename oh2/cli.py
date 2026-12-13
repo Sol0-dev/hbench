@@ -888,10 +888,13 @@ def _run_from_args(args, intent: str) -> int:
                 and (last.get("k") == 0 or last.get("status") == "adopted")
             ):
                 try:
-                    adopt.apply_project_guidance(
+                    adopted_now = adopt.apply_project_guidance(
                         project_root=project_root,
                         task_runs=[task_run.to_dict()],
                     )
+                    adopted_files = adopted_now.get("paths") or []
+                    if adopted_files:
+                        print(f"    adopted k{last['k']}: {len(adopted_files)} managed file(s)")
                 except Exception:
                     pass
             if last:
@@ -1280,13 +1283,31 @@ def _run_from_args(args, intent: str) -> int:
         f" | refined {overall.get('refined_total', 0)}"
     )
     print(f"dashboard: {dashboard_path}")
-    if doc.get("adoption", {}).get("paths"):
+    adoption = doc.get("adoption") or {}
+    layout = adoption.get("layout") or {}
+    if layout:
+        print("adopted components:")
+        for name in ("systemprompt", "guardrails", "memory", "tool_guidance", "subagents", "skills", "scripts", "plugins", "strategy"):
+            files = layout.get(name) or []
+            if not files:
+                continue
+            shown = ", ".join(_short_path(Path(value), project_root) for value in files[:3])
+            extra = "" if len(files) <= 3 else f" (+{len(files) - 3} more)"
+            print(f"  {name:<14} {shown}{extra}")
+    elif adoption.get("paths"):
         print("adopted harness:")
-        for path in doc["adoption"]["paths"]:
+        for path in adoption["paths"]:
             print(f"  {path}")
     if args.open:
         _open_path(dashboard_path)
     return 0 if doc["status"] in ("complete", "stopped") else 1
+
+
+def _short_path(path: Path, root: Path) -> str:
+    try:
+        return str(Path(path).resolve().relative_to(Path(root).resolve()))
+    except (OSError, ValueError):
+        return str(path)
 
 
 def _open_path(path: Path) -> None:

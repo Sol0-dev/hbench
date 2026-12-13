@@ -148,15 +148,149 @@ class AdoptTests(unittest.TestCase):
                 config_home=config,
             )
             self.assertTrue((project / ".opencode" / "agents" / "evidence-reviewer.md").is_file())
+            self.assertTrue((project / ".opencode" / "agents" / "reviewer.md").is_file())
             self.assertTrue((project / ".opencode" / "skills" / "security-evidence" / "SKILL.md").is_file())
-            self.assertFalse((project / ".opencode" / "plugin").exists())
+            self.assertTrue((project / ".opencode" / "plugin" / "note.ts").is_file())
+            self.assertTrue((project / "scripts" / "check.py").is_file())
+            self.assertFalse((project / "mcp" / "tools.py").exists())
             self.assertFalse((project / ".opencode" / "harness2").exists())
             self.assertFalse((project / "opencode.json").exists())
             self.assertFalse((config / "opencode" / "agents").exists())
             self.assertFalse((config / "opencode" / "opencode.json").exists())
             self.assertEqual(result["scope"], "project")
             self.assertIn("global adoption is disabled", result["note"])
+            agents = (project / "AGENTS.md").read_text(encoding="utf-8")
+            for heading in (
+                "## ROLE, SCOPE, AND WORKING STYLE",
+                "## GUARDRAILS",
+                "## WORKING MEMORY",
+                "## TOOL GUIDANCE",
+                "## SUBAGENTS",
+                "## SKILLS AND METHOD",
+                "## SCRIPTS",
+                "## PLUGINS",
+                "## STRATEGY",
+            ):
+                self.assertIn(heading, agents)
+            self.assertIn("project:start agent-guidance", (project / "scripts" / "check.py").read_text(encoding="utf-8"))
+            self.assertIn("project:start agent-guidance", (project / ".opencode" / "plugin" / "note.ts").read_text(encoding="utf-8"))
 
+
+    def test_adoption_writes_mcp_config_and_tool(self) -> None:
+        from oh2 import adopt, standards
+        from oh2.domains import resolve_domain
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = root / "project"
+            project.mkdir()
+            task_runs = [
+                {
+                    "best_score": 80,
+                    "best_harness": {"systemprompt": "careful"},
+                    "best_assets": {
+                        "mcp/demo.json": json.dumps({"type": "local", "command": ["echo"]}),
+                        "tool/scan.ts": "export default {}\n",
+                    },
+                }
+            ]
+            result = adopt.apply(
+                run_id="run-mcp",
+                domain=resolve_domain("API Security Research"),
+                standard=standards.WEB_2025,
+                task_runs=task_runs,
+                scope="project",
+                project_root=project,
+                config_home=root / "config",
+            )
+            config = project / ".opencode" / "opencode.jsonc"
+            self.assertTrue(config.is_file())
+            self.assertIn("managed by hbench agent adoption", config.read_text(encoding="utf-8"))
+            self.assertIn("demo", config.read_text(encoding="utf-8"))
+            self.assertTrue((project / ".opencode" / "tool" / "scan.ts").is_file())
+            self.assertIn(str(config), result["paths"])
+            self.assertGreaterEqual(len(result["paths"]), 5)
+            self.assertTrue(result["assets"])
+
+            config.write_text('{"mcp":{"servers":{"user":{}}}}\n', encoding="utf-8")
+            adopt.apply_project_guidance(project_root=project, task_runs=task_runs)
+            self.assertEqual(config.read_text(encoding="utf-8"), '{"mcp":{"servers":{"user":{}}}}\n')
+
+    def test_adoption_writes_generic_script_and_keeps_user_assets(self) -> None:
+        from oh2 import adopt
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            user_script = project / "scripts" / "check_findings.py"
+            user_script.parent.mkdir(parents=True)
+            user_script.write_text("print('user owned')\n", encoding="utf-8")
+            user_plugin = project / ".opencode" / "plugin" / "note.ts"
+            user_plugin.parent.mkdir(parents=True)
+            user_plugin.write_text("export const user = true;\n", encoding="utf-8")
+            adopt.apply_project_guidance(
+                project_root=project,
+                task_runs=[
+                    {
+                        "best_score": 90,
+                        "best_harness": {"systemprompt": "careful"},
+                        "best_assets": {
+                            "scripts/check_findings.py": "print('adopted')\n",
+                            "plugin/note.ts": "export default {}\n",
+                        },
+                    }
+                ],
+            )
+            self.assertEqual(user_script.read_text(encoding="utf-8"), "print('user owned')\n")
+            self.assertEqual(user_plugin.read_text(encoding="utf-8"), "export const user = true;\n")
+            self.assertFalse((project / ".opencode" / "agent-harness" / "harness.json").read_text(encoding="utf-8").find("score") >= 0)
+
+    def test_adoption_layout_covers_every_component(self) -> None:
+        from oh2 import adopt
+
+        expected = {
+            "systemprompt", "guardrails", "memory", "tool_guidance",
+            "subagents", "skills", "scripts", "plugins", "strategy",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            result = adopt.apply_project_guidance(
+                project_root=project,
+                task_runs=[
+                    {
+                        "best_score": 90,
+                        "best_harness": {"systemprompt": "careful"},
+                        "best_assets": {
+                            "sub_agents/reviewer/AGENT.md": "---\nmode: subagent\n---\nReview.\n",
+                            "skills/route-audit/SKILL.md": "---\nname: route-audit\n---\nAudit.\n",
+                            "scripts/check.py": "print('ok')\n",
+                            "plugin/guard.ts": "export default {}\n",
+                            "mcp/demo.json": '{"type":"local","command":["echo"]}',
+                        },
+                    }
+                ],
+            )
+            layout = result["layout"]
+            self.assertEqual(set(layout), expected)
+            self.assertTrue(any(".opencode/agents/" in item for item in layout["subagents"]))
+            self.assertTrue(any(".opencode/skills/" in item for item in layout["skills"]))
+            self.assertTrue(any(item.endswith("scripts/check.py") for item in layout["scripts"]))
+            self.assertTrue(any(".opencode/plugin/" in item for item in layout["plugins"]))
+            self.assertTrue(any(".opencode/opencode.jsonc" in item for item in layout["tool_guidance"]))
+            for name in expected:
+                self.assertTrue(layout[name], name)
+
+    def test_adoption_writes_generic_script_when_assets_are_empty(self) -> None:
+        from oh2 import adopt
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            adopt.apply_project_guidance(
+                project_root=project,
+                task_runs=[{"best_score": 90, "best_harness": {"systemprompt": "careful"}, "best_assets": {}}],
+            )
+            script = project / "scripts" / "check_findings.py"
+            self.assertTrue(script.is_file())
+            self.assertIn("project:start agent-guidance", script.read_text(encoding="utf-8"))
 
     def test_project_lessons_persist_without_benchmark_metadata(self) -> None:
         from oh2 import adopt

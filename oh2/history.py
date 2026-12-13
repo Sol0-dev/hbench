@@ -20,11 +20,15 @@ FLAG_RE = re.compile(r"(?:flag|ctf)\{[^}\s]{3,}\}", re.I)
 
 
 def sanitize(text: str) -> str:
+    return sanitize_text(text, limit=1200)
+
+
+def sanitize_text(text: str, limit: int | None = 1200) -> str:
     value = str(text or "")
     for pattern, replacement in SECRET_PATTERNS:
         value = pattern.sub(replacement, value)
     value = FLAG_RE.sub("[redacted-flag]", value)
-    return value[:1200]
+    return value[:limit] if limit else value
 
 
 def _tool_input(item: dict) -> str:

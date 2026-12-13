@@ -57,15 +57,17 @@ IGNORED_NAMES = {
 IGNORED_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
 
 SECTION_RE = re.compile(
-    r"(?im)^##\s+(ROLE|GUARDRAILS|WORKING MEMORY|TOOL GUIDANCE|SUBAGENTS|METHOD|SCRIPTS|PLUGINS|STRATEGY)\s*$"
+    r"(?im)^##\s+(ROLE|ROLE, SCOPE, AND WORKING STYLE|GUARDRAILS|WORKING MEMORY|TOOL GUIDANCE|SUBAGENTS|METHOD|SKILLS AND METHOD|SCRIPTS|PLUGINS|STRATEGY)\s*$"
 )
 SECTION_MAP = {
     "ROLE": "systemprompt",
+    "ROLE, SCOPE, AND WORKING STYLE": "systemprompt",
     "GUARDRAILS": "guardrails",
     "WORKING MEMORY": "memory",
     "TOOL GUIDANCE": "tool_guidance",
     "SUBAGENTS": "subagents",
     "METHOD": "skills",
+    "SKILLS AND METHOD": "skills",
     "SCRIPTS": "scripts",
     "PLUGINS": "plugins",
     "STRATEGY": "strategy",

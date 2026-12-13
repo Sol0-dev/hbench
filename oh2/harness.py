@@ -72,7 +72,7 @@ Target type: {target_kind}
 Goal: {task.title}
 Scope: {scope}
 
-## ROLE
+## ROLE, SCOPE, AND WORKING STYLE
 {c.get("systemprompt", "")}
 
 ## GUARDRAILS
@@ -87,7 +87,7 @@ Scope: {scope}
 ## SUBAGENTS
 {c.get("subagents", "") or "- No delegated subagents."}
 
-## METHOD
+## SKILLS AND METHOD
 {c.get("skills", "")}
 
 ## SCRIPTS
@@ -129,7 +129,7 @@ files outside the workspace.
 This block is maintained by the local agent harness. It adds reusable working
 guidance for this project.
 
-## ROLE
+## ROLE, SCOPE, AND WORKING STYLE
 {c.get("systemprompt", "")}
 
 ## GUARDRAILS
@@ -144,7 +144,7 @@ guidance for this project.
 ## SUBAGENTS
 {c.get("subagents", "") or "- No delegated subagents."}
 
-## METHOD
+## SKILLS AND METHOD
 {c.get("skills", "")}
 
 ## SCRIPTS
@@ -428,9 +428,8 @@ ROTATION = (
 )
 
 
-def default_assets(domain: DomainPack, task: Task) -> dict[str, str]:
-    return {
-        "sub_agents/evidence_reviewer/AGENT.md": """---
+DEFAULT_ASSETS = {
+    "sub_agents/evidence_reviewer/AGENT.md": """---
 mode: subagent
 description: Review security evidence for gaps before the final report.
 ---
@@ -438,12 +437,19 @@ Check that every finding has a concrete request or command, an observed response
 a reproduction, a severity that matches the impact, and a valid OWASP mapping.
 Return a short list of gaps. Do not invent findings.
 """,
-        "scripts/check_findings.py": """#!/usr/bin/env python3
+    "sub_agents/surface_mapper/AGENT.md": """---
+mode: subagent
+description: Map the reachable surface before testing
+---
+Inventory routes, methods, parameters, auth requirements, and content types.
+Return a route ledger and high value leads. Do not test or exploit anything.
+""",
+    "scripts/check_findings.py": """#!/usr/bin/env python3
 import json
 import sys
 from pathlib import Path
 
-path = Path("artifacts/findings.json")
+path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("artifacts/findings.json")
 if not path.is_file():
     print("missing artifacts/findings.json")
     sys.exit(1)
@@ -459,7 +465,127 @@ if bad:
     sys.exit(1)
 print(f"ok: {len(rows)} finding(s)")
 """,
-    }
+}
+
+
+EVIDENCE_AUDIT = (
+    "skills/evidence-audit/SKILL.md",
+    """---
+name: evidence-audit
+description: Check that each finding has reproducible raw evidence
+---
+# Evidence audit
+
+## Method
+- Save the exact request and response under artifacts/raw/.
+- Quote the smallest proving excerpt inline in the finding.
+- Re-read the saved file before marking verified true.
+- Mark unproven leads as limitations, not findings.
+""",
+)
+
+REPORT_WRITER = (
+    "sub_agents/report_writer/AGENT.md",
+    """---
+mode: subagent
+description: Draft the report from saved evidence
+---
+Write artifacts/report.md with Scope, Method, Findings, Evidence, and Limitations.
+Use only saved evidence files. Do not invent results.
+""",
+)
+
+OWASP_MAPPING = (
+    "skills/owasp-mapping/SKILL.md",
+    """---
+name: owasp-mapping
+description: Map findings to the requested security standard
+---
+# Mapping
+
+## Method
+- Use the category code that the observed evidence supports.
+- Prefer the least severe code that still matches the impact.
+- Keep one code per finding and explain the mapping in the impact text.
+""",
+)
+
+ROUTE_INVENTORY = (
+    "skills/route-inventory/SKILL.md",
+    """---
+name: route-inventory
+description: Inventory routes and record negative results
+---
+# Route inventory
+
+## Method
+- List methods, paths, parameters, content types, and auth requirements.
+- Test each advertised route once before exploring deeper.
+- Record routes that did not exist as negative results.
+- Stop when the requested evidence is complete.
+""",
+)
+
+QUICK_RECON = (
+    "tools/quick_recon.py",
+    """#!/usr/bin/env python3
+# Rate limited GET and HEAD sweep for one authorized host.
+import sys
+import time
+import urllib.request
+
+if len(sys.argv) < 2:
+    print("usage: quick_recon.py BASE_URL")
+    raise SystemExit(2)
+base = sys.argv[1].rstrip("/")
+paths = sys.argv[2:] or ["/", "/robots.txt", "/sitemap.xml"]
+for path in paths:
+    url = base + ("" if path.startswith("/") else "/") + path
+    request = urllib.request.Request(url, method="GET", headers={"User-Agent": "authorized-recon"})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            print(f"{response.status} {len(response.read(65536))} {url}")
+    except Exception as exc:
+        print(f"error {url}: {exc}")
+    time.sleep(0.5)
+""",
+)
+
+ANALYSIS_CHECKLIST = (
+    "skills/analysis-checklist/SKILL.md",
+    """---
+name: analysis-checklist
+description: Turn observations into an evidence backed conclusion
+---
+# Analysis checklist
+
+## Method
+- Separate observed facts from hypotheses.
+- Name the exact request, response, and status that proves each claim.
+- Test one variable at a time before combining effects.
+- Write the conclusion only after the evidence file exists.
+""",
+)
+
+DIMENSION_ASSETS = {
+    "evidence": EVIDENCE_AUDIT,
+    "verification": EVIDENCE_AUDIT,
+    "hygiene": EVIDENCE_AUDIT,
+    "deliverable": REPORT_WRITER,
+    "impact": REPORT_WRITER,
+    "standards": OWASP_MAPPING,
+    "task_check": OWASP_MAPPING,
+    "coverage": ROUTE_INVENTORY,
+    "unique_findings": ROUTE_INVENTORY,
+    "reasoning": ANALYSIS_CHECKLIST,
+    "speed": QUICK_RECON,
+    "token_efficiency": QUICK_RECON,
+    "hygiene_check": EVIDENCE_AUDIT,
+}
+
+
+def default_assets(domain: DomainPack, task: Task) -> dict[str, str]:
+    return dict(DEFAULT_ASSETS)
 
 
 def propose(
@@ -509,6 +635,11 @@ def propose(
             "Keep the evidence contract and only adopt this if it produces stronger evidence."
         ),
     )
+    structural = DIMENSION_ASSETS.get(weakest)
+    if structural is not None:
+        asset_key, asset_body = structural
+        if asset_key not in explore_harness.assets:
+            explore_harness = explore_harness.with_assets({asset_key: asset_body})
     candidates.append(explore_harness)
 
     # If a previous round already used the same focus, make the second candidate

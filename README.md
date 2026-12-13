@@ -130,6 +130,7 @@ Each k round runs `propose -> probe -> judge -> adopt -> confirm -> judge`.
 
 - `k0` is the baseline.
 - `k1` and above propose up to `--probes` candidates.
+- A candidate can refine guidance or add an agent, skill, script, tool, plugin, or MCP server for the weakest dimension.
 - The best candidate is adopted only if it does not regress.
 - Each k gets a fresh flag target and fresh run state.
 - The agent sees the current harness, not earlier flags, findings, or scores.
@@ -162,8 +163,10 @@ the project `AGENTS.md` or project config. Run records and judged deliverables
 directory. The target is read only. Secrets, `.env` files, private keys, and
 auth files are not read. Destructive shell commands are denied.
 
-Adoption is explicit and non-destructive. `--adopt project` writes only the
-managed `AGENTS.md` block and managed `.opencode` helpers. User content is kept.
+Adoption is explicit and non-destructive. `--adopt project` writes the managed
+`AGENTS.md` block plus real managed files in the project: agents, skills,
+scripts, plugins, tools, an MCP config when needed, lessons, and the harness
+record. User files are kept.
 
 ## Dashboard
 

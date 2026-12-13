@@ -532,6 +532,19 @@ class CoreFixTests(unittest.TestCase):
         self.assertTrue(candidates)
         self.assertTrue(all(candidate.assets for candidate in candidates))
 
+    def test_dimension_asset_is_proposed_for_weakest(self) -> None:
+        from oh2.harness import build_base, propose
+
+        domain = resolve_domain("Web Application and API Security Researcher")
+        task = domain.tasks[0]
+        base = build_base(domain, task)
+        evidence = propose(base, task, "evidence", 1, [], False, domain=domain)
+        self.assertIn("skills/evidence-audit/SKILL.md", evidence[1].assets)
+        speed = propose(base, task, "speed", 1, [], False, domain=domain)
+        self.assertIn("tools/quick_recon.py", speed[1].assets)
+        standards = propose(base, task, "standards", 2, [], False, domain=domain)
+        self.assertIn("skills/owasp-mapping/SKILL.md", standards[1].assets)
+
     def test_solver_agent_is_restricted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = _write_solver_agent(Path(tmp))

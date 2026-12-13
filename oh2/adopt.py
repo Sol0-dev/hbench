@@ -18,7 +18,7 @@ from pathlib import Path
 
 from . import history, standards
 from .domains import DomainPack
-from .harness import Harness
+from .harness import DEFAULT_ASSETS, Harness
 
 
 def _best_harness(task_runs: list[dict]) -> Harness:
@@ -77,6 +77,219 @@ def _merge(path: Path, marker: str, body: str) -> None:
 PROJECT_START = "<!-- project:start agent-guidance -->"
 PROJECT_END = "<!-- project:end agent-guidance -->"
 MAX_PROJECT_BLOCK_CHARS = 40_000
+ASSET_MAX_FILES = 12
+ASSET_MAX_CHARS = 30_000
+ASSET_SUFFIXES = (".md", ".py", ".sh", ".ts", ".js", ".mjs")
+
+
+def _asset_target(key: str) -> Path | None:
+    """Map a harness asset key to a real project file, or None when unsupported."""
+    raw = str(key or "").replace("\\", "/").strip()
+    while raw.startswith("./"):
+        raw = raw[2:]
+    if not raw or raw.startswith("/"):
+        return None
+    parts = [part for part in raw.split("/") if part]
+    if not parts or any(part in (".", "..") for part in parts):
+        return None
+    head = parts[0].lower()
+    if head in ("sub_agents", "subagents"):
+        if len(parts) == 3 and parts[2].lower() == "agent.md":
+            return Path(".opencode") / "agents" / f"{parts[1].replace('_', '-')}.md"
+        return None
+    if head in ("agents", "agent"):
+        if len(parts) == 2 and parts[1].lower().endswith(".md"):
+            return Path(".opencode") / "agents" / parts[1]
+        if len(parts) == 3 and parts[2].lower() == "agent.md":
+            return Path(".opencode") / "agents" / f"{parts[1].replace('_', '-')}.md"
+        return None
+    if head in ("skills", "skill"):
+        if len(parts) == 3 and parts[2].lower() == "skill.md":
+            return Path(".opencode") / "skills" / parts[1] / "SKILL.md"
+        return None
+    if head == "scripts":
+        return Path(*parts) if len(parts) >= 2 else None
+    if head in ("tool", "opencode_tool"):
+        if len(parts) >= 2 and Path(parts[-1]).suffix.lower() in (".ts", ".js", ".mjs"):
+            return Path(".opencode") / "tool" / Path(*parts[1:])
+        return None
+    if head in ("plugins", "plugin"):
+        return Path(".opencode") / "plugin" / Path(*parts[1:]) if len(parts) >= 2 else None
+    if head == "tools":
+        return Path(*parts) if len(parts) >= 2 else None
+    return None
+
+
+def _asset_body(path: Path, body: str) -> str:
+    """Add the managed marker as a comment valid for the target file type."""
+    body = body.rstrip() + "\n"
+    if "project:start agent-guidance" in body:
+        return body
+    if path.suffix == ".md":
+        return body + "\n" + PROJECT_START + "\n"
+    if path.suffix in (".py", ".sh", ".rb", ".pl"):
+        return f"# {PROJECT_START}\n" + body
+    if path.suffix in (".ts", ".js", ".mjs", ".cjs"):
+        return f"// {PROJECT_START}\n" + body
+    return body
+
+
+MCP_CONFIG_PATH = Path(".opencode") / "opencode.jsonc"
+MCP_MARK = "managed by hbench agent adoption"
+
+
+def _strip_jsonc(text: str) -> str:
+    lines: list[str] = []
+    in_block = False
+    for line in str(text or "").splitlines():
+        stripped = line.strip()
+        if in_block:
+            if "*/" in stripped:
+                in_block = False
+            continue
+        if stripped.startswith("/*"):
+            if "*/" not in stripped:
+                in_block = True
+            continue
+        if stripped.startswith("//"):
+            continue
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _mcp_servers(harness: Harness) -> dict[str, dict]:
+    servers: dict[str, dict] = {}
+    for key in sorted(harness.assets or {}):
+        raw_key = str(key).replace("\\", "/")
+        if not raw_key.lower().startswith("mcp/") or not raw_key.lower().endswith(".json"):
+            continue
+        name = Path(raw_key).stem
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
+            continue
+        try:
+            doc = json.loads(str((harness.assets or {}).get(key) or ""))
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(doc, dict):
+            continue
+        server = doc.get("server") if isinstance(doc.get("server"), dict) else doc
+        if not isinstance(server, dict):
+            continue
+        kind = str(server.get("type") or "")
+        if kind == "local" and not server.get("command"):
+            continue
+        if kind == "remote" and not server.get("url"):
+            continue
+        if kind not in ("local", "remote"):
+            continue
+        servers[name] = server
+    return servers
+
+
+def _write_project_mcp(project_root: Path, harness: Harness) -> list[str]:
+    """Merge adopted MCP server definitions into one managed project config."""
+    servers = _mcp_servers(harness)
+    if not servers:
+        return []
+    root = Path(project_root).expanduser().resolve()
+    path = root / MCP_CONFIG_PATH
+    document: dict = {}
+    if path.is_file():
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if MCP_MARK not in text:
+            return []
+        try:
+            loaded = json.loads(_strip_jsonc(text))
+        except (TypeError, ValueError):
+            loaded = {}
+        if isinstance(loaded, dict):
+            document = loaded
+    document.setdefault("$schema", "https://opencode.ai/config.json")
+    mcp = document.get("mcp")
+    if not isinstance(mcp, dict):
+        mcp = {}
+        document["mcp"] = mcp
+    current = mcp.get("servers")
+    if not isinstance(current, dict):
+        current = {}
+        mcp["servers"] = current
+    current.update(servers)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = f"// {MCP_MARK}. Remove this line to take ownership of the file.\n"
+    path.write_text(header + json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    return [str(path)]
+
+
+COMPONENT_NAMES = (
+    "systemprompt",
+    "guardrails",
+    "memory",
+    "tool_guidance",
+    "subagents",
+    "skills",
+    "scripts",
+    "plugins",
+    "strategy",
+)
+
+
+def _adoption_layout(agents_path: Path, written: list[str]) -> dict[str, list[str]]:
+    """Map each harness component to the real files adoption wrote for it."""
+    layout: dict[str, list[str]] = {name: [str(agents_path)] for name in COMPONENT_NAMES}
+    for raw in written:
+        path = Path(raw)
+        if path.name == "AGENTS.md":
+            continue
+        text = path.as_posix()
+        if "/agents/" in text:
+            layout["subagents"].append(raw)
+        elif "/skills/" in text:
+            layout["skills"].append(raw)
+        elif "/plugin/" in text:
+            layout["plugins"].append(raw)
+        elif "/tool/" in text or path.name == "opencode.jsonc":
+            layout["tool_guidance"].append(raw)
+        elif path.name == "lessons.md":
+            layout["memory"].append(raw)
+        elif "/scripts/" in text or "/tools/" in text:
+            layout["scripts"].append(raw)
+    return {name: sorted(dict.fromkeys(values)) for name, values in layout.items()}
+
+
+def _write_project_assets(project_root: Path, harness: Harness) -> list[str]:
+    """Write adopted subagents, skills, scripts, plugin, and tool files."""
+    root = Path(project_root).expanduser().resolve()
+    assets = dict(harness.assets or {})
+    has_script = any(
+        str(key).replace("\\", "/").lower().startswith("scripts/") for key in assets
+    )
+    if not has_script:
+        for key, value in DEFAULT_ASSETS.items():
+            if str(key).startswith("scripts/"):
+                assets.setdefault(key, value)
+    written: list[str] = []
+    for key in sorted(assets):
+        if len(written) >= ASSET_MAX_FILES:
+            break
+        target = _asset_target(key)
+        if target is None:
+            continue
+        target_path = root / target
+        if target_path.is_symlink():
+            continue
+        path = target_path.resolve()
+        if root not in path.parents:
+            continue
+        if path.suffix.lower() not in ASSET_SUFFIXES:
+            continue
+        raw = str(assets.get(key) or "")
+        if not raw.strip():
+            continue
+        body = history.sanitize_text(raw, ASSET_MAX_CHARS)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if _write_managed(path, _asset_body(path, body)):
+            written.append(str(path))
+    return written
 
 
 def _strip_managed_blocks(text: str) -> str:
@@ -229,11 +442,17 @@ Use this when the work needs reproducible security evidence.
     harness_path = _write_project_harness(root, harness)
     if harness_path:
         written.append(harness_path)
+    adopted_assets = _write_project_assets(root, harness)
+    written.extend(adopted_assets)
+    mcp_paths = _write_project_mcp(root, harness)
+    written.extend(mcp_paths)
 
     return {
         "scope": "project",
         "path": str(path),
         "paths": written,
+        "assets": adopted_assets + mcp_paths,
+        "layout": _adoption_layout(path, written),
         "harness_id": harness.id,
         "components": sorted(harness.components),
     }
@@ -327,7 +546,11 @@ def _write_project_harness(project_root: Path, harness: Harness) -> str:
         for key, value in harness.project_components().items()
         if isinstance(value, str)
     }
-    doc = {"managed": "agent-harness", "components": components}
+    doc = {
+        "managed": "agent-harness",
+        "components": components,
+        "assets": sorted(str(name) for name in harness.assets),
+    }
     _write_json(path, doc)
     return str(path)
 
@@ -596,7 +819,10 @@ def apply(
         return {"scope": scope, "paths": [], "attached": [], "note": "no completed harness to adopt"}
     captured = _collect_flags(task_runs, flags, flag_tasks)
     result = apply_project_guidance(project_root=Path(project_root), task_runs=task_runs)
-    paths = [result["path"]] if result.get("path") else []
+    paths = list(result.get("paths") or [])
+    if not paths and result.get("path"):
+        paths = [str(result["path"])]
+    assets = list(result.get("assets") or [])
     note = ""
     if scope in ("global", "both"):
         # The project is the target. Global OpenCode config and global harness
@@ -608,7 +834,8 @@ def apply(
         "attached": [],
         "harness_id": harness.id,
         "score": max((int(r.get("best_score", 0)) for r in task_runs), default=0),
-        "assets": [],
+        "assets": assets,
+        "layout": result.get("layout") or {},
         "flags": captured,
         "note": note,
     }
