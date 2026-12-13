@@ -172,7 +172,30 @@ def _in_place(req: AttemptRequest) -> bool:
     return req.cwd is not None and _agent_cwd(req) != Path(req.workspace).expanduser().resolve()
 
 
-def _worker_config(system: str, *, allow_network: bool, state_dir: Path) -> dict:
+def _stale_benchmark_paths(project_dir: Path) -> list[str]:
+    """Project paths that could disclose a previous flag, finding, or report."""
+    project = Path(project_dir).expanduser().resolve()
+    return [
+        str(project / "findings.json"),
+        str(project / "report.md"),
+        str(project / "notes.md"),
+        str(project / "artifacts"),
+        str(project / "history"),
+        str(project / ".hbench"),
+        str(project / "events.jsonl"),
+        str(project / "results.json"),
+        str(project / "hbench-ledger.jsonl"),
+        str(project / "dashboard.json"),
+    ]
+
+
+def _worker_config(
+    system: str,
+    *,
+    allow_network: bool,
+    state_dir: Path,
+    project_dir: Path | None = None,
+) -> dict:
     """Primary agent definition passed to OpenCode without writing project files."""
     permissions = [
         {"action": "*", "resource": "*", "effect": "allow"},
@@ -189,6 +212,43 @@ def _worker_config(system: str, *, allow_network: bool, state_dir: Path) -> dict
     ]
     if not allow_network:
         permissions.append({"action": "webfetch", "resource": "*", "effect": "deny"})
+    # Any file that can disclose a previous flag or report is denied. The
+    # current attempt output directory is allowed again below, so only past
+    # benchmark material stays blocked.
+    stale_patterns = [
+        "**/findings.json",
+        "**/artifacts",
+        "**/artifacts/**",
+        "**/history",
+        "**/history/**",
+        "**/events.jsonl",
+        "**/results.json",
+        "**/hbench-ledger.jsonl",
+        "**/dashboard.json",
+    ]
+    for resource in stale_patterns:
+        for action in ("read", "edit", "glob", "grep", "list"):
+            permissions.append({"action": action, "resource": resource, "effect": "deny"})
+    if project_dir is not None:
+        project = str(Path(project_dir).expanduser().resolve())
+        stale_paths = [
+            project + "/findings.json",
+            project + "/report.md",
+            project + "/notes.md",
+            project + "/artifacts",
+            project + "/artifacts/**",
+            project + "/history",
+            project + "/history/**",
+            project + "/.hbench",
+            project + "/.hbench/**",
+            project + "/events.jsonl",
+            project + "/results.json",
+            project + "/hbench-ledger.jsonl",
+            project + "/dashboard.json",
+        ]
+        for resource in stale_paths:
+            for action in ("read", "edit", "glob", "grep", "list"):
+                permissions.append({"action": action, "resource": resource, "effect": "deny"})
     output = str(Path(state_dir).expanduser().resolve())
     permissions += [
         {"action": "external_directory", "resource": output + "/*", "effect": "allow"},
@@ -240,6 +300,7 @@ def run_attempt(req: AttemptRequest) -> AttemptOutput:
         allow_network=allow_network,
         extra_writable=req.extra_writable,
         write_dir=req.workspace,
+        mask_paths=_stale_benchmark_paths(_agent_cwd(req)) if in_place else None,
     )
     if req.harness_scope != "none" and not in_place:
         merged_config = harness_source.merge_config(req.workspace, req.project_root, req.harness_scope)
@@ -322,6 +383,7 @@ Do not change or delete harness data.
                     agents,
                     allow_network=allow_network,
                     state_dir=req.workspace,
+                    project_dir=_agent_cwd(req) if in_place else None,
                 )
             }
         }

@@ -115,6 +115,36 @@ class IsolationTests(unittest.TestCase):
             self.assertIn(str(project), agents)
             self.assertIn(str(state), agents)
 
+    def test_worker_denies_previous_benchmark_material(self) -> None:
+        from oh2 import executor
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "project"
+            state = Path(tmp) / "state"
+            project.mkdir()
+            state.mkdir()
+            config = executor._worker_config(
+                "system",
+                allow_network=True,
+                state_dir=state,
+                project_dir=project,
+            )
+            rules = config["permissions"]
+            denied = {(rule["action"], rule["resource"]) for rule in rules if rule["effect"] == "deny"}
+            for name in ("findings.json", "artifacts", "history", ".hbench"):
+                self.assertIn(("read", str(project / name)), denied)
+            self.assertIn(("read", "**/findings.json"), denied)
+            self.assertIn(("read", "**/hbench-ledger.jsonl"), denied)
+            state_allow = [
+                index
+                for index, rule in enumerate(rules)
+                if rule["effect"] == "allow" and rule["resource"].startswith(str(state))
+            ]
+            self.assertTrue(state_allow)
+            self.assertGreater(state_allow[-1], max(
+                index for index, rule in enumerate(rules) if rule["effect"] == "deny"
+            ))
+
     def test_adoption_repairs_an_oversized_agents_file(self) -> None:
         from oh2 import adopt
 

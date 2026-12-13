@@ -251,6 +251,7 @@ flags, private keys, `.env` values, customer data, and target credentials.
 
 - Fresh run state for each attempt and k round.
 - One active benchmark per store, so a second request reports the running one.
+- The solver cannot read past findings, artifacts, history, events, results, or the run ledger.
 - Target writes denied.
 - Destructive shell commands denied.
 - Judge evidence checked for traversal and symlinks.

@@ -31,6 +31,7 @@ def build_policy(
     allow_network: bool = False,
     extra_readonly: list[str] | None = None,
     extra_writable: list[str] | None = None,
+    mask_paths: list[str] | None = None,
 ) -> dict:
     workspace = Path(workspace).resolve()
     allowed: list[str] = [_norm(workspace)]
@@ -139,6 +140,11 @@ def build_policy(
     }
     return {
         "workspace": _norm(workspace),
+        "mask_paths": [
+            str(Path(item).expanduser().resolve())
+            for item in (mask_paths or [])
+            if Path(item).expanduser().exists()
+        ],
         "allowed_paths": allowed,
         "writable_paths": writable,
         "target_path": target_path,
@@ -154,6 +160,7 @@ def _wrapper(
     allowed_paths: list[str],
     writable_paths: list[str] | None = None,
     aux_dir: Path | None = None,
+    mask_paths: list[str] | None = None,
 ) -> Path | None:
     bwrap = shutil.which("bwrap")
     if not bwrap:
@@ -189,6 +196,14 @@ def _wrapper(
             binds.append(f"--bind {path} {path}")
         else:
             binds.append(f"--ro-bind {path} {path}")
+    for raw in mask_paths or []:
+        path = Path(raw)
+        if not path.exists():
+            continue
+        if path.is_dir():
+            binds.append(f"--tmpfs {path}")
+        else:
+            binds.append(f"--ro-bind /dev/null {path}")
     body = "#!/usr/bin/env bash\nset -euo pipefail\nexec " + bwrap + " \\\n  --proc /proc --dev /dev --tmpfs /tmp \\\n  " + " \\\n  ".join(binds) + " \\\n  --unshare-all --share-net --die-with-parent \\\n  --chdir " + str(workspace) + " \\\n  --setenv HOME " + str(home) + " --setenv TMPDIR /tmp \\\n  --setenv XDG_CACHE_HOME " + str(cache) + " --setenv XDG_CONFIG_HOME " + str(config) + " \\\n  -- /bin/bash \"$@\"\n"
     script.write_text(body, encoding="utf-8")
     script.chmod(script.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
@@ -204,6 +219,7 @@ def write_policy(
     extra_readonly: list[str] | None = None,
     extra_writable: list[str] | None = None,
     write_dir: Path | None = None,
+    mask_paths: list[str] | None = None,
 ) -> dict:
     policy = build_policy(
         workspace,
@@ -212,6 +228,7 @@ def write_policy(
         allow_network=allow_network,
         extra_readonly=extra_readonly,
         extra_writable=extra_writable,
+        mask_paths=mask_paths,
     )
     workspace = Path(workspace)
     wrapper = _wrapper(
@@ -219,6 +236,7 @@ def write_policy(
         policy["allowed_paths"],
         policy.get("writable_paths"),
         aux_dir=Path(write_dir) if write_dir is not None else None,
+        mask_paths=policy.get("mask_paths"),
     )
     if wrapper is not None:
         policy["document"]["shell"] = str(wrapper)
