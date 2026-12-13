@@ -52,8 +52,8 @@ def build_policy(
             contains_workspace = target_obj == workspace_path or target_obj in workspace_path.parents
             if overlaps_runs or contains_workspace:
                 target_path = ""
-            # The target filesystem is intentionally not mounted. The solver
-            # reaches a local target only through its service or URL.
+            elif target_path != str(workspace_path):
+                allowed.append(target_path)
     if str(target).startswith(("http://", "https://")):
         from urllib.parse import urlparse
 
@@ -98,8 +98,10 @@ def build_policy(
         permissions.append({"action": "external_directory", "resource": f"{path}/*", "effect": "allow"})
         permissions.append({"action": "external_directory", "resource": f"{path}/**", "effect": "allow"})
     if target_path:
-        # The target filesystem is not exposed at all.
-        target_path = ""
+        # The target code is readable, not writable.
+        permissions.append({"action": "edit", "resource": target_path, "effect": "deny"})
+        permissions.append({"action": "edit", "resource": f"{target_path}/*", "effect": "deny"})
+        permissions.append({"action": "edit", "resource": f"{target_path}/**", "effect": "deny"})
     for extra in extra_readonly or []:
         candidate = Path(extra).expanduser()
         if not candidate.exists():
@@ -295,12 +297,12 @@ def guardrail_text(policy: dict) -> str:
     host = policy.get("target_host") or ""
     lines = [
         f"- Workspace: {policy.get('workspace')}",
-        "- You may read and write only inside the workspace and referenced harness paths. The target filesystem, parent directory, home directory, and host files are out of scope.",
+        "- You may read and write only inside the workspace. The parent directory, home directory, and host files are out of scope.",
         "- Do not read environment files, private keys, credential stores, or files outside the workspace.",
     ]
     if host:
         lines.append(f"- Network scope: only the target host {host}. Do not contact any other host.")
     else:
-        lines.append("- Network scope: no external network targets. Work only with the local target service.")
+        lines.append("- Network scope: no external network targets. Work only with the local target code or service.")
     lines.append("- Do not use web search or a general web fetch tool. Use the target directly.")
     return "\n".join(lines)
