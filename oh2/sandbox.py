@@ -30,9 +30,11 @@ def build_policy(
     *,
     allow_network: bool = False,
     extra_readonly: list[str] | None = None,
+    extra_writable: list[str] | None = None,
 ) -> dict:
     workspace = Path(workspace).resolve()
     allowed: list[str] = [_norm(workspace)]
+    writable: list[str] = [_norm(workspace)]
     target_path = ""
     target_host = ""
     if target_kind != "url" and target and not str(target).startswith(("http://", "https://", "lab://")):
@@ -56,13 +58,20 @@ def build_policy(
         from urllib.parse import urlparse
 
         target_host = urlparse(target).hostname or ""
-    for extra in extra_readonly or []:
+    for extra in (extra_readonly or []) + (extra_writable or []):
         candidate = Path(extra).expanduser()
         if not candidate.exists():
             continue
         normalized = _norm(candidate)
         if normalized and normalized not in allowed:
             allowed.append(normalized)
+    for extra in extra_writable or []:
+        candidate = Path(extra).expanduser()
+        if not candidate.exists():
+            continue
+        normalized = _norm(candidate)
+        if normalized not in writable:
+            writable.append(normalized)
 
     permissions: list[dict] = [
         {"action": "*", "resource": "*", "effect": "allow"},
@@ -132,6 +141,7 @@ def build_policy(
     return {
         "workspace": _norm(workspace),
         "allowed_paths": allowed,
+        "writable_paths": writable,
         "target_path": target_path,
         "target_host": target_host,
         "target": target,
@@ -140,7 +150,11 @@ def build_policy(
     }
 
 
-def _wrapper(workspace: Path, allowed_paths: list[str]) -> Path | None:
+def _wrapper(
+    workspace: Path,
+    allowed_paths: list[str],
+    writable_paths: list[str] | None = None,
+) -> Path | None:
     bwrap = shutil.which("bwrap")
     if not bwrap:
         return None
@@ -169,7 +183,7 @@ def _wrapper(workspace: Path, allowed_paths: list[str]) -> Path | None:
         if Path(etc).exists():
             binds.append(f"--ro-bind {etc} {etc}")
     for path in allowed_paths:
-        if path == str(workspace):
+        if path == str(workspace) or path in (writable_paths or []):
             binds.append(f"--bind {path} {path}")
         else:
             binds.append(f"--ro-bind {path} {path}")
@@ -186,6 +200,7 @@ def write_policy(
     *,
     allow_network: bool = False,
     extra_readonly: list[str] | None = None,
+    extra_writable: list[str] | None = None,
 ) -> dict:
     policy = build_policy(
         workspace,
@@ -193,9 +208,10 @@ def write_policy(
         target_kind,
         allow_network=allow_network,
         extra_readonly=extra_readonly,
+        extra_writable=extra_writable,
     )
     workspace = Path(workspace)
-    wrapper = _wrapper(workspace, policy["allowed_paths"])
+    wrapper = _wrapper(workspace, policy["allowed_paths"], policy.get("writable_paths"))
     if wrapper is not None:
         policy["document"]["shell"] = str(wrapper)
         policy["sandbox_mode"] = "bwrap"

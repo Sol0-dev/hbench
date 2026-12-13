@@ -101,7 +101,7 @@ class AttemptRequest:
     project_root: Path | None = None
     harness_scope: str = "project"
     on_event: object | None = None
-    extra_readonly: list[str] = field(default_factory=list)
+    extra_writable: list[str] = field(default_factory=list)
 
 
 def _write_solver_agent(workspace: Path, allow_network: bool = False) -> Path:
@@ -169,7 +169,7 @@ def run_attempt(req: AttemptRequest) -> AttemptOutput:
     req.workspace.mkdir(parents=True, exist_ok=True)
     (req.workspace / "artifacts" / "raw").mkdir(parents=True, exist_ok=True)
     source_info = harness_source.install(req.workspace, req.project_root, req.harness_scope)
-    req.extra_readonly = list(source_info.refs)
+    req.extra_writable = list(source_info.refs)
     allow_network = req.harness_scope != "none"
     if source_info.scope != "none":
         source_history = req.workspace / "history"
@@ -186,7 +186,7 @@ def run_attempt(req: AttemptRequest) -> AttemptOutput:
         req.target,
         req.target_kind,
         allow_network=allow_network,
-        extra_readonly=source_info.refs,
+        extra_writable=source_info.refs,
     )
     if req.harness_scope != "none":
         merged_config = harness_source.merge_config(req.workspace, req.project_root, req.harness_scope)
@@ -266,7 +266,7 @@ def _env(req: AttemptRequest) -> dict[str, str]:
             req.workspace,
             req.target,
             req.target_kind,
-            extra_readonly=req.extra_readonly,
+            extra_writable=req.extra_writable,
         )
         env.update(sandbox.env_policy(policy))
     except Exception:
