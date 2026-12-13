@@ -153,16 +153,18 @@ def _wrapper(
     workspace: Path,
     allowed_paths: list[str],
     writable_paths: list[str] | None = None,
+    aux_dir: Path | None = None,
 ) -> Path | None:
     bwrap = shutil.which("bwrap")
     if not bwrap:
         return None
-    home = workspace / ".home"
-    cache = workspace / ".cache"
-    config = workspace / ".config"
+    base = Path(aux_dir) if aux_dir is not None else workspace
+    home = base / ".home"
+    cache = base / ".cache"
+    config = base / ".config"
     for path in (home, cache, config):
         path.mkdir(parents=True, exist_ok=True)
-    wrapper_dir = workspace.parent / ".sandbox"
+    wrapper_dir = (Path(aux_dir).parent if aux_dir is not None else workspace.parent) / ".sandbox"
     wrapper_dir.mkdir(parents=True, exist_ok=True)
     script = wrapper_dir / ("sh-" + workspace.name)
     binds: list[str] = []
@@ -200,6 +202,7 @@ def write_policy(
     allow_network: bool = False,
     extra_readonly: list[str] | None = None,
     extra_writable: list[str] | None = None,
+    write_dir: Path | None = None,
 ) -> dict:
     policy = build_policy(
         workspace,
@@ -210,17 +213,24 @@ def write_policy(
         extra_writable=extra_writable,
     )
     workspace = Path(workspace)
-    wrapper = _wrapper(workspace, policy["allowed_paths"], policy.get("writable_paths"))
+    wrapper = _wrapper(
+        workspace,
+        policy["allowed_paths"],
+        policy.get("writable_paths"),
+        aux_dir=Path(write_dir) if write_dir is not None else None,
+    )
     if wrapper is not None:
         policy["document"]["shell"] = str(wrapper)
         policy["sandbox_mode"] = "bwrap"
         policy["shell_wrapper"] = str(wrapper)
     else:
         policy["sandbox_mode"] = "permissions"
-    (workspace / "opencode.json").write_text(
+    target_dir = Path(write_dir) if write_dir is not None else workspace
+    target_dir.mkdir(parents=True, exist_ok=True)
+    (target_dir / "opencode.json").write_text(
         json.dumps(policy["document"], indent=2) + "\n", encoding="utf-8"
     )
-    (workspace / "sandbox.json").write_text(
+    (target_dir / "sandbox.json").write_text(
         json.dumps({key: value for key, value in policy.items() if key != "document"}, indent=2) + "\n",
         encoding="utf-8",
     )

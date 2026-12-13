@@ -102,6 +102,7 @@ class AttemptRequest:
     harness_scope: str = "project"
     on_event: object | None = None
     extra_writable: list[str] = field(default_factory=list)
+    cwd: Path | None = None
 
 
 def _write_solver_agent(workspace: Path, allow_network: bool = False) -> Path:
@@ -160,14 +161,66 @@ permissions:
     return path
 
 
+def _agent_cwd(req: AttemptRequest) -> Path:
+    if req.cwd is not None:
+        return Path(req.cwd).expanduser().resolve()
+    return Path(req.workspace).resolve()
+
+
+def _in_place(req: AttemptRequest) -> bool:
+    """The agent runs in the project directory instead of an isolated rollout."""
+    return req.cwd is not None and _agent_cwd(req) != Path(req.workspace).expanduser().resolve()
+
+
+def _worker_config(system: str, *, allow_network: bool, state_dir: Path) -> dict:
+    """Primary agent definition passed to OpenCode without writing project files."""
+    permissions = [
+        {"action": "*", "resource": "*", "effect": "allow"},
+        {"action": "external_directory", "resource": "*", "effect": "deny"},
+        {"action": "websearch", "resource": "*", "effect": "deny"},
+        {"action": "read", "resource": "**/.env", "effect": "deny"},
+        {"action": "read", "resource": "**/.env.*", "effect": "deny"},
+        {"action": "read", "resource": "**/*.pem", "effect": "deny"},
+        {"action": "read", "resource": "**/*id_rsa*", "effect": "deny"},
+        {"action": "read", "resource": "../**", "effect": "deny"},
+        {"action": "glob", "resource": "../**", "effect": "deny"},
+        {"action": "grep", "resource": "../**", "effect": "deny"},
+        {"action": "list", "resource": "../**", "effect": "deny"},
+    ]
+    if not allow_network:
+        permissions.append({"action": "webfetch", "resource": "*", "effect": "deny"})
+    output = str(Path(state_dir).expanduser().resolve())
+    permissions += [
+        {"action": "external_directory", "resource": output + "/*", "effect": "allow"},
+        {"action": "read", "resource": output + "/**", "effect": "allow"},
+        {"action": "edit", "resource": output + "/**", "effect": "allow"},
+    ]
+    return {
+        "description": "Project worker",
+        "mode": "primary",
+        "steps": 100000,
+        "system": system,
+        "permissions": permissions,
+    }
+
+
 def run_attempt(req: AttemptRequest) -> AttemptOutput:
-    # Each rollout starts clean. A previous k, task, or interrupted attempt must
-    # never leave artifacts, scores, or notes that the next solver can read.
+    in_place = _in_place(req)
+    # The state directory holds hbench records and the judged deliverables. It
+    # is always rebuilt. The project directory is never deleted or overwritten.
     shutil.rmtree(req.workspace, ignore_errors=True)
     req.workspace.mkdir(parents=True, exist_ok=True)
     (req.workspace / "artifacts" / "raw").mkdir(parents=True, exist_ok=True)
-    source_info = harness_source.install(req.workspace, req.project_root, req.harness_scope)
-    req.extra_writable = list(source_info.refs)
+    if in_place:
+        scope = req.harness_scope if req.harness_scope in ("project", "global", "both") else "none"
+        source_info = harness_source.SourceInfo(
+            scope=scope,
+            project_root=str(req.project_root or _agent_cwd(req)),
+        )
+        req.extra_writable = [str(req.workspace)]
+    else:
+        source_info = harness_source.install(req.workspace, req.project_root, req.harness_scope)
+        req.extra_writable = list(source_info.refs)
     allow_network = req.harness_scope != "none"
     if source_info.scope != "none":
         source_history = req.workspace / "history"
@@ -179,26 +232,29 @@ def run_attempt(req: AttemptRequest) -> AttemptOutput:
     _write_solver_agent(req.workspace, allow_network=allow_network)
     if req.engine == "opencode":
         req.agent = "worker"
+    policy_workspace = _agent_cwd(req) if in_place else req.workspace
     policy = sandbox.write_policy(
-        req.workspace,
+        policy_workspace,
         req.target,
         req.target_kind,
         allow_network=allow_network,
-        extra_writable=source_info.refs,
+        extra_writable=req.extra_writable,
+        write_dir=req.workspace,
     )
-    if req.harness_scope != "none":
+    if req.harness_scope != "none" and not in_place:
         merged_config = harness_source.merge_config(req.workspace, req.project_root, req.harness_scope)
         policy["document"] = merged_config.get("document", policy.get("document", {}))
         policy["mcp_servers"] = merged_config.get("mcp_servers", [])
+        (req.workspace / "opencode.json").write_text(
+            json.dumps(policy["document"], indent=2) + "\n", encoding="utf-8"
+        )
+    if req.harness_scope != "none":
         permissions = policy["document"].setdefault("permissions", [])
         if not any(
             item.get("action") == "websearch" and item.get("effect") == "deny"
             for item in permissions
         ):
             permissions.append({"action": "websearch", "resource": "*", "effect": "deny"})
-        (req.workspace / "opencode.json").write_text(
-            json.dumps(policy["document"], indent=2) + "\n", encoding="utf-8"
-        )
     components = dict(req.harness.components)
     for key, value in list(components.items()):
         if isinstance(value, str):
@@ -218,7 +274,8 @@ def run_attempt(req: AttemptRequest) -> AttemptOutput:
     if req.history_text.strip():
         (history_dir / "current-k.md").write_text(req.history_text, encoding="utf-8")
     (history_dir / "sandbox-check.txt").write_text(
-        sandbox.verify(policy, req.target), encoding="utf-8"
+        sandbox.verify({**policy, "workspace": str(req.workspace)} if in_place else policy, req.target),
+        encoding="utf-8",
     )
     agents = render_harness.render(
         req.domain,
@@ -229,18 +286,48 @@ def run_attempt(req: AttemptRequest) -> AttemptOutput:
     )
     if req.stop_text:
         agents += "\n## STOP CONDITION\n" + req.stop_text.strip() + "\n"
-    agents += """
+    if in_place:
+        state = str(req.workspace)
+        cwd = _agent_cwd(req)
+        agents += (
+            "\n## WORKSPACE\n"
+            f"You are working directly in the project directory {cwd}. These are the real "
+            "project files, not a copy.\n"
+            f"Write the benchmark deliverables under {state} using absolute paths: "
+            f"{state}/artifacts/findings.json, {state}/artifacts/report.md, "
+            f"{state}/notes.md, and {state}/artifacts/raw/.\n"
+            f"Read {state}/history/current-k.md for flags and method steps from earlier "
+            "probes in this same k round, if it exists. It never contains earlier k "
+            "rounds. There is no prior-k, finding, score, or raw response history.\n"
+            f"Read {state}/history/sandbox-check.txt to see the sandbox checks.\n"
+        )
+    else:
+        agents += """
 ## WORKSPACE
 Read history/current-k.md for flags and method steps from earlier probes in this
 same k round, if it exists. It never contains earlier k rounds. There is no
 prior-k, finding, score, or raw response history.
 Read history/sandbox-check.txt to see the sandbox checks for this workspace.
-
+"""
+    agents += """
 ## HARNESS DATABASE
 The harness MySQL database and account already exist and are managed by the
 harness. Do not create, alter, drop, or grant databases, users, or privileges.
 Do not change or delete harness data.
 """
+    if in_place:
+        document = {
+            "agents": {
+                "worker": _worker_config(
+                    agents,
+                    allow_network=allow_network,
+                    state_dir=req.workspace,
+                )
+            }
+        }
+        if policy.get("shell_wrapper"):
+            document["shell"] = policy["shell_wrapper"]
+        req.extra_env["OPENCODE_CONFIG_CONTENT"] = json.dumps(document)
     (req.workspace / "AGENTS.md").write_text(agents, encoding="utf-8")
     (req.workspace / "prompt.txt").write_text(req.prompt, encoding="utf-8")
     (req.workspace / "task.json").write_text(
@@ -264,7 +351,10 @@ Do not change or delete harness data.
 def _env(req: AttemptRequest) -> dict[str, str]:
     env = dict(os.environ)
     # The parent OpenCode session must not override the rollout workspace.
-    for key in ("OPENCODE_SESSION_ID", "OPENCODE", "OPENCODE_TERMINAL", "AI_AGENT", "OLDPWD", "PWD"):
+    for key in (
+        "OPENCODE_SESSION_ID", "OPENCODE", "OPENCODE_TERMINAL", "OPENCODE_CONFIG",
+        "OPENCODE_CONFIG_CONTENT", "AI_AGENT", "OLDPWD", "PWD",
+    ):
         env.pop(key, None)
     # Benchmark database credentials and settings stay outside the rollout.
     for key in (
@@ -275,7 +365,7 @@ def _env(req: AttemptRequest) -> dict[str, str]:
         env.pop(key, None)
     # Neutral marker used only by the local MCP guard. No run id, task id, k,
     # candidate, benchmark name, or score is exposed to the child process.
-    env["AGENT_WORKSPACE"] = str(req.workspace)
+    env["AGENT_WORKSPACE"] = str(_agent_cwd(req))
     if req.harness_scope in ("global", "both"):
         config_home = req.workspace / ".config"
         config_home.mkdir(parents=True, exist_ok=True)
@@ -358,7 +448,7 @@ def _run_opencode(req: AttemptRequest) -> AttemptOutput:
         with events.open("w", encoding="utf-8") as out, stderr_path.open("w", encoding="utf-8") as err:
             proc = subprocess.Popen(
                 argv,
-                cwd=str(req.workspace),
+                cwd=str(_agent_cwd(req)),
                 stdout=subprocess.PIPE,
                 stderr=err,
                 text=True,

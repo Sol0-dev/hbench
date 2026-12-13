@@ -210,6 +210,7 @@ def _execute(
         project_root=project_root,
         harness_scope=harness_scope,
         on_event=live_event,
+        cwd=Path(project_root) if engine == "opencode" and project_root else None,
     )
     if emit:
         emit({"type": "attempt_start", "task": task.id, "k": k, "candidate": candidate, "harness": harness.id})

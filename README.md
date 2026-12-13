@@ -131,7 +131,7 @@ Each k round runs `propose -> probe -> judge -> adopt -> confirm -> judge`.
 - `k0` is the baseline.
 - `k1` and above propose up to `--probes` candidates.
 - The best candidate is adopted only if it does not regress.
-- Each k gets a fresh flag target and workspace.
+- Each k gets a fresh flag target and fresh run state.
 - The agent sees the current harness, not earlier flags, findings, or scores.
 
 ## Common options
@@ -155,10 +155,12 @@ Each k round runs `propose -> probe -> judge -> adopt -> confirm -> judge`.
 
 The default is `--harness project`.
 
-The existing harness is referenced into each rollout workspace, not moved. If a
-symlink cannot be created, hbench falls back to a copy. The rollout workspace is
-writable. The target is read only. Secrets, `.env` files, private keys, and auth
-files are not copied. Destructive shell commands are denied.
+The agent runs in the current project directory, not a copy. The candidate
+harness is supplied as the worker agent system prompt, so hbench never rewrites
+the project `AGENTS.md` or project config. Run records and judged deliverables
+(`findings.json`, `report.md`, `artifacts/`) are written under the runs
+directory. The target is read only. Secrets, `.env` files, private keys, and
+auth files are not read. Destructive shell commands are denied.
 
 Adoption is explicit and non-destructive. `--adopt project` writes only the
 managed `AGENTS.md` block and managed `.opencode` helpers. User content is kept.
@@ -208,7 +210,7 @@ running without the database.
 The JSON run store remains the live source of truth. MySQL is a synchronized
 backend. Row level CRUD edits MySQL directly. Use `db put` or `db sync` to
 update a full run and its related tables together. Artifacts are stored only
-while the attempt workspace still exists.
+while the attempt run state still exists.
 
 ### MySQL login error
 
@@ -240,7 +242,7 @@ flags, private keys, `.env` values, customer data, and target credentials.
 
 ## Safety
 
-- Fresh workspace for each attempt and k round.
+- Fresh run state for each attempt and k round.
 - Target writes denied.
 - Destructive shell commands denied.
 - Judge evidence checked for traversal and symlinks.

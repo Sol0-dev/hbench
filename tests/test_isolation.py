@@ -87,22 +87,33 @@ class IsolationTests(unittest.TestCase):
                 self.assertIn("components", item)
                 self.assertNotIn("score", item.get("components", {}))
 
-    def test_work_root_lives_outside_the_project(self) -> None:
-        from unittest import mock
-
-        from oh2 import cli, config
-
+    def test_agent_runs_in_project_without_writing_to_it(self) -> None:
+        domain = resolve_domain("Web Application and API Security Researcher")
+        task = Task(id="authz", title="Auth", objective="test", focus="access-control", kind="authz")
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp) / "project"
             project.mkdir()
-            with mock.patch.object(config, "WORKSPACE_ROOT", Path(tmp) / "state" / "agent-work"):
-                real = cli._project_work_root(project)
-                link = project / ".hbench" / "work"
-                self.assertTrue(link.is_symlink())
-                self.assertEqual(link.resolve(), real.resolve())
-                self.assertFalse(str(real.resolve()).startswith(str(project.resolve()) + "/"))
-                # Calling again reuses the same real root.
-                self.assertEqual(cli._project_work_root(project).resolve(), real.resolve())
+            rules = "# Project rules\n\nKeep me.\n"
+            (project / "AGENTS.md").write_text(rules, encoding="utf-8")
+            (project / "app.py").write_text("print('app')\n", encoding="utf-8")
+            state = Path(tmp) / "state"
+            state.mkdir()
+            req = executor.AttemptRequest(
+                run_id="run-test", task=task, domain=domain, target="lab://x",
+                target_kind="lab", scope_note="lab", harness=build_base(domain, task),
+                workspace=state, prompt="do the task", model="", agent="", engine="mock",
+                timeout=30, k=0, candidate="base",
+                project_root=project, cwd=project,
+            )
+            executor.run_attempt(req)
+            self.assertEqual((project / "AGENTS.md").read_text(encoding="utf-8"), rules)
+            self.assertFalse((project / "task.json").exists())
+            self.assertFalse((project / "artifacts").exists())
+            self.assertFalse((project / "opencode.json").exists())
+            self.assertTrue((state / "task.json").is_file())
+            agents = (state / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertIn(str(project), agents)
+            self.assertIn(str(state), agents)
 
     def test_adoption_repairs_an_oversized_agents_file(self) -> None:
         from oh2 import adopt

@@ -7,7 +7,6 @@ this CLI, which can also be used directly for automation.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -413,48 +412,6 @@ def _mock_target(target: str) -> TargetInfo:
         notes=["Local target. No external network calls are made by the mock engine."],
         scope_note="Test only the named target.",
     )
-
-
-def _project_work_root(project_root: Path) -> Path:
-    """Keep the project-visible workspace path while storing the real work outside.
-
-    OpenCode loads every ancestor AGENTS.md between the workspace and home. A
-    benchmark project can have a very large root AGENTS.md, which makes
-    compaction impossible. The real workspace lives in the agent work state
-    directory, and <project>/.hbench/work is a symlink to it.
-    """
-    project_root = Path(project_root).expanduser().resolve()
-    link = project_root / ".hbench" / "work"
-    if link.is_symlink():
-        target = link.resolve()
-        if target.is_dir():
-            return target
-        try:
-            link.unlink()
-        except OSError:
-            pass
-    digest = hashlib.sha1(str(project_root).encode("utf-8")).hexdigest()[:10]
-    real = Path(config.WORKSPACE_ROOT) / f"project-{digest}"
-    real.mkdir(parents=True, exist_ok=True)
-    if link.is_dir() and not link.is_symlink():
-        for child in list(link.iterdir()):
-            target = real / child.name
-            if target.exists():
-                continue
-            try:
-                shutil.move(str(child), str(target))
-            except OSError:
-                pass
-        try:
-            link.rmdir()
-        except OSError:
-            return link
-    link.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        link.symlink_to(real, target_is_directory=True)
-    except OSError:
-        return link
-    return real
 
 
 def _print_plan(domain: DomainPack, tasks: list[Task], k: int, probes: int, model: str, target: str, engine: str, standard: standards.Standard | None = None, selection: str = "auto", harness: str = "project") -> int:
@@ -992,7 +949,6 @@ def _run_from_args(args, intent: str) -> int:
                 mode=mode,
                 max_probes=probes,
                 workspaces=task_dir,
-                work_root=_project_work_root(project_root),
                 model=model,
                 agent=agent,
                 engine=engine,
@@ -1001,6 +957,7 @@ def _run_from_args(args, intent: str) -> int:
                 seed=args.seed,
                 standard=standard,
                 persist=_make_persist(task, task_dir),
+                work_root=store.root / "work",
                 other_runs_text=other_runs_text,
                 flag_target=flag_targets.get(task.id, 0),
                 on_round=_make_on_round(task, task_dir),
@@ -1063,8 +1020,7 @@ def _run_from_args(args, intent: str) -> int:
                         mode=mode,
                         max_probes=probes,
                         workspaces=task_dirs[task.id],
-                        work_root=_project_work_root(project_root),
-                        model=model,
+                                model=model,
                         agent=agent,
                         engine=engine,
                         timeout=timeout,
@@ -1072,6 +1028,7 @@ def _run_from_args(args, intent: str) -> int:
                         seed=args.seed,
                         standard=standard,
                         persist=_make_persist(task, task_dirs[task.id]),
+                        work_root=store.root / "work",
                         other_runs_text=other_runs_text,
                         flag_target=flag_targets.get(task.id, 0),
                         on_round=_make_on_round(task, task_dirs[task.id]),
