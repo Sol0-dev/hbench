@@ -215,16 +215,23 @@ function findingsChart(rows) {
   if (!data.length) return emptyChart("No rounds recorded yet", true);
   const W = chartWidth(720), H = 300, L = 42, R = 16, T = 20, B = 32;
   const iw = W - L - R, ih = H - T - B;
-  const freshOf = (r) => Number(r.new_findings != null ? r.new_findings : (r.new || 0));
-  const refinedOf = (r) => Number(r.refined || 0);
-  const top = Math.max(1, Math.max.apply(null, data.map((r) => freshOf(r) + refinedOf(r))));
+  const uniqueOf = (r) => {
+    if (Number(r.k) === 0) return 0;
+    return Number(r.unique_finding_count != null ? r.unique_finding_count : (r.new_findings || 0));
+  };
+  const normalOf = (r) => {
+    if (r.normal_finding_count != null) return Number(r.normal_finding_count) || 0;
+    const total = Number(r.finding_total != null ? r.finding_total : 0);
+    return Math.max(0, total - uniqueOf(r));
+  };
+  const top = Math.max(1, Math.max.apply(null, data.map((r) => normalOf(r) + uniqueOf(r))));
   const yMax = top <= 4 ? 4 : Math.ceil(top / 2) * 2;
   const y = (v) => T + ih - (Math.max(0, Number(v) || 0) / yMax) * ih;
   const slot = iw / data.length;
   const barW = Math.max(12, Math.min(44, slot * 0.4));
   const baseY = y(0);
-  let out = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="New findings and harness refinements per k">' +
-    "<title>New findings and harness refinements per k</title><desc>Stacked bars show findings first seen in each round and the harness refinements applied in that round.</desc>";
+  let out = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Normal and unique findings per k">' +
+    "<title>Normal and unique findings per k</title><desc>Baseline findings are normal. In later rounds, findings seen earlier stay normal and only findings new to that round are unique.</desc>";
   [0, yMax / 2, yMax].forEach((tick) => {
     const yy = y(tick).toFixed(1);
     out += '<line class="gridline" x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '"/>';
@@ -234,24 +241,24 @@ function findingsChart(rows) {
   data.forEach((r, i) => {
     const cx = L + slot * (i + 0.5);
     const x0 = cx - barW / 2;
-    const fresh = freshOf(r), refined = refinedOf(r);
-    const yFresh = y(fresh), yAll = y(fresh + refined);
-    if (refined > 0) {
-      out += '<path class="bar-refined" d="' + topBarPath(x0, yAll, barW, yFresh - yAll, 3.5) + '">' +
-        "<title>k" + r.k + " harness refinements: " + refined + "</title></path>";
-    }
-    if (fresh > 0) {
-      if (refined > 0) {
-        out += '<rect class="bar-new" x="' + x0.toFixed(1) + '" y="' + yFresh.toFixed(1) + '" width="' + barW.toFixed(1) +
-          '" height="' + Math.max(0, baseY - yFresh).toFixed(1) + '">' +
-          "<title>k" + r.k + " new findings: " + fresh + "</title></rect>";
+    const normal = normalOf(r), unique = uniqueOf(r);
+    const yNormal = y(normal), yAll = y(normal + unique);
+    if (normal > 0) {
+      if (unique > 0) {
+        out += '<rect class="bar-refined" x="' + x0.toFixed(1) + '" y="' + yNormal.toFixed(1) + '" width="' + barW.toFixed(1) +
+          '" height="' + Math.max(0, baseY - yNormal).toFixed(1) + '">' +
+          "<title>k" + r.k + " normal findings: " + normal + "</title></rect>";
       } else {
-        out += '<path class="bar-new" d="' + topBarPath(x0, yFresh, barW, baseY - yFresh, 3.5) + '">' +
-          "<title>k" + r.k + " new findings: " + fresh + "</title></path>";
+        out += '<path class="bar-refined" d="' + topBarPath(x0, yNormal, barW, baseY - yNormal, 3.5) + '">' +
+          "<title>k" + r.k + " normal findings: " + normal + "</title></path>";
       }
     }
-    if (fresh + refined > 0) {
-      out += '<text class="val" x="' + cx.toFixed(1) + '" y="' + (yAll - 7).toFixed(1) + '" text-anchor="middle">' + (fresh + refined) + "</text>";
+    if (unique > 0) {
+      out += '<path class="bar-new" d="' + topBarPath(x0, yAll, barW, yNormal - yAll, 3.5) + '">' +
+        "<title>k" + r.k + " unique findings: " + unique + "</title></path>";
+    }
+    if (normal + unique > 0) {
+      out += '<text class="val" x="' + cx.toFixed(1) + '" y="' + (yAll - 7).toFixed(1) + '" text-anchor="middle">' + (normal + unique) + "</text>";
     }
     out += '<text x="' + cx.toFixed(1) + '" y="' + (H - 10) + '" text-anchor="middle">k' + esc(r.k) + "</text>";
   });
@@ -574,9 +581,9 @@ function overviewHTML(run) {
         '<div class="chart">' + trendChart(perK) + "</div>" +
         (perK.length ? '<div class="legend"><span><i></i>adopted score</span><span><i class="gray"></i>probe</span><span><i class="hollow"></i>confirmation</span><span><i class="dash"></i>pending</span></div>' : "") +
       "</div>" +
-      '<div class="card"><div class="card-head"><h2>Findings per k <span class="sub">new findings and harness refinements</span></h2></div>' +
+      '<div class="card"><div class="card-head"><h2>Findings per k <span class="sub">normal and unique findings</span></h2></div>' +
         '<div class="chart">' + findingsChart(perK) + "</div>" +
-        (perK.length ? '<div class="legend chart-bars"><span><i></i>new</span><span><i class="tint"></i>refined</span></div>' : "") +
+        (perK.length ? '<div class="legend chart-bars"><span><i class="tint"></i>normal</span><span><i></i>unique</span></div>' : "") +
       "</div>" +
     "</div>" +
     '<div class="triple">' +
@@ -614,7 +621,7 @@ function taskInspector(run, task) {
   const rows = task.per_k || [];
   const perKTable = rows.length
     ? '<div class="table-wrap"><table class="small-table task-rounds compact-rounds"><caption class="sr-only">Round breakdown for ' + esc(task.title) + '</caption><thead><tr>' +
-        "<th>k</th><th class=\"num\">Score</th><th>Role</th><th>Probes</th><th>Confirm</th><th class=\"num\">New</th><th class=\"num\">Rep</th><th class=\"num\">Flags</th>" +
+        "<th>k</th><th class=\"num\">Score</th><th>Role</th><th>Probes</th><th>Confirm</th><th class=\"num\">Unique</th><th class=\"num\">Rep</th><th class=\"num\">Flags</th>" +
       "</tr></thead><tbody>" +
       rows.map((row) =>
         '<tr class="' + (state.focusK === row.k ? "is-focus" : "") + '">' +
@@ -714,51 +721,39 @@ function flagsHTML(run) {
   perK.forEach((row) => {
     const accepted = row.flag_values || [];
     const extra = row.extra_flags || [];
-    const newSet = new Set(row.new_flags || []);
+    const uniqueSet = new Set(Number(row.k) === 0 ? [] : (row.unique_flags || row.new_flags || []));
     const repeatSet = new Set(row.repeat_flags || []);
-    const newExtraSet = new Set(row.new_extra_flags || []);
-    const noveltyOf = (flag) => {
-      if (newExtraSet.has(flag)) return "new extra";
-      if (newSet.has(flag)) return "new";
-      if (repeatSet.has(flag)) return "repeat";
-      return seenBefore.has(flag) ? "repeat" : "new";
-    };
-    accepted.forEach((flag) => add(row.k, flag, "accepted", noveltyOf(flag)));
-    extra.forEach((flag) => add(row.k, flag, "extra", noveltyOf(flag)));
+    const statusOf = (flag) => uniqueSet.has(flag) ? "unique" : "normal";
+    const noveltyOf = (flag) => uniqueSet.has(flag) ? "unique" : (repeatSet.has(flag) ? "repeat" : "normal");
+    accepted.forEach((flag) => add(row.k, flag, statusOf(flag), noveltyOf(flag)));
+    extra.forEach((flag) => add(row.k, flag, statusOf(flag), noveltyOf(flag)));
+    const flagsHere = new Set(accepted.concat(extra));
+    const uniqueCount = row.unique_count != null ? Number(row.unique_count) : Number(row.unique_new || 0);
+    const normalCount = row.normal_count != null
+      ? Number(row.normal_count)
+      : Math.max(0, flagsHere.size - uniqueCount);
     summary.push({
       k: row.k,
-      accepted: accepted.length,
-      extra: extra.length,
-      uniqueNew: row.unique_new != null ? row.unique_new : accepted.concat(extra).filter((flag) => !seenBefore.has(flag)).length,
-      repeats: row.repeat_count != null ? row.repeat_count : accepted.concat(extra).filter((flag) => seenBefore.has(flag)).length,
-      newExtra: row.new_extra_count != null ? row.new_extra_count : 0
+      normal: normalCount,
+      unique: uniqueCount,
+      repeats: row.repeat_count != null ? Number(row.repeat_count) : 0
     });
-    accepted.concat(extra).forEach((flag) => seenBefore.add(flag));
+    flagsHere.forEach((flag) => seenBefore.add(flag));
   });
   if (!rows.length) {
     (run.tasks || []).forEach((task) => (task.flags || []).forEach((flag) => {
-      add(task.achieved_k != null ? task.achieved_k : (task.best_k || 0), flag, "accepted", "new");
+      add(task.achieved_k != null ? task.achieved_k : (task.best_k || 0), flag, "normal", "normal");
     }));
   }
   if (!rows.length) {
     return '<div class="card"><div class="card-head"><h2>Flags by k</h2></div><div class="empty"><strong>No flags submitted yet.</strong>The flag table fills as each k round is judged.</div></div>';
   }
-  if (!summary.some((row) => row.accepted + row.extra > 0)) {
-    const grouped = {};
-    rows.forEach((row) => {
-      const key = String(row.k);
-      if (!grouped[key]) grouped[key] = {k: row.k, accepted: 0, extra: 0, uniqueNew: 0, repeats: 0, newExtra: 0};
-      grouped[key][row.status === "accepted" ? "accepted" : "extra"] += 1;
-      grouped[key][row.novelty === "new" ? "uniqueNew" : row.novelty === "new extra" ? "newExtra" : "repeats"] += 1;
-    });
-    summary = Object.values(grouped).sort((a, b) => Number(a.k) - Number(b.k));
-  }
   rows.sort((a, b) => Number(a.k) - Number(b.k) || String(a.flag).localeCompare(String(b.flag)));
   const summaryTable = summary.length
     ? '<div class="table-wrap"><table class="task-table"><caption class="sr-only">Flag uniqueness summary by k</caption><thead><tr>' +
-      '<th>k</th><th class="num">Accepted</th><th class="num">Extra</th><th class="num">New unique</th><th class="num">New extra</th><th class="num">Repeats</th></tr></thead><tbody>' +
-      summary.map((row) => '<tr><td class="mono">k' + esc(row.k) + '</td><td class="num">' + int(row.accepted) + '</td><td class="num">' + int(row.extra) +
-        '</td><td class="num">' + int(row.uniqueNew) + '</td><td class="num">' + int(row.newExtra || 0) + '</td><td class="num">' + int(row.repeats) + '</td></tr>').join("") +
+      '<th>k</th><th class="num">Normal</th><th class="num">Unique</th><th class="num">Repeats</th></tr></thead><tbody>' +
+      summary.map((row) => '<tr><td class="mono">k' + esc(row.k) + '</td><td class="num">' + int(row.normal) +
+        '</td><td class="num">' + int(row.unique) + '</td><td class="num">' + int(row.repeats) + '</td></tr>').join("") +
       '</tbody></table></div>'
     : "";
   const table = '<div class="table-wrap"><table class="task-table"><caption class="sr-only">Flags submitted by k</caption><thead><tr>' +
@@ -766,8 +761,8 @@ function flagsHTML(run) {
     '</tr></thead><tbody>' + rows.map((row) => {
       const finding = row.finding || {};
       return '<tr><td class="mono">k' + esc(row.k) + '</td><td><code class="flag">' + esc(row.flag) + '</code></td>' +
-        '<td><span class="badge ' + (row.status === "accepted" ? "good" : "warn") + '">' + esc(row.status) + '</span></td>' +
-        '<td><span class="badge ' + (row.novelty === "new" ? "accent" : row.novelty === "new extra" ? "warn" : "") + '">' + esc(row.novelty) + '</span></td>' +
+        '<td><span class="badge ' + (row.status === "normal" ? "good" : "accent") + '">' + esc(row.status) + '</span></td>' +
+        '<td><span class="badge ' + (row.novelty === "unique" ? "accent" : "") + '">' + esc(row.novelty) + '</span></td>' +
         '<td>' + esc((finding.tasks || []).join(", ") || "-") + '</td>' +
         '<td>' + esc(finding.title || "-") + '</td>' +
         '<td class="num">' + (finding.quality != null ? score(finding.quality) : "-") + '</td>' +
@@ -775,7 +770,7 @@ function flagsHTML(run) {
         '<td><code>' + esc(finding.endpoint || "-") + '</code></td></tr>';
     }).join("") + '</tbody></table></div>';
   const uniqueCount = (overall.flags || []).length;
-  return '<div class="notice"><strong>Judge review.</strong><span>Each k resets its flag target. Repeats are used first to fill it. Extra flags are beyond it. New unique means not seen in an earlier k. New extra means a new flag beyond the target. Repeats can still count in this k.</span></div>' +
+  return '<div class="notice"><strong>Finding review.</strong><span>k0 is the baseline, so every finding there is normal. In later rounds, findings seen earlier stay normal and only findings new to that k are unique. A unique finding becomes normal in the next round.</span></div>' +
     '<div class="card"><div class="card-head"><h2>Flags by k</h2><p>' + rows.length + ' submission(s) | ' + uniqueCount + ' unique</p></div>' +
     '<div class="toolbar"><button class="btn" type="button" data-export="full">Download full JSON</button>' +
     '<button class="btn" type="button" data-export="cot">Download COT JSON</button>' +
@@ -806,63 +801,9 @@ async function downloadExport(kind) {
   }
 }
 
-function attemptActivity(run) {
-  let best = null;
-  (run.tasks || []).forEach((task) => {
-    (task.attempts || []).forEach((attempt) => {
-      if (!attempt) return;
-      const has = (attempt.transcript || []).length || (attempt.reasoning || []).length;
-      if (!has) return;
-      const k = Number(attempt.k || 0);
-      if (!best || k >= best.k) best = {task: task, attempt: attempt, k: k};
-    });
-  });
-  return best;
-}
-
-function attemptTrace(attempt) {
-  const trace = [];
-  const transcript = attempt.transcript || [];
-  if (transcript.length) {
-    transcript.forEach((item) => {
-      if (!item || typeof item !== "object") return;
-      const type = String(item.type || "");
-      if (type === "tool") {
-        const input = typeof item.input === "string" ? item.input : JSON.stringify(item.input || {});
-        const row = {activity: "tool", name: item.name || "tool", input: input};
-        if (item.output) row.output = String(item.output);
-        if (item.status) row.status = String(item.status);
-        trace.push(row);
-      } else if (type === "reasoning") {
-        trace.push({activity: "reasoning", text: String(item.text || "")});
-      } else if (item.text) {
-        trace.push({activity: "text", text: String(item.text)});
-      }
-    });
-  } else {
-    (attempt.reasoning || []).forEach((text) => trace.push({activity: "reasoning", text: String(text)}));
-  }
-  return trace;
-}
-
 function activityView(run) {
   const live = (run && run.live) || {};
-  const trace = live.trace || [];
-  if (trace.length) return {trace: trace, live: live, completed: null};
-  const completed = attemptActivity(run);
-  if (completed) {
-    return {
-      trace: attemptTrace(completed.attempt),
-      live: {
-        task_id: completed.task.task_id || "",
-        k: completed.attempt.k,
-        candidate: completed.attempt.candidate || "",
-        status: "completed"
-      },
-      completed: completed
-    };
-  }
-  return {trace: [], live: live, completed: null};
+  return {trace: live.trace || [], live: live};
 }
 
 function activityHTML(run) {
@@ -885,11 +826,8 @@ function activityHTML(run) {
     return '<li><span class="badge accent">' + label + "</span> " + esc(item.text || "") +
       (at ? '<br><span class="muted mono" style="font-size:9px">' + esc(at) + "</span>" : "") + "</li>";
   }).join("");
-  const notice = view.completed
-    ? '<div class="notice"><strong>Completed run.</strong><span>Live streaming stopped, so this shows the final attempt recorded in the results. Download it as JSON for the exact entries shown here.</span></div>'
-    : '<div class="notice"><strong>Live activity.</strong><span>This is the current k probe stream. It updates every second. Download it as JSON for the exact entries shown here.</span></div>';
-  return notice +
-    '<div class="card"><div class="card-head"><h2>Activity</h2><p>' + esc(live.task_id || "") + " | k" + esc(live.k == null ? "" : live.k) + " | " + esc(live.candidate || "") + "</p></div>" +
+  return '<div class="card"><div class="card-head"><h2>Activity</h2><p>' + esc(live.task_id || "") + " | k" + esc(live.k == null ? "" : live.k) + " | " + esc(live.candidate || "") + "</p></div>" +
+    '<div class="notice"><strong>Live activity.</strong><span>This is the current k probe stream. It updates every second. Download it as JSON for the exact entries shown here.</span></div>' +
     '<div class="toolbar"><button class="btn" type="button" data-activity-export="json">Download activity JSON</button>' +
     '<button class="btn" type="button" data-export="events">Download raw events JSON</button></div>' +
     '<ul class="live-trace">' + rows + "</ul></div>";
@@ -908,7 +846,7 @@ function downloadActivity() {
     k: live.k == null ? null : live.k,
     candidate: live.candidate || "",
     status: live.status || "",
-    source: view.completed ? "completed attempt" : "live trace",
+    source: "live trace",
     exported_at: new Date().toISOString(),
     trace: view.trace || []
   };
@@ -963,7 +901,7 @@ function perkHTML(run) {
   const table = '<div class="card"><div class="card-head"><h2>Round table <span class="sub">aggregate across all tasks</span></h2><p>' + perK.length + " rounds</p></div>" +
     '<p class="scroll-hint">Compact view. Swipe the table for role, harness, and token detail.</p>' +
     '<div class="table-wrap"><table class="perk-table"><caption class="sr-only">Aggregate metrics per k round</caption><thead><tr>' +
-      '<th>k</th><th class="num">Score</th><th>Role</th><th>Harness</th><th>Probes</th><th>Confirmation</th><th class="num">New</th><th class="num">Repeats</th><th class="num">Extra</th><th class="num">Refined</th><th class="num">Accepted</th><th class="num">Tokens</th><th>Outcome</th>' +
+      '<th>k</th><th class="num">Score</th><th>Role</th><th>Harness</th><th>Probes</th><th>Confirmation</th><th class="num">Unique</th><th class="num">Normal</th><th class="num">Repeats</th><th class="num">Refined</th><th class="num">Accepted</th><th class="num">Tokens</th><th>Outcome</th>' +
     "</tr></thead><tbody>" +
     perK.map((row) =>
       '<tr><td class="mono"><strong>k' + esc(row.k) + "</strong></td>" +
@@ -973,8 +911,8 @@ function perkHTML(run) {
         '<td class="mono">' + esc(probeText(row)) + "</td>" +
         "<td>" + confirmBadge(row, false) + "</td>" +
         '<td class="num">' + int(row.unique_new != null ? row.unique_new : row.new) + "</td>" +
+        '<td class="num">' + int(row.normal_count != null ? row.normal_count : Math.max(0, Number(row.flags || 0) + Number(row.extra_count || 0) - Number(row.unique_new || 0))) + "</td>" +
         '<td class="num">' + int(row.repeat_count) + "</td>" +
-        '<td class="num">' + int(row.extra_count) + "</td>" +
         '<td class="num">' + int(row.refined) + "</td>" +
         '<td class="num">' + int(roundFlagCount(row)) + "</td>" +
         '<td class="num">' + compact(row.tokens) + "</td>" +
