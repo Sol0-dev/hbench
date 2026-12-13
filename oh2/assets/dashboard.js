@@ -770,8 +770,7 @@ function flagsHTML(run) {
         '<td><code>' + esc(finding.endpoint || "-") + '</code></td></tr>';
     }).join("") + '</tbody></table></div>';
   const uniqueCount = (overall.flags || []).length;
-  return '<div class="notice"><strong>Finding review.</strong><span>k0 is the baseline, so every finding there is normal. In later rounds, findings seen earlier stay normal and only findings new to that k are unique. A unique finding becomes normal in the next round.</span></div>' +
-    '<div class="card"><div class="card-head"><h2>Flags by k</h2><p>' + rows.length + ' submission(s) | ' + uniqueCount + ' unique</p></div>' +
+  return '<div class="card"><div class="card-head"><h2>Flags by k</h2><p>' + rows.length + ' submission(s) | ' + uniqueCount + ' unique</p></div>' +
     '<div class="toolbar"><button class="btn" type="button" data-export="full">Download full JSON</button>' +
     '<button class="btn" type="button" data-export="cot">Download COT JSON</button>' +
     '<button class="btn" type="button" data-export="transcript">Download exact outputs JSON</button>' +
