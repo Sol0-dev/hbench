@@ -135,6 +135,9 @@ class IsolationTests(unittest.TestCase):
                 self.assertIn(("read", str(project / name)), denied)
             self.assertIn(("read", "**/findings.json"), denied)
             self.assertIn(("read", "**/hbench-ledger.jsonl"), denied)
+            self.assertIn(("read", "findings.json"), denied)
+            self.assertIn(("read", "artifacts/**"), denied)
+            self.assertIn(("read", "history/**"), denied)
             state_allow = [
                 index
                 for index, rule in enumerate(rules)

@@ -249,11 +249,34 @@ def _worker_config(
         for resource in stale_paths:
             for action in ("read", "edit", "glob", "grep", "list"):
                 permissions.append({"action": action, "resource": resource, "effect": "deny"})
+        # Project files are checked with a location-relative path, so the same
+        # names must be denied relative to the project root as well.
+        relative_paths = [
+            "findings.json",
+            "report.md",
+            "notes.md",
+            "artifacts",
+            "artifacts/**",
+            "history",
+            "history/**",
+            ".hbench",
+            ".hbench/**",
+            "events.jsonl",
+            "results.json",
+            "hbench-ledger.jsonl",
+            "dashboard.json",
+        ]
+        for resource in relative_paths:
+            for action in ("read", "edit", "glob", "grep", "list"):
+                permissions.append({"action": action, "resource": resource, "effect": "deny"})
     output = str(Path(state_dir).expanduser().resolve())
     permissions += [
         {"action": "external_directory", "resource": output + "/*", "effect": "allow"},
         {"action": "read", "resource": output + "/**", "effect": "allow"},
         {"action": "edit", "resource": output + "/**", "effect": "allow"},
+        {"action": "glob", "resource": output + "/**", "effect": "allow"},
+        {"action": "grep", "resource": output + "/**", "effect": "allow"},
+        {"action": "list", "resource": output + "/**", "effect": "allow"},
     ]
     return {
         "description": "Project worker",
