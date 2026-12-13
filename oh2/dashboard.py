@@ -341,6 +341,23 @@ def _stop_run(store: RunStore, run_id: str) -> None:
     store.save(run_id, doc)
 
 
+def _remove_run_work_dirs(store: RunStore, run_path: Path) -> None:
+    """Remove per-attempt work state that lives under the store work directory."""
+    try:
+        doc = json.loads((Path(run_path) / "results.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    work_root = (Path(store.root) / "work").resolve()
+    for task in doc.get("tasks", []) or []:
+        for attempt in task.get("attempts", []) or []:
+            raw = str((attempt or {}).get("workspace") or "")
+            if not raw:
+                continue
+            path = Path(raw).resolve()
+            if work_root in path.parents and path.name.startswith("agent-"):
+                shutil.rmtree(path, ignore_errors=True)
+
+
 def delete_run(store: RunStore, run_id: str, *, force: bool = False) -> dict:
     if not re.fullmatch(r"[A-Za-z0-9._-]+", run_id or ""):
         raise ValueError("invalid run id")
@@ -353,6 +370,7 @@ def delete_run(store: RunStore, run_id: str, *, force: bool = False) -> dict:
         if not force:
             raise RuntimeError("run is active: " + run_id)
         _stop_run(store, run_id)
+    _remove_run_work_dirs(store, path)
     shutil.rmtree(path)
     try:
         from . import db as db_layer
@@ -381,6 +399,7 @@ def delete_runs(store: RunStore, run_ids: list[str], *, force: bool = False) -> 
             _stop_run(store, run_id)
         allowed.append(path)
     for path in allowed:
+        _remove_run_work_dirs(store, path)
         shutil.rmtree(path)
         try:
             from . import db as db_layer
@@ -465,6 +484,7 @@ def delete_all(store: RunStore, *, force: bool = False) -> dict:
                 continue
             _stop_run(store, result.parent.name)
         removed.append(result.parent.name)
+        _remove_run_work_dirs(store, result.parent)
         shutil.rmtree(result.parent, ignore_errors=True)
         try:
             from . import db as db_layer

@@ -100,6 +100,32 @@ class DashboardTests(unittest.TestCase):
             full = export_run(store, "run-export", "full")
             self.assertEqual(full["overall"]["flags"], ["FLAG{demo}"])
 
+    def test_delete_run_removes_work_state_only_inside_store(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = RunStore(tmp)
+            task = Task(id="recon", title="Recon", objective="test", focus="surface", kind="recon")
+            store.create(run_id="run-del", spec={"domain": "test", "k": 0}, tasks=[task], target={"raw": "lab://x"})
+            work = Path(tmp) / "work" / "agent-test"
+            work.mkdir(parents=True)
+            outside = Path(tmp) / "elsewhere"
+            outside.mkdir()
+            doc = store.load("run-del")
+            doc["status"] = "complete"
+            doc["tasks"] = [
+                {
+                    "task_id": "recon",
+                    "attempts": [
+                        {"k": 0, "workspace": str(work)},
+                        {"k": 1, "workspace": str(outside)},
+                    ],
+                }
+            ]
+            store.save("run-del", doc)
+            dashboard.delete_run(store, "run-del")
+            self.assertFalse(work.exists())
+            self.assertTrue(outside.exists())
+            self.assertFalse((Path(tmp) / "run-del").exists())
+
     def test_standard_catalogs_are_not_constant(self) -> None:
         self.assertEqual(standards.standard_for_domain("web-api").id, "web2025")
         self.assertEqual(standards.standard_for_domain("ai-security").id, "llm2025")
