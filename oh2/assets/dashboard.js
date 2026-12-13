@@ -178,10 +178,28 @@ function trendChart(rows) {
   return out + "</svg>";
 }
 
+function topBarPath(x, y, w, h, radius) {
+  const height = Math.max(0, Number(h) || 0);
+  if (height <= 0 || w <= 0) return "";
+  const r = Math.max(0, Math.min(radius, w / 2, height));
+  const x2 = x + w;
+  const y2 = y + height;
+  if (r <= 0.1) {
+    return "M" + x.toFixed(1) + " " + y.toFixed(1) +
+      " h" + w.toFixed(1) + " v" + height.toFixed(1) + " h" + (-w).toFixed(1) + " Z";
+  }
+  return "M" + x.toFixed(1) + " " + y2.toFixed(1) +
+    " V" + (y + r).toFixed(1) +
+    " Q" + x.toFixed(1) + " " + y.toFixed(1) + " " + (x + r).toFixed(1) + " " + y.toFixed(1) +
+    " H" + (x2 - r).toFixed(1) +
+    " Q" + x2.toFixed(1) + " " + y.toFixed(1) + " " + x2.toFixed(1) + " " + (y + r).toFixed(1) +
+    " V" + y2.toFixed(1) + " Z";
+}
+
 function findingsChart(rows) {
   const data = (rows || []).filter(Boolean);
   if (!data.length) return emptyChart("No rounds recorded yet", true);
-  const W = chartWidth(520), H = 140, L = 34, R = 14, T = 18, B = 32;
+  const W = chartWidth(520), H = 150, L = 40, R = 22, T = 26, B = 34;
   const iw = W - L - R, ih = H - T - B;
   const freshOf = (r) => Number(r.new_findings != null ? r.new_findings : (r.new || 0));
   const refinedOf = (r) => Number(r.refined || 0);
@@ -189,27 +207,37 @@ function findingsChart(rows) {
   const yMax = top <= 4 ? 4 : Math.ceil(top / 2) * 2;
   const y = (v) => T + ih - (Math.max(0, Number(v) || 0) / yMax) * ih;
   const slot = iw / data.length;
-  const barW = Math.max(16, Math.min(88, slot * 0.64));
+  const barW = Math.max(12, Math.min(44, slot * 0.4));
+  const baseY = y(0);
   let out = '<svg class="compact-chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="New findings and harness refinements per k">' +
     "<title>New findings and harness refinements per k</title><desc>Stacked bars show findings first seen in each round and the harness refinements applied in that round.</desc>";
   [0, yMax / 2, yMax].forEach((tick) => {
     const yy = y(tick).toFixed(1);
     out += '<line class="gridline" x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '"/>';
-    out += '<text x="' + (L - 6) + '" y="' + (Number(yy) + 3.5).toFixed(1) + '" text-anchor="end">' + Math.round(tick) + "</text>";
+    out += '<text x="' + (L - 7) + '" y="' + (Number(yy) + 3.5).toFixed(1) + '" text-anchor="end">' + Math.round(tick) + "</text>";
   });
   out += '<line class="axis" x1="' + L + '" x2="' + (W - R) + '" y1="' + (T + ih) + '" y2="' + (T + ih) + '"/>';
   data.forEach((r, i) => {
     const cx = L + slot * (i + 0.5);
+    const x0 = cx - barW / 2;
     const fresh = freshOf(r), refined = refinedOf(r);
     const yFresh = y(fresh), yAll = y(fresh + refined);
-    out += '<rect class="bar-new" x="' + (cx - barW / 2).toFixed(1) + '" y="' + yFresh.toFixed(1) + '" width="' + barW.toFixed(1) +
-      '" height="' + Math.max(0, y(0) - yFresh).toFixed(1) + '">' +
-      "<title>k" + r.k + " new findings: " + fresh + "</title></rect>";
-    out += '<rect class="bar-refined" x="' + (cx - barW / 2).toFixed(1) + '" y="' + yAll.toFixed(1) + '" width="' + barW.toFixed(1) +
-      '" height="' + Math.max(0, yFresh - yAll).toFixed(1) + '">' +
-      "<title>k" + r.k + " harness refinements: " + refined + "</title></rect>";
+    if (refined > 0) {
+      out += '<path class="bar-refined" d="' + topBarPath(x0, yAll, barW, yFresh - yAll, 3.5) + '">' +
+        "<title>k" + r.k + " harness refinements: " + refined + "</title></path>";
+    }
+    if (fresh > 0) {
+      if (refined > 0) {
+        out += '<rect class="bar-new" x="' + x0.toFixed(1) + '" y="' + yFresh.toFixed(1) + '" width="' + barW.toFixed(1) +
+          '" height="' + Math.max(0, baseY - yFresh).toFixed(1) + '">' +
+          "<title>k" + r.k + " new findings: " + fresh + "</title></rect>";
+      } else {
+        out += '<path class="bar-new" d="' + topBarPath(x0, yFresh, barW, baseY - yFresh, 3.5) + '">' +
+          "<title>k" + r.k + " new findings: " + fresh + "</title></path>";
+      }
+    }
     if (fresh + refined > 0) {
-      out += '<text class="val" x="' + cx.toFixed(1) + '" y="' + (yAll - 5).toFixed(1) + '" text-anchor="middle">' + (fresh + refined) + "</text>";
+      out += '<text class="val" x="' + cx.toFixed(1) + '" y="' + (yAll - 7).toFixed(1) + '" text-anchor="middle">' + (fresh + refined) + "</text>";
     }
     out += '<text x="' + cx.toFixed(1) + '" y="' + (H - 10) + '" text-anchor="middle">k' + esc(r.k) + "</text>";
   });
@@ -454,7 +482,7 @@ function overviewHTML(run) {
       "</div>" +
       '<div class="card"><div class="card-head"><h2>Findings per k <span class="sub">new findings and harness refinements</span></h2></div>' +
         '<div class="chart">' + findingsChart(perK) + "</div>" +
-        (perK.length ? '<div class="legend"><span><i></i>new finding</span><span><i class="tint"></i>harness refinement</span></div>' : "") +
+        (perK.length ? '<div class="legend chart-bars"><span><i></i>new</span><span><i class="tint"></i>refined</span></div>' : "") +
       "</div>" +
     "</div>" +
     '<div class="triple">' +
