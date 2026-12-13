@@ -490,6 +490,12 @@ function renderHead() {
       '<span class="sep">|</span><span>k ' + esc(run.k) + "</span>" +
       '<span class="sep">|</span><span>' + esc(run.standard_name || "standard not set") + "</span>" +
       '<span class="sep">|</span><span>' + esc(stamp(run.created_at)) + "</span></p>" +
+      '<div class="run-admin">' +
+        (["running", "preparing", "ready", "queued", "resuming", "paused", "pausing", "stopping"].indexOf(String(run.status || "")) >= 0
+          ? '<button class="btn small danger" type="button" data-run-admin="stop" data-run-id="' + esc(run.id) + '">Stop run</button>'
+          : "") +
+        '<button class="btn small danger" type="button" data-run-admin="delete" data-run-id="' + esc(run.id) + '">Delete run</button>' +
+      "</div>" +
     "</div>" +
     '<div class="hero">' +
       '<div class="hero-label">Capability score</div>' +
@@ -1056,6 +1062,57 @@ function selectTab(tab) {
 }
 
 /* ---------- Events ---------- */
+
+async function postAdmin(path, payload) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(payload || {}),
+    credentials: "same-origin",
+    cache: "no-store"
+  });
+  let data = {};
+  try { data = await response.json(); } catch (err) { data = {}; }
+  if (!response.ok) throw new Error(data.error || ("HTTP " + response.status));
+  return data;
+}
+
+async function runAdminAction(action, runId) {
+  try {
+    if (action === "stop") {
+      if (!window.confirm("Stop this run?")) return;
+      await postAdmin("/api/control-run", {run_id: runId, action: "stop"});
+    } else if (action === "delete") {
+      if (!window.confirm("Delete this run and its files?")) return;
+      try {
+        await postAdmin("/api/delete-run", {run_id: runId});
+      } catch (err) {
+        if (String(err.message).indexOf("active") >= 0 && window.confirm("Run is active. Force delete it?")) {
+          await postAdmin("/api/delete-run", {run_id: runId, force: true});
+        } else {
+          throw err;
+        }
+      }
+    } else if (action === "stop-all") {
+      if (!window.confirm("Stop all active runs?")) return;
+      await postAdmin("/api/stop-all", {});
+    } else if (action === "delete-completed") {
+      if (!window.confirm("Delete all completed runs?")) return;
+      await postAdmin("/api/delete-run", {all_completed: true});
+    }
+    await refreshData();
+  } catch (err) {
+    window.alert("Action failed: " + err.message);
+  }
+}
+
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-run-admin]");
+  if (!button) return;
+  event.preventDefault();
+  event.stopPropagation();
+  runAdminAction(button.getAttribute("data-run-admin"), button.getAttribute("data-run-id") || "");
+});
 
 $("#runList").addEventListener("click", (event) => {
   const button = event.target.closest("[data-run]");

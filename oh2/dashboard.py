@@ -466,6 +466,13 @@ def delete_all(store: RunStore, *, force: bool = False) -> dict:
             _stop_run(store, result.parent.name)
         removed.append(result.parent.name)
         shutil.rmtree(result.parent, ignore_errors=True)
+        try:
+            from . import db as db_layer
+
+            if db_layer.enabled():
+                db_layer.Database().delete_run(result.parent.name)
+        except Exception:
+            pass
     render(store)
     return {"deleted": removed}
 

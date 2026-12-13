@@ -224,6 +224,11 @@ tbody tr:hover{background:var(--surface-2)}
 .toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 12px}
 .btn{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:7px;padding:7px 10px;font-size:10.5px;font-weight:650}
 .btn:hover{border-color:var(--accent-line);color:var(--accent)}
+.btn.small{padding:5px 8px;font-size:9.5px;border-radius:6px}
+.btn.danger{color:var(--bad);border-color:#efc4c0;background:var(--bad-soft)}
+.btn.danger:hover{color:#fff;border-color:var(--bad);background:var(--bad)}
+.run-admin{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
+.sidebar-actions{display:flex;gap:6px;flex-wrap:wrap;padding:8px 0 6px;border-top:1px solid var(--line);margin-top:8px}
 tr.is-selected td{background:var(--accent-soft)}
 tr.is-selected td:first-child{box-shadow:inset 2px 0 0 var(--accent)}
 tr.is-focus td{background:var(--accent-soft)}
