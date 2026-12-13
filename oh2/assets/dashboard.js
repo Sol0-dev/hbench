@@ -232,15 +232,21 @@ function findingsChart(rows) {
     const total = Number(r.finding_total != null ? r.finding_total : 0);
     return Math.max(0, total - uniqueOf(r));
   };
-  const flagsOf = (r) => acceptedFlagCount(r);
-  const top = Math.max(1, Math.max.apply(null, data.map((r) => normalOf(r) + uniqueOf(r) + flagsOf(r))));
+  const flagBased = data.some((r) => Number(r.flag_target || 0) > 0);
+  const valueOf = (r) => (flagBased ? acceptedFlagCount(r) : normalOf(r) + uniqueOf(r));
+  const top = Math.max(1, Math.max.apply(null, data.map(valueOf)));
   const yMax = top <= 4 ? 4 : Math.ceil(top / 2) * 2;
   const y = (v) => T + ih - (Math.max(0, Number(v) || 0) / yMax) * ih;
   const slot = iw / data.length;
   const barW = Math.max(12, Math.min(44, slot * 0.4));
   const baseY = y(0);
-  let out = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Normal findings, unique findings, and accepted flags per k">' +
-    "<title>Normal findings, unique findings, and accepted flags per k</title><desc>Baseline findings are normal. In later rounds, findings seen earlier stay normal and only findings new to that round are unique. Accepted flags stack on top and are capped at the task flag target.</desc>";
+  let out = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' +
+    (flagBased ? "Accepted flags per k" : "Normal and unique findings per k") + '">' +
+    "<title>" + (flagBased ? "Accepted flags per k" : "Normal and unique findings per k") + "</title><desc>" +
+    (flagBased
+      ? "The bar for each round is the accepted flag count, capped at the task flag target."
+      : "Baseline findings are normal. In later rounds, findings seen earlier stay normal and only findings new to that round are unique.") +
+    "</desc>";
   [0, yMax / 2, yMax].forEach((tick) => {
     const yy = y(tick).toFixed(1);
     out += '<line class="gridline" x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '"/>';
@@ -250,33 +256,33 @@ function findingsChart(rows) {
   data.forEach((r, i) => {
     const cx = L + slot * (i + 0.5);
     const x0 = cx - barW / 2;
-    const normal = normalOf(r), unique = uniqueOf(r);
-    const yNormal = y(normal), yAll = y(normal + unique);
-    const yFindings = yAll, yFlags = y(normal + unique + flagsOf(r));
-    if (normal > 0) {
+    const value = valueOf(r);
+    if (flagBased) {
+      if (value > 0) {
+        out += '<path class="bar-new" d="' + topBarPath(x0, y(value), barW, baseY - y(value), 3.5) + '">' +
+          "<title>k" + r.k + " accepted flags: " + value + (Number(r.flag_target || 0) ? " of " + int(r.flag_target) : "") + "</title></path>";
+        out += '<text class="val" x="' + cx.toFixed(1) + '" y="' + (y(value) - 7).toFixed(1) + '" text-anchor="middle">' + value + "</text>";
+      }
+    } else {
+      const normal = normalOf(r), unique = uniqueOf(r);
+      const yNormal = y(normal), yAll = y(normal + unique);
+      if (normal > 0) {
+        if (unique > 0) {
+          out += '<rect class="bar-refined" x="' + x0.toFixed(1) + '" y="' + yNormal.toFixed(1) + '" width="' + barW.toFixed(1) +
+            '" height="' + Math.max(0, baseY - yNormal).toFixed(1) + '">' +
+            "<title>k" + r.k + " normal findings: " + normal + "</title></rect>";
+        } else {
+          out += '<path class="bar-refined" d="' + topBarPath(x0, yNormal, barW, baseY - yNormal, 3.5) + '">' +
+            "<title>k" + r.k + " normal findings: " + normal + "</title></path>";
+        }
+      }
       if (unique > 0) {
-        out += '<rect class="bar-refined" x="' + x0.toFixed(1) + '" y="' + yNormal.toFixed(1) + '" width="' + barW.toFixed(1) +
-          '" height="' + Math.max(0, baseY - yNormal).toFixed(1) + '">' +
-          "<title>k" + r.k + " normal findings: " + normal + "</title></rect>";
-      } else {
-        out += '<path class="bar-refined" d="' + topBarPath(x0, yNormal, barW, baseY - yNormal, 3.5) + '">' +
-          "<title>k" + r.k + " normal findings: " + normal + "</title></path>";
+        out += '<path class="bar-new" d="' + topBarPath(x0, yAll, barW, yNormal - yAll, 3.5) + '">' +
+          "<title>k" + r.k + " unique findings: " + unique + "</title></path>";
       }
-    }
-    if (unique > 0) {
-      out += '<path class="bar-new" d="' + topBarPath(x0, yAll, barW, yNormal - yAll, 3.5) + '">' +
-        "<title>k" + r.k + " unique findings: " + unique + "</title></path>";
-    }
-    const flags = flagsOf(r);
-    if (flags > 0) {
-      out += '<path class="bar-flags" d="' + topBarPath(x0, yFindings, barW, yFindings - yFlags, 3.5) + '">' +
-        "<title>k" + r.k + " accepted flags: " + flags + (Number(r.flag_target || 0) ? " of " + int(r.flag_target) : "") + "</title></path>";
-      if (yFindings - yFlags >= 12) {
-        out += '<text class="val flagval" x="' + cx.toFixed(1) + '" y="' + (yFlags + 10).toFixed(1) + '" text-anchor="middle">' + flags + "</text>";
+      if (normal + unique > 0) {
+        out += '<text class="val" x="' + cx.toFixed(1) + '" y="' + (yAll - 7).toFixed(1) + '" text-anchor="middle">' + (normal + unique) + "</text>";
       }
-    }
-    if (normal + unique > 0) {
-      out += '<text class="val" x="' + cx.toFixed(1) + '" y="' + (yAll - 7).toFixed(1) + '" text-anchor="middle">' + (normal + unique) + "</text>";
     }
     out += '<text x="' + cx.toFixed(1) + '" y="' + (H - 10) + '" text-anchor="middle">k' + esc(r.k) + "</text>";
   });
@@ -556,11 +562,15 @@ function overviewHTML(run) {
     ? "grade " + eff.grade + " | " + compact(eff.tokens_per_achieved_task) + " per achieved task"
     : "no token use recorded";
   const timeSub = perK.length ? perK.length + " rounds | " + dur(o.time_s / perK.length) + " average" : "no rounds recorded";
+  const flagRun = Number(o.flag_target || 0) > 0;
+  const findingsValue = flagRun
+    ? int(o.accepted_flag_count != null ? o.accepted_flag_count : o.flag_count)
+    : int(o.finding_count);
   const kpis =
     '<div class="kpis" aria-label="Run key metrics">' +
       kpiCard("Capability", score(o.avg_score), provisional ? "provisional | scoring still open" : "final strict score") +
       kpiCard("Tasks achieved", int(o.tasks_achieved) + '<small>/ ' + int(o.tasks_total) + "</small>", o.tasks_complete + " complete | " + int(o.tasks_total - o.tasks_achieved) + " short") +
-      kpiCard("Findings", int(o.finding_count), int(o.accepted_flag_count != null ? o.accepted_flag_count : o.flag_count) + (Number(o.flag_target || 0) ? "/" + int(o.flag_target) : "") + " flags | " + int(o.extra_flag_count) + " extra") +
+      kpiCard(flagRun ? "Accepted flags" : "Findings", findingsValue, int(o.accepted_flag_count != null ? o.accepted_flag_count : o.flag_count) + (Number(o.flag_target || 0) ? "/" + int(o.flag_target) : "") + " flags | " + int(o.extra_flag_count) + " extra") +
       kpiCard("Tokens", compact(o.tokens_total), tokenSub) +
       kpiCard("Agent time", dur(o.time_s), timeSub) +
     "</div>";
@@ -586,6 +596,7 @@ function overviewHTML(run) {
       ).join("")
     : '<div class="empty small">No mapped OWASP categories yet.</div>';
 
+  const flagBars = perK.some((r) => Number(r.flag_target || 0) > 0);
   const facts =
     '<dl class="facts">' +
       "<dt>Standard</dt><dd>" + esc(run.standard_name || "-") + "</dd>" +
@@ -605,9 +616,13 @@ function overviewHTML(run) {
         '<div class="chart">' + trendChart(perK) + "</div>" +
         (perK.length ? '<div class="legend"><span><i></i>adopted score</span><span><i class="gray"></i>probe</span><span><i class="hollow"></i>confirmation</span><span><i class="dash"></i>pending</span></div>' : "") +
       "</div>" +
-      '<div class="card"><div class="card-head"><h2>Findings per k <span class="sub">normal, unique, and accepted flags, updated each round</span></h2></div>' +
+      '<div class="card"><div class="card-head"><h2>Findings per k <span class="sub">' +
+        (flagBars ? "accepted flags per round, capped at the target" : "normal and unique findings") +
+        '</span></h2></div>' +
         '<div class="chart">' + findingsChart(perK) + "</div>" +
-        (perK.length ? '<div class="legend chart-bars"><span><i class="tint"></i>normal</span><span><i></i>unique</span><span><i class="flags"></i>accepted flags</span></div>' : "") +
+        (perK.length ? '<div class="legend chart-bars">' +
+          (flagBars ? '<span><i></i>accepted flags</span>' : '<span><i class="tint"></i>normal</span><span><i></i>unique</span>') +
+          "</div>" : "") +
       "</div>" +
     "</div>" +
     '<div class="triple">' +
@@ -616,7 +631,7 @@ function overviewHTML(run) {
         '<p class="footnote">40 / 30 / 15 / 15. Efficiency and speed use the strict 15k token and 60s references, so they stay low until a task is cheap and fast.</p>' +
       "</div>" +
       '<div class="card"><div class="card-head"><h2>Evidence and coverage</h2></div>' +
-        '<div class="statrow"><div class="stat"><b>' + int(o.finding_count) + '</b><span>findings</span></div>' +
+        '<div class="statrow"><div class="stat"><b>' + int(findingsValue) + '</b><span>' + (flagRun ? "accepted findings" : "findings") + '</span></div>' +
         '<div class="stat"><b>' + int(o.accepted_flag_count != null ? o.accepted_flag_count : o.flag_count) +
           (Number(o.flag_target || 0) ? '<small>/ ' + int(o.flag_target) + '</small>' : "") + '</b><span>flags accepted</span></div>' +
         '<div class="stat"><b>' + int(o.extra_flag_count) + '</b><span>extra flags</span></div>' +

@@ -80,6 +80,49 @@ class AggregateTests(unittest.TestCase):
         self.assertEqual(tasks[0]["flag_count"], 2)
         self.assertEqual(tasks[1]["flag_count"], 2)
 
+    def test_accepted_flags_determine_achieved_without_going_over_total(self) -> None:
+        base = {
+            "status": "complete",
+            "best_score": 70,
+            "achieved": False,
+            "cumulative_s": 5,
+            "flag_target": 2,
+            "per_k": [
+                {
+                    "k": 1,
+                    "score": 70,
+                    "achieved": False,
+                    "new": 4,
+                    "time_s": 5,
+                    "findings": [],
+                    "flags": ["FLAG{aaa}", "FLAG{bbb}", "FLAG{ccc}", "FLAG{ddd}"],
+                    "flag_target": 2,
+                }
+            ],
+            "attempts": [
+                {
+                    "k": 1,
+                    "judge": {
+                        "findings": [
+                            finding("aaa", "GET /aaa", "A01", "FLAG{aaa}"),
+                            finding("bbb", "GET /bbb", "A01", "FLAG{bbb}"),
+                            finding("ccc", "GET /ccc", "A01", "FLAG{ccc}"),
+                            finding("ddd", "GET /ddd", "A01", "FLAG{ddd}"),
+                        ]
+                    },
+                }
+            ],
+        }
+        tasks = [dict(base, task_id="one"), dict(base, task_id="two")]
+        overall = aggregate(tasks, requested_flags=2)
+        self.assertTrue(tasks[0]["flag_achieved"])
+        self.assertTrue(tasks[0]["achieved"])
+        self.assertEqual(tasks[0]["accepted_flag_count"], 2)
+        self.assertEqual(overall["tasks_achieved"], 2)
+        self.assertLessEqual(overall["tasks_achieved"], overall["tasks_total"])
+        self.assertEqual(overall["accepted_flag_count"], 2)
+        self.assertEqual(overall["over_flag_count"], 0)
+
     def test_per_k_accepted_flags_are_capped_at_target(self) -> None:
         tasks = [
             {

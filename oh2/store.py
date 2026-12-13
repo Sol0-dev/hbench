@@ -673,6 +673,16 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
             round(task_tokens / task_flag_count, 1) if task_flag_count else 0
         )
 
+    for task in done:
+        target = int(task.get("flag_target") or 0)
+        if target <= 0:
+            continue
+        accepted = int(task.get("accepted_flag_count") or 0)
+        task["flag_achieved"] = accepted >= target
+        if task["flag_achieved"]:
+            task["achieved"] = True
+    achieved = min(len(done), sum(1 for t in done if t.get("achieved")))
+
     scorecards = []
     for task in tasks:
         card = task_scorecard(task)
