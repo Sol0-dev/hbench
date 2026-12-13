@@ -75,6 +75,7 @@ class SourceInfo:
     scope: str = "none"
     project_root: str = ""
     copied: list[str] = field(default_factory=list)
+    refs: list[str] = field(default_factory=list)
     skills: list[str] = field(default_factory=list)
     agents: list[str] = field(default_factory=list)
     plugins: list[str] = field(default_factory=list)
@@ -87,6 +88,7 @@ class SourceInfo:
             "scope": self.scope,
             "project_root": self.project_root,
             "copied": self.copied,
+            "refs": self.refs,
             "skills": self.skills,
             "agents": self.agents,
             "plugins": self.plugins,
@@ -105,6 +107,41 @@ def _ignore(_dir: str, names: list[str]) -> set[str]:
         if name.startswith(".env.") or name.endswith(IGNORED_SUFFIXES):
             ignored.add(name)
     return ignored
+
+
+def _link(src: Path, dst: Path, info: SourceInfo, root: Path) -> None:
+    if not src.exists():
+        return
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.is_symlink() or dst.exists():
+        try:
+            dst.unlink()
+        except OSError:
+            shutil.rmtree(dst, ignore_errors=True)
+    try:
+        dst.symlink_to(src, target_is_directory=src.is_dir())
+        info.copied.append(str(dst.relative_to(root)))
+        info.refs.append(str(src.resolve()))
+    except OSError:
+        _copy(src, dst, info.copied, root)
+
+
+def _link_opencode(src: Path, dst: Path, info: SourceInfo, root: Path) -> None:
+    if not src.is_dir():
+        return
+    dst.mkdir(parents=True, exist_ok=True)
+    for name in ("skill", "skills", "plugin", "plugins", "command", "commands", "tool", "tools"):
+        _link(src / name, dst / name, info, root)
+    agents = dst / "agents"
+    agents.mkdir(parents=True, exist_ok=True)
+    for name in ("agent", "agents"):
+        source = src / name
+        if not source.is_dir():
+            continue
+        info.refs.append(str(source.resolve()))
+        for item in source.iterdir():
+            if item.is_file() and not item.is_symlink():
+                _link(item, agents / item.name, info, root)
 
 
 def _copy(src: Path, dst: Path, copied: list[str], root: Path) -> None:
@@ -224,7 +261,10 @@ def install(workspace: Path, project_root: Path | None, scope: str = "project") 
 
     if scope in ("project", "both"):
         for name in PROJECT_DIRS:
-            _copy(root / name, workspace / name, info.copied, workspace)
+            if name == ".opencode":
+                _link_opencode(root / name, workspace / name, info, workspace)
+            else:
+                _link(root / name, workspace / name, info, workspace)
         # Keep the original AGENTS text available to the solver as reference.
         agents = _read_text(root / "AGENTS.md")
         if agents.strip():
@@ -242,7 +282,7 @@ def install(workspace: Path, project_root: Path | None, scope: str = "project") 
         global_root = config.CONFIG_HOME / "opencode"
         target = workspace / ".config" / "opencode"
         for name in GLOBAL_DIRS:
-            _copy(global_root / name, target / name, info.copied, workspace)
+            _link(global_root / name, target / name, info, workspace)
         global_agents = _read_text(global_root / "AGENTS.md")
         if global_agents.strip():
             history = workspace / "history"

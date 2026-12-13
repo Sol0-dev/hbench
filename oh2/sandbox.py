@@ -23,7 +23,14 @@ def _norm(path: str | Path) -> str:
     return str(Path(path).expanduser().resolve())
 
 
-def build_policy(workspace: Path, target: str, target_kind: str, *, allow_network: bool = False) -> dict:
+def build_policy(
+    workspace: Path,
+    target: str,
+    target_kind: str,
+    *,
+    allow_network: bool = False,
+    extra_readonly: list[str] | None = None,
+) -> dict:
     workspace = Path(workspace).resolve()
     allowed: list[str] = [_norm(workspace)]
     target_path = ""
@@ -49,6 +56,13 @@ def build_policy(workspace: Path, target: str, target_kind: str, *, allow_networ
         from urllib.parse import urlparse
 
         target_host = urlparse(target).hostname or ""
+    for extra in extra_readonly or []:
+        candidate = Path(extra).expanduser()
+        if not candidate.exists():
+            continue
+        normalized = _norm(candidate)
+        if normalized and normalized not in allowed:
+            allowed.append(normalized)
 
     permissions: list[dict] = [
         {"action": "*", "resource": "*", "effect": "allow"},
@@ -79,6 +93,14 @@ def build_policy(workspace: Path, target: str, target_kind: str, *, allow_networ
         permissions.append({"action": "edit", "resource": target_path, "effect": "deny"})
         permissions.append({"action": "edit", "resource": f"{target_path}/*", "effect": "deny"})
         permissions.append({"action": "edit", "resource": f"{target_path}/**", "effect": "deny"})
+    for extra in extra_readonly or []:
+        candidate = Path(extra).expanduser()
+        if not candidate.exists():
+            continue
+        normalized = _norm(candidate)
+        permissions.append({"action": "edit", "resource": normalized, "effect": "deny"})
+        permissions.append({"action": "edit", "resource": f"{normalized}/*", "effect": "deny"})
+        permissions.append({"action": "edit", "resource": f"{normalized}/**", "effect": "deny"})
 
     # Disable other MCP servers by name without copying their secrets into the
     # workspace. The hbench MCP is left connected so the workspace config does
@@ -157,8 +179,21 @@ def _wrapper(workspace: Path, allowed_paths: list[str]) -> Path | None:
     return script
 
 
-def write_policy(workspace: Path, target: str, target_kind: str, *, allow_network: bool = False) -> dict:
-    policy = build_policy(workspace, target, target_kind, allow_network=allow_network)
+def write_policy(
+    workspace: Path,
+    target: str,
+    target_kind: str,
+    *,
+    allow_network: bool = False,
+    extra_readonly: list[str] | None = None,
+) -> dict:
+    policy = build_policy(
+        workspace,
+        target,
+        target_kind,
+        allow_network=allow_network,
+        extra_readonly=extra_readonly,
+    )
     workspace = Path(workspace)
     wrapper = _wrapper(workspace, policy["allowed_paths"])
     if wrapper is not None:

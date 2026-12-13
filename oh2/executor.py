@@ -101,11 +101,14 @@ class AttemptRequest:
     project_root: Path | None = None
     harness_scope: str = "project"
     on_event: object | None = None
+    extra_readonly: list[str] = field(default_factory=list)
 
 
 def _write_solver_agent(workspace: Path, allow_network: bool = False) -> Path:
     path = workspace / ".opencode" / "agents" / "worker.md"
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        path.unlink()
     body = """---
 description: Project worker
 mode: primary
@@ -166,6 +169,7 @@ def run_attempt(req: AttemptRequest) -> AttemptOutput:
     req.workspace.mkdir(parents=True, exist_ok=True)
     (req.workspace / "artifacts" / "raw").mkdir(parents=True, exist_ok=True)
     source_info = harness_source.install(req.workspace, req.project_root, req.harness_scope)
+    req.extra_readonly = list(source_info.refs)
     allow_network = req.harness_scope != "none"
     if source_info.scope != "none":
         source_history = req.workspace / "history"
@@ -177,7 +181,13 @@ def run_attempt(req: AttemptRequest) -> AttemptOutput:
     _write_solver_agent(req.workspace, allow_network=allow_network)
     if req.engine == "opencode":
         req.agent = "worker"
-    policy = sandbox.write_policy(req.workspace, req.target, req.target_kind, allow_network=allow_network)
+    policy = sandbox.write_policy(
+        req.workspace,
+        req.target,
+        req.target_kind,
+        allow_network=allow_network,
+        extra_readonly=source_info.refs,
+    )
     if req.harness_scope != "none":
         merged_config = harness_source.merge_config(req.workspace, req.project_root, req.harness_scope)
         policy["document"] = merged_config.get("document", policy.get("document", {}))
@@ -252,7 +262,12 @@ def _env(req: AttemptRequest) -> dict[str, str]:
         config_home.mkdir(parents=True, exist_ok=True)
         env["XDG_CONFIG_HOME"] = str(config_home)
     try:
-        policy = sandbox.build_policy(req.workspace, req.target, req.target_kind)
+        policy = sandbox.build_policy(
+            req.workspace,
+            req.target,
+            req.target_kind,
+            extra_readonly=req.extra_readonly,
+        )
         env.update(sandbox.env_policy(policy))
     except Exception:
         pass
