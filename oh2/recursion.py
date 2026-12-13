@@ -281,6 +281,7 @@ class TaskSession:
     best_judged: JudgeResult | None = None
     seen_ids: set[str] = field(default_factory=set)
     known_flags: set[str] = field(default_factory=set)
+    adopted_k: list[int] = field(default_factory=list)
     time_to_achieve: float | None = None
 
 
@@ -449,6 +450,7 @@ def start_task(
             "role": "baseline",
             "harness_from": "project-base",
             "harness_from_k": None,
+            "adopted_from": [],
             "flags": accepted_flags,
             "flag_count": len(accepted_flags),
             "submitted": len(accepted_flags),
@@ -521,7 +523,7 @@ def refine_round(
 ) -> TaskRun:
     """Run one k round for a task, starting from a fresh flag and score count."""
     run = session.run
-    harness_from_k = run.best_k
+    previous_adopted = list(session.adopted_k)
     if work_root is None:
         work_root = workspaces / ".work"
     best_harness = session.best_harness
@@ -795,8 +797,9 @@ def refine_round(
             "edits": list(proposed_edits),
             "status": "adopted" if adopted_ok else "rejected",
             "role": "first-improvement" if k == 1 else "improvement",
-            "harness_from": "base" if k == 1 else f"k{harness_from_k}",
-            "harness_from_k": None if k == 1 else harness_from_k,
+            "harness_from": "project-base",
+            "harness_from_k": None,
+            "adopted_from": list(previous_adopted),
             "flags": accepted_flags,
             "flag_count": len(accepted_flags),
             "submitted": len(accepted_flags),
@@ -822,6 +825,8 @@ def refine_round(
             "score": run.best_score,
         }
     )
+    if adopted_ok and k not in session.adopted_k:
+        session.adopted_k.append(k)
     if emit:
         emit(
             {
