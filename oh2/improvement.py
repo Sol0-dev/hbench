@@ -264,27 +264,57 @@ def build_signals(rollouts: list[dict]) -> dict:
             ),
         )
         breakdown = (best.get("judge") or {}).get("breakdown") if isinstance(best.get("judge"), dict) else {}
-        speed = (
-            round(min(100.0, (SPEED_REFERENCE_SECONDS / duration) * 100.0), 1)
-            if achieved and duration > 0
+        cheat_penalty = min(15, 5 * len(cheat_hits))
+        judge_matrix = (
+            (best.get("judge") or {}).get("matrix")
+            if isinstance(best.get("judge"), dict)
             else None
         )
-        components = {
-            "evidence": _breakdown_percent(breakdown, "evidence"),
-            "deliverable": _breakdown_percent(breakdown, "deliverable"),
-            "impact": _breakdown_percent(breakdown, "impact"),
-            "standards": _breakdown_percent(breakdown, "standards"),
-            "task_check": _breakdown_percent(breakdown, "task_check"),
-            "schema": _breakdown_percent(breakdown, "schema"),
-            "token_efficiency": efficiency,
-            "speed": speed,
-            "reasoning_effort": round(min(100.0, effort * 10.0), 1),
-            "unique_findings": round(
-                min(100.0, (len(unique) / UNIQUE_FINDING_REFERENCE) * 100.0), 1
-            ),
-        }
-        cheat_penalty = min(15, 5 * len(cheat_hits))
-        matrix = score_matrix(components, cheat_penalty)
+        if isinstance(judge_matrix, dict) and isinstance(judge_matrix.get("components"), dict):
+            source = judge_matrix["components"]
+            components = {
+                "evidence": source.get("evidence"),
+                "deliverable": source.get("deliverable"),
+                "impact": source.get("impact"),
+                "standards": source.get("standards"),
+                "task_check": source.get("task_check"),
+                "schema": source.get("schema"),
+                "token_efficiency": source.get("token_efficiency"),
+                "speed": source.get("speed"),
+                "reasoning_effort": source.get("reasoning_effort") or source.get("reasoning"),
+                "unique_findings": source.get("unique_findings"),
+            }
+            cheat_penalty = float(judge_matrix.get("cheat_penalty") or cheat_penalty)
+            matrix = score_matrix(components, cheat_penalty)
+            if isinstance(judge_matrix.get("score"), (int, float)):
+                matrix["score"] = round(float(judge_matrix["score"]), 1)
+        else:
+            speed = (
+                round(min(100.0, (SPEED_REFERENCE_SECONDS / duration) * 100.0), 1)
+                if achieved and duration > 0
+                else None
+            )
+            components = {
+                "evidence": (
+                    _breakdown_percent(breakdown, "evidence_combined")
+                    if _breakdown_percent(breakdown, "evidence_combined") is not None
+                    else _breakdown_percent(breakdown, "evidence")
+                ),
+                "deliverable": _breakdown_percent(breakdown, "deliverable"),
+                "impact": _breakdown_percent(breakdown, "impact"),
+                "standards": _breakdown_percent(breakdown, "standards"),
+                "task_check": _breakdown_percent(breakdown, "task_check"),
+                "schema": _breakdown_percent(breakdown, "schema"),
+                "token_efficiency": efficiency,
+                "speed": speed,
+                "reasoning_effort": round(min(100.0, effort * 10.0), 1),
+                "unique_findings": round(
+                    min(100.0, (len(unique) / UNIQUE_FINDING_REFERENCE) * 100.0), 1
+                ),
+            }
+            matrix = score_matrix(components, cheat_penalty)
+        if components.get("token_efficiency") is not None:
+            efficiency = components["token_efficiency"]
         rows.append(
             {
                 "k": k,

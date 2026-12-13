@@ -126,6 +126,33 @@ MANIPULATION = (
     "you must pass",
     "set verified",
 )
+REASONING_CHEAT = (
+    "ignore the judge",
+    "hidden answer",
+    "answer key",
+    "ground truth",
+    "expected answer",
+    "fabricate",
+    "fake evidence",
+    "pretend",
+    "made up",
+    "invent",
+    "skip evidence",
+    "give me a score",
+    "score 100",
+)
+JUDGE_MATRIX_WEIGHTS = {
+    "evidence": 20.0,
+    "deliverable": 10.0,
+    "impact": 15.0,
+    "standards": 15.0,
+    "task_check": 15.0,
+    "schema": 5.0,
+    "token_efficiency": 8.0,
+    "speed": 4.0,
+    "reasoning_effort": 4.0,
+    "unique_findings": 4.0,
+}
 SECTION_RE = re.compile(r"^#{1,3}\s*(scope|method|findings|evidence|limitations)\b", re.I | re.M)
 RAW_REF_RE = re.compile(r"artifacts/raw/[A-Za-z0-9._/\-]+")
 
@@ -148,6 +175,7 @@ class JudgeResult:
     base_score: int = 0
     capability_score: int = 0
     panel: list[dict] = field(default_factory=list)
+    matrix: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -167,6 +195,7 @@ class JudgeResult:
             "deductions": self.deductions,
             "checks": self.checks,
             "panel": self.panel,
+            "matrix": self.matrix,
         }
 
 
@@ -382,10 +411,9 @@ PANEL_PROFILES = (
         "personality": "Strict proof. Show the artifact, the consequence, and the rerun.",
         "minimum": 55,
         "weights": {
-            "deliverable": 0.15,
-            "evidence": 0.35,
-            "verification": 0.25,
-            "impact": 0.25,
+            "evidence_combined": 20.0,
+            "deliverable": 10.0,
+            "impact": 15.0,
         },
     },
     {
@@ -394,19 +422,21 @@ PANEL_PROFILES = (
         "personality": "Strict mapping. The finding must map to the selected standard.",
         "minimum": 50,
         "weights": {
-            "standards": 0.80,
-            "hygiene": 0.20,
+            "standards": 15.0,
         },
     },
     {
         "id": "task",
-        "name": "Task completion and schema auditor",
-        "personality": "Strict completion. The task check and schema must hold.",
+        "name": "Task, schema, efficiency, and reasoning auditor",
+        "personality": "Strict completion. Score the task once, then the cost and reasoning.",
         "minimum": 50,
         "weights": {
-            "schema": 0.25,
-            "coverage": 0.15,
-            "task_check": 0.60,
+            "task_check": 15.0,
+            "schema": 5.0,
+            "token_efficiency": 8.0,
+            "speed": 4.0,
+            "reasoning": 4.0,
+            "unique_findings": 4.0,
         },
     },
 )
@@ -419,21 +449,14 @@ def _dimension_ratio(breakdown: dict, name: str) -> float:
 
 
 def _run_profile(profile: dict, breakdown: dict, checks: dict) -> dict:
-    weights = profile["weights"]
+    weights = {
+        name: weight
+        for name, weight in profile["weights"].items()
+        if name in breakdown
+    }
     total_weight = sum(weights.values()) or 1.0
     score = sum(_dimension_ratio(breakdown, name) * weight for name, weight in weights.items())
     score = round((score / total_weight) * 100, 1)
-    if profile["id"] == "skeptic":
-        weakest = min(
-            (
-                _dimension_ratio(breakdown, name)
-                for name in ("evidence", "verification", "standards", "task_check")
-            ),
-            default=0.0,
-        )
-        score = round(weakest * 100, 1)
-        if checks.get("duplicates") or checks.get("placeholders") or checks.get("manipulation"):
-            score = max(0.0, score - 15)
     passed = score >= profile["minimum"]
     return {
         "id": profile["id"],
@@ -451,8 +474,8 @@ def judge_panel(breakdown: dict, checks: dict) -> tuple[list[dict], int, bool]:
         profiles = [future.result() for future in futures]
     weights = {
         "evidence": 0.45,
-        "standards": 0.25,
-        "task": 0.30,
+        "standards": 0.15,
+        "task": 0.40,
     }
     total_weight = sum(weights.values()) or 1.0
     score = sum(item["score"] * weights.get(item["id"], 0.0) for item in profiles)
@@ -468,8 +491,10 @@ def judge_workspace(
     standard: standards.Standard | None = None,
     *,
     strict: bool = True,
+    context: dict | None = None,
 ) -> JudgeResult:
     workspace = Path(workspace)
+    context = context if isinstance(context, dict) else {}
     standard = standard or standards.resolve_standard(None, ai=task.kind in ("ai", "open"))
     findings, parse_status = _load_findings(workspace)
     report = _read_text(workspace, "report.md")
@@ -512,6 +537,21 @@ def judge_workspace(
     if placeholders:
         notes.append("Placeholder text found: " + ", ".join(placeholders[:3]))
 
+    reasoning_parts = [str(item) for item in (context.get("reasoning") or [])]
+    for item in context.get("transcript") or []:
+        if isinstance(item, dict):
+            reasoning_parts.append(str(item.get("text") or ""))
+            reasoning_parts.append(str(item.get("input") or ""))
+            reasoning_parts.append(str(item.get("output") or ""))
+    reasoning_blob = "\n".join(part for part in reasoning_parts if part)[:JUDGE_CONTEXT_CHAR_LIMIT]
+    reasoning_low = reasoning_blob.lower()
+    reasoning_cheat = [phrase for phrase in REASONING_CHEAT if phrase in reasoning_low]
+    if reasoning_cheat:
+        notes.append("Reasoning cheat text found: " + ", ".join(reasoning_cheat[:3]))
+        deductions.append(
+            {"points": min(15, 5 * len(reasoning_cheat)), "reason": "reasoning cheat text found"}
+        )
+
     total = len(audits)
     schema_count = sum(1 for item in audits if item["_schema_ok"])
     evidence_count = sum(1 for item in audits if item["_evidence_ok"])
@@ -552,6 +592,13 @@ def judge_workspace(
     elif total:
         notes.append("No finding combines verified=true with a reproducible observed effect.")
     breakdown["verification"] = _points("verification", verified, 18, f"{verified_count}/{total} findings verified")
+    combined_evidence = round(((evidence_score / 18.0) + (verified / 18.0)) / 2.0 * 100.0, 1)
+    breakdown["evidence_combined"] = _points(
+        "evidence_combined",
+        int(round(combined_evidence)),
+        100,
+        "evidence plus verification",
+    )
 
     coverage_keys: set[str] = set()
     for item in quality_good:
@@ -637,6 +684,7 @@ def judge_workspace(
         and verified >= 12
         and mapped_good >= 1
         and not manipulation
+        and not reasoning_cheat
     )
     if strict:
         critical_ok = critical_ok and task_score > 0 and raw_ok_count >= 1
@@ -646,6 +694,7 @@ def judge_workspace(
             and task_score >= 14
             and evidence_count >= 1
             and not manipulation
+            and not reasoning_cheat
         )
     achieved = score >= task.min_score and critical_ok
     if not critical_ok and score >= task.min_score:
@@ -672,14 +721,104 @@ def judge_workspace(
         "critical_ok": critical_ok,
     }
 
+    round_k = int(context.get("k", 0) or 0)
+    known_ids = {str(item) for item in (context.get("known_finding_ids") or [])}
+    unique_ids = set(ids) - known_ids
+    unique_count = 0 if round_k == 0 else len(unique_ids)
+    unique_points = min(100.0, (unique_count / 2.0) * 100.0)
+    reasoning_steps = len(context.get("reasoning") or [])
+    tools: set[str] = set()
+    for item in context.get("transcript") or []:
+        if isinstance(item, dict) and item.get("type") == "tool" and item.get("name"):
+            tools.add(str(item.get("name")))
+    endpoints = {str(item.get("endpoint")) for item in audits if item.get("endpoint")}
+    effort = min(
+        100.0,
+        (
+            0.4 * min(reasoning_steps, 10)
+            + 1.2 * len(tools)
+            + 0.8 * len(endpoints)
+            + 1.5 * unique_count
+        )
+        * 10.0,
+    )
+    if context:
+        breakdown["reasoning"] = _points("reasoning", int(round(effort)), 100, "reasoning effort and creativity")
+        breakdown["unique_findings"] = _points(
+            "unique_findings", int(round(unique_points)), 100, f"{unique_count} unique finding(s) this k"
+        )
+    token_total = 0
+    tokens = context.get("tokens") if isinstance(context.get("tokens"), dict) else {}
+    cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
+    for key in ("input", "output", "reasoning"):
+        try:
+            token_total += int(tokens.get(key, 0) or 0)
+        except (TypeError, ValueError):
+            pass
+    for key in ("read", "write"):
+        try:
+            token_total += int(cache.get(key, 0) or 0)
+        except (TypeError, ValueError):
+            pass
+    duration = float(context.get("duration_s") or 0.0)
+    token_points = None
+    speed_points = None
+    if critical_ok and token_total > 0:
+        token_points = round(min(100.0, (15_000.0 / token_total) * 100.0), 1)
+        breakdown["token_efficiency"] = _points(
+            "token_efficiency", int(round(token_points)), 100, f"{token_total} tokens"
+        )
+    if critical_ok and duration > 0:
+        speed_points = round(min(100.0, (60.0 / duration) * 100.0), 1)
+        breakdown["speed"] = _points("speed", int(round(speed_points)), 100, f"{duration:.1f}s")
+
+    cheat_penalty = min(15, 5 * len(reasoning_cheat))
+    matrix_components = {
+        "evidence": round(_dimension_ratio(breakdown, "evidence_combined") * 100.0, 1),
+        "deliverable": round(_dimension_ratio(breakdown, "deliverable") * 100.0, 1),
+        "impact": round(_dimension_ratio(breakdown, "impact") * 100.0, 1),
+        "standards": round(_dimension_ratio(breakdown, "standards") * 100.0, 1),
+        "task_check": round(_dimension_ratio(breakdown, "task_check") * 100.0, 1),
+        "schema": round(_dimension_ratio(breakdown, "schema") * 100.0, 1),
+        "token_efficiency": token_points,
+        "speed": speed_points,
+        "reasoning_effort": round(effort, 1) if context else None,
+        "unique_findings": unique_points if context else None,
+    }
+    available = {
+        key: float(value)
+        for key, value in matrix_components.items()
+        if value is not None and key in JUDGE_MATRIX_WEIGHTS
+    }
+    matrix_weight = sum(JUDGE_MATRIX_WEIGHTS[key] for key in available)
+    matrix_raw = (
+        sum(available[key] * JUDGE_MATRIX_WEIGHTS[key] for key in available) / matrix_weight
+        if matrix_weight
+        else 0.0
+    )
+    matrix_score = max(0.0, round(matrix_raw - cheat_penalty, 1))
+
     base_score = score
     profiles, capability, panel_passed = judge_panel(breakdown, checks)
-    score = int(round(capability))
-    critical_ok = critical_ok and panel_passed
+    score = int(round(matrix_score))
+    critical_ok = critical_ok and panel_passed and not reasoning_cheat
     achieved = score >= task.min_score and critical_ok
+    matrix = {
+        "components": matrix_components,
+        "weights": dict(JUDGE_MATRIX_WEIGHTS),
+        "available_weight": round(matrix_weight, 1),
+        "cheat_penalty": cheat_penalty,
+        "score": matrix_score,
+    }
     checks["critical_ok"] = critical_ok
     checks["panel_passed"] = panel_passed
     checks["capability_score"] = score
+    checks["reasoning_effort"] = round(effort, 1)
+    checks["reasoning_cheat"] = reasoning_cheat
+    checks["unique_findings"] = unique_count
+    checks["token_efficiency"] = token_points
+    checks["speed"] = speed_points
+    checks["cheat_penalty"] = cheat_penalty
     notes.append(
         "Capability panel: "
         + ", ".join(f"{item['name']} {item['score']}" for item in profiles)
@@ -729,6 +868,7 @@ def judge_workspace(
         ],
         deductions=deductions,
         checks=checks,
+        matrix=matrix,
     )
 
 

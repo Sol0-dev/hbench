@@ -166,6 +166,7 @@ def _execute(
     emit: Callable[[dict], None] | None = None,
     project_root: Path | None = None,
     harness_scope: str = "project",
+    known_finding_ids: set[str] | None = None,
 ) -> tuple[AttemptRecord, JudgeResult, H.Harness, float]:
     standard_hint = (
         f"{standard.name}. Use category codes {', '.join(c.code for c in standard.categories)} "
@@ -214,8 +215,21 @@ def _execute(
         emit({"type": "attempt_start", "task": task.id, "k": k, "candidate": candidate, "harness": harness.id})
     started = time.monotonic()
     output: AttemptOutput = run_attempt(req)
-    judged = judge_workspace(workspace, task, target, standard)
     duration = output.duration_s or (time.monotonic() - started)
+    judged = judge_workspace(
+        workspace,
+        task,
+        target,
+        standard,
+        context={
+            "k": k,
+            "tokens": output.tokens or {},
+            "duration_s": duration,
+            "reasoning": output.reasoning or [],
+            "transcript": output.transcript or [],
+            "known_finding_ids": sorted(known_finding_ids or []),
+        },
+    )
     record = AttemptRecord(
         k=k,
         candidate=candidate,
@@ -437,6 +451,7 @@ def start_task(
         emit=emit,
         project_root=project_root,
         harness_scope=harness_scope,
+        known_finding_ids=set(),
     )
     run.attempts.append(record)
     run.cumulative_s += duration
@@ -696,6 +711,7 @@ def refine_round(
             emit=emit,
             project_root=project_root,
             harness_scope=harness_scope,
+            known_finding_ids=set(seen_ids),
         )
         round_attempts.append(result)
         return result
