@@ -1750,6 +1750,25 @@ def build_parser() -> argparse.ArgumentParser:
     mcp.add_argument("action", nargs="?", choices=("install", "uninstall", "status"), default="status")
     mcp.add_argument("--config", help="OpenCode config path, defaults to the global opencode.json")
 
+    db = sub.add_parser("db", help="MySQL mirror, sync, and CRUD")
+    db.add_argument(
+        "action",
+        choices=(
+            "init", "sync", "stats", "url", "runs", "show", "list", "get",
+            "put", "export", "insert", "update", "delete", "delete-run",
+        ),
+    )
+    db.add_argument("target", nargs="?", help="run id, table name, or collection")
+    db.add_argument("value", nargs="?", help="row id or JSON file")
+    db.add_argument("extra", nargs="?", help="JSON file for update")
+    db.add_argument("--run", help="filter list results by run id")
+    db.add_argument("--collection", help="limit show to one table")
+    db.add_argument("--limit", type=int, default=200)
+    db.add_argument("--url", help="MySQL DSN override")
+    db.add_argument("--all", action="store_true", help="sync every run")
+    db.add_argument("--no-artifacts", action="store_true", help="skip artifact contents")
+    db.add_argument("--runs-dir")
+
     scan = sub.add_parser("scan", help="show the first pass project discovery")
     scan.add_argument("path", nargs="?", help="project path, defaults to the current directory")
     scan.add_argument("--json", action="store_true")
@@ -1757,6 +1776,172 @@ def build_parser() -> argparse.ArgumentParser:
     inst = sub.add_parser("install", help="install the /hbench command and launcher")
     inst.add_argument("--force", action="store_true")
     return parser
+
+
+def cmd_db(args) -> int:
+    """MySQL mirror and row level CRUD."""
+    from . import db as db_layer
+
+    try:
+        database = db_layer.Database(args.url)
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    action = args.action
+    if action == "url":
+        print(database.redacted_url())
+        return 0
+    if action == "init":
+        database.init()
+        print(f"database ready: {database.redacted_url()}")
+        print(json.dumps(database.stats(), indent=2))
+        return 0
+    if action == "stats":
+        print(json.dumps(database.stats(), indent=2))
+        return 0
+    if action == "runs":
+        rows = database.list_runs(args.limit)
+        keep = (
+            "run_id", "status", "domain", "target", "model", "engine", "k",
+            "score", "capability_score", "scorecard_total", "goal_score",
+            "efficiency_score", "speed_score", "efficiency_grade",
+            "tokens_per_achieved_task", "cost_total", "flag_count",
+            "finding_count", "task_count", "tokens_total", "created_at",
+            "finished_at",
+        )
+        print(json.dumps([{key: row.get(key) for key in keep} for row in rows], indent=2))
+        return 0
+    if action == "sync":
+        store = RunStore(args.runs_dir or config.DEFAULT_RUNS_DIR, create=False, mirror=False)
+        database.init()
+        if args.all or not args.target:
+            run_ids = [path.parent.name for path in sorted(store.root.glob("*/results.json"))]
+        else:
+            run_ids = [args.target]
+        if not run_ids:
+            print("no runs to sync")
+            return 0
+        totals: dict[str, int] = {}
+        for run_id in run_ids:
+            result = database.sync_store_run(
+                store, run_id, include_artifacts=not args.no_artifacts
+            )
+            for key, value in result.items():
+                if isinstance(value, int):
+                    totals[key] = totals.get(key, 0) + value
+            print(f"synced {run_id}: {json.dumps(result)}")
+        print(f"synced {len(run_ids)} run(s): {json.dumps(totals)}")
+        return 0
+    if action == "show":
+        if not args.target:
+            print("error: show needs a run id", file=sys.stderr)
+            return 1
+        if args.collection:
+            rows = database.list_rows(args.collection, run_id=args.target, limit=args.limit)
+            print(json.dumps(rows, indent=2))
+        else:
+            doc = database.load_run(args.target)
+            if doc is None:
+                print(f"run not found: {args.target}", file=sys.stderr)
+                return 1
+            print(json.dumps(doc, indent=2))
+        return 0
+    if action == "list":
+        if not args.target:
+            print("error: list needs a table name", file=sys.stderr)
+            return 1
+        rows = database.list_rows(args.target, run_id=args.run, limit=args.limit)
+        print(json.dumps(rows, indent=2))
+        return 0
+    if action == "get":
+        if not args.target or not args.value:
+            print("error: get needs a table name and a row id", file=sys.stderr)
+            return 1
+        row = database.get_row(args.target, args.value)
+        if row is None:
+            print("row not found", file=sys.stderr)
+            return 1
+        print(json.dumps(row, indent=2))
+        return 0
+    if action == "put":
+        if not args.target:
+            print("error: put needs a results.json file", file=sys.stderr)
+            return 1
+        try:
+            doc = json.loads(Path(args.target).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        if not isinstance(doc, dict) or not isinstance(doc.get("run"), dict):
+            print("error: payload must be a hbench results.json document", file=sys.stderr)
+            return 1
+        database.init()
+        counts = database.upsert_run(doc, include_artifacts=not args.no_artifacts)
+        run_id = str((doc.get("run") or {}).get("id") or "")
+        counts["events"] = database.replace_events(
+            run_id,
+            [item for item in (doc.get("events") or []) if isinstance(item, dict)],
+        )
+        project = str((doc.get("run") or {}).get("project") or "")
+        counts["workspace_updates"] = (
+            database.sync_workspace_updates(project) if project else 0
+        )
+        print(json.dumps(counts, indent=2))
+        return 0
+    if action == "export":
+        if not args.target:
+            print("error: export needs a run id", file=sys.stderr)
+            return 1
+        doc = database.load_run(args.target)
+        if doc is None:
+            print(f"run not found: {args.target}", file=sys.stderr)
+            return 1
+        path = Path(args.value or f"{args.target}.results.json")
+        path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+        print(f"exported {args.target} to {path}")
+        return 0
+    if action in ("insert", "update"):
+        if not args.target or not args.value:
+            print(f"error: {action} needs a table name and a JSON file", file=sys.stderr)
+            return 1
+        if action == "update":
+            if not args.extra:
+                print("error: update needs a table name, row id, and JSON file", file=sys.stderr)
+                return 1
+            path = Path(args.extra)
+        else:
+            path = Path(args.value)
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        if not isinstance(payload, dict):
+            print("error: JSON payload must be an object", file=sys.stderr)
+            return 1
+        if action == "insert":
+            row_id = database.insert_row(args.target, payload)
+            print(f"inserted {args.target} {row_id}")
+        else:
+            changed = database.update_row(args.target, args.value, payload)
+            print(f"updated {args.target} {args.value}: {changed} row(s)")
+        return 0
+    if action == "delete":
+        if not args.target or not args.value:
+            print("error: delete needs a table name and a row id", file=sys.stderr)
+            return 1
+        changed = database.delete_row(args.target, args.value)
+        print(f"deleted {args.target} {args.value}: {changed} row(s)")
+        return 0
+    if action == "delete-run":
+        if not args.target:
+            print("error: delete-run needs a run id", file=sys.stderr)
+            return 1
+        changed = database.delete_run(args.target)
+        print(f"deleted run {args.target}: {changed} row(s)")
+        return 0
+    print(f"error: unknown db action {action}", file=sys.stderr)
+    return 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1779,6 +1964,7 @@ def main(argv: list[str] | None = None) -> int:
         "stop": cmd_stop,
         "tunnel": cmd_tunnel,
         "mcp": cmd_mcp,
+        "db": cmd_db,
         "scan": cmd_scan,
         "serve": cmd_serve,
         "install": cmd_install,

@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, urlparse
@@ -938,10 +940,68 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
 
 
 class RunStore:
-    def __init__(self, root: str | Path | None = None, *, create: bool = True):
+    _TERMINAL = {"complete", "completed", "failed", "cancelled", "stopped", "budget_exhausted"}
+
+    def __init__(self, root: str | Path | None = None, *, create: bool = True, mirror: bool = True):
         self.root = Path(root).expanduser() if root else config.runs_dir()
         if create:
             self.root.mkdir(parents=True, exist_ok=True)
+        self._db = None
+        self._db_last: dict[str, float] = {}
+        self._db_error_shown = False
+        try:
+            self._db_interval = max(0.0, float(os.environ.get("HBENCH_DB_INTERVAL", "2") or 2))
+        except ValueError:
+            self._db_interval = 2.0
+        sync_mode = os.environ.get("HBENCH_DB_SYNC", "live").strip().lower()
+        if mirror and os.environ.get("HBENCH_MYSQL_URL", "").strip() and sync_mode not in ("off", "0", "false", "no"):
+            try:
+                from . import db as db_layer
+
+                self._db = db_layer.Database()
+                self._db.init()
+            except Exception as exc:  # keep the JSON store working
+                self._db = None
+                self._db_warn(exc)
+
+    def _db_warn(self, exc: Exception) -> None:
+        if self._db_error_shown:
+            return
+        self._db_error_shown = True
+        print(f"hbench: MySQL mirror unavailable ({exc})", file=sys.stderr)
+
+    def _mirror(self, run_id: str, doc: dict) -> None:
+        if self._db is None:
+            return
+        status = str(doc.get("status") or "")
+        now = time.time()
+        last = self._db_last.get(run_id, 0.0)
+        if status not in self._TERMINAL and now - last < self._db_interval:
+            return
+        self._db_last[run_id] = now
+        terminal = status in self._TERMINAL
+        try:
+            self._db.upsert_run(doc, include_artifacts=terminal)
+            if terminal:
+                project = str((doc.get("run") or {}).get("project") or "")
+                if project:
+                    self._db.sync_workspace_updates(project)
+        except Exception as exc:
+            self._db_warn(exc)
+
+    def _mirror_event(self, run_id: str, event: dict) -> None:
+        if self._db is None:
+            return
+        try:
+            self._db.add_event(run_id, event)
+        except Exception as exc:
+            self._db_warn(exc)
+
+    def db_stats(self) -> dict:
+        if self._db is None:
+            return {}
+        return self._db.stats()
+
 
     def dir(self, run_id: str) -> Path:
         if not valid_run_id(run_id):
@@ -982,9 +1042,16 @@ class RunStore:
 
     def load(self, run_id: str) -> dict:
         path = self.dir(run_id) / "results.json"
-        if not path.is_file():
+        doc = None
+        if path.is_file():
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        elif self._db is not None:
+            try:
+                doc = self._db.load_run(run_id)
+            except Exception as exc:
+                self._db_warn(exc)
+        if not isinstance(doc, dict):
             raise FileNotFoundError(f"no run results at {path}")
-        doc = json.loads(path.read_text(encoding="utf-8"))
         # Recompute derived metrics so older runs get the same deduplication,
         # flag counting, and goal hint display as new runs.
         run = doc.get("run", {})
@@ -1015,6 +1082,7 @@ class RunStore:
         apply_capability_matrix(overall, doc.get("tasks", []), overall["prompt"], doc.get("status", ""))
         doc["overall"] = overall
         atomic_write(self.dir(run_id) / "results.json", json.dumps(doc, indent=2) + "\n")
+        self._mirror(run_id, doc)
 
     def list(self) -> list[dict]:
         runs = []
@@ -1057,6 +1125,7 @@ class RunStore:
         path = self.dir(run_id) / "events.jsonl"
         with path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(event) + "\n")
+        self._mirror_event(run_id, event)
         try:
             doc = self.load(run_id)
         except FileNotFoundError:

@@ -354,6 +354,13 @@ def delete_run(store: RunStore, run_id: str, *, force: bool = False) -> dict:
             raise RuntimeError("run is active: " + run_id)
         _stop_run(store, run_id)
     shutil.rmtree(path)
+    try:
+        from . import db as db_layer
+
+        if db_layer.enabled():
+            db_layer.Database().delete_run(run_id)
+    except Exception:
+        pass
     render(store)
     return {"deleted": run_id}
 
@@ -375,6 +382,13 @@ def delete_runs(store: RunStore, run_ids: list[str], *, force: bool = False) -> 
         allowed.append(path)
     for path in allowed:
         shutil.rmtree(path)
+        try:
+            from . import db as db_layer
+
+            if db_layer.enabled():
+                db_layer.Database().delete_run(path.name)
+        except Exception:
+            pass
     render(store)
     return {"deleted": [path.name for path in allowed]}
 
