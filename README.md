@@ -30,7 +30,9 @@ Reload OpenCode after installing.
 
 ## Quick start from zero
 
-### 1. Start MySQL or MariaDB
+### 1. Start and prepare MySQL
+
+Start the service:
 
 ```bash
 sudo systemctl start mysql
@@ -42,22 +44,31 @@ On Debian or Kali:
 sudo systemctl start mariadb
 ```
 
-Or use Docker for a disposable local database:
+Create a dedicated database user:
+
+```bash
+hbench db bootstrap
+sudo mysql
+```
+
+Paste the SQL printed by `bootstrap` into the MySQL prompt, then exit. Set the
+same password in the DSN:
+
+```bash
+export HBENCH_MYSQL_URL='mysql://hbench:YOUR_PASSWORD@127.0.0.1:3306/hbench'
+```
+
+Docker alternative:
 
 ```bash
 docker run --name hbench-mysql \
   -e MYSQL_ALLOW_EMPTY_PASSWORD=yes \
   -e MYSQL_DATABASE=hbench \
   -p 3306:3306 -d mysql:8
+export HBENCH_MYSQL_URL='mysql://root@127.0.0.1:3306/hbench'
 ```
 
 Do not use an empty root password outside a local test machine.
-
-If your database uses a user or password, set the DSN first:
-
-```bash
-export HBENCH_MYSQL_URL='mysql://user:password@127.0.0.1:3306/hbench'
-```
 
 ### 2. Initialize hbench
 
@@ -191,35 +202,18 @@ while the attempt workspace still exists.
 
 ### MySQL login error
 
-If `hbench db init` says `Access denied` with code 1698 or 1045, create a
-dedicated user. Run `hbench db bootstrap` to print these commands:
+If `hbench db init` says `Access denied` with code 1698 or 1045, run
+`hbench db bootstrap`, paste the printed SQL into `sudo mysql`, and export the
+DSN shown in step 1.
 
-```bash
-sudo mysql
-```
-
-```sql
-CREATE DATABASE IF NOT EXISTS hbench CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER IF NOT EXISTS 'hbench'@'127.0.0.1' IDENTIFIED BY 'YOUR_PASSWORD';
-GRANT ALL PRIVILEGES ON hbench.* TO 'hbench'@'127.0.0.1';
-FLUSH PRIVILEGES;
-EXIT;
-```
-
-```bash
-export HBENCH_MYSQL_URL='mysql://hbench:YOUR_PASSWORD@127.0.0.1:3306/hbench'
-hbench db init
-```
-
-If the error names a user you did not expect, check the current override:
+If the error names a user you did not expect, check and clear the override:
 
 ```bash
 echo "$HBENCH_MYSQL_URL"
 unset HBENCH_MYSQL_URL
 ```
 
-Then set the DSN that matches the user you created. Never commit or share the
-password.
+Never commit or share the password.
 
 ## Secrets and support
 
