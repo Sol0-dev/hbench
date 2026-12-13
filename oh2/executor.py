@@ -155,8 +155,6 @@ permissions:
     if allow_network:
         body = body.replace(
             '  - action: "webfetch"\n    resource: "*"\n    effect: deny\n', ""
-        ).replace(
-            '  - action: "websearch"\n    resource: "*"\n    effect: deny\n', ""
         )
     path.write_text(body, encoding="utf-8")
     return path
@@ -192,6 +190,15 @@ def run_attempt(req: AttemptRequest) -> AttemptOutput:
         merged_config = harness_source.merge_config(req.workspace, req.project_root, req.harness_scope)
         policy["document"] = merged_config.get("document", policy.get("document", {}))
         policy["mcp_servers"] = merged_config.get("mcp_servers", [])
+        permissions = policy["document"].setdefault("permissions", [])
+        if not any(
+            item.get("action") == "websearch" and item.get("effect") == "deny"
+            for item in permissions
+        ):
+            permissions.append({"action": "websearch", "resource": "*", "effect": "deny"})
+        (req.workspace / "opencode.json").write_text(
+            json.dumps(policy["document"], indent=2) + "\n", encoding="utf-8"
+        )
     components = dict(req.harness.components)
     for key, value in list(components.items()):
         if isinstance(value, str):

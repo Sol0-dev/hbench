@@ -78,10 +78,9 @@ def build_policy(
         {"action": "external_directory", "resource": "*", "effect": "deny"},
     ]
     if not allow_network:
-        permissions += [
-            {"action": "webfetch", "resource": "*", "effect": "deny"},
-            {"action": "websearch", "resource": "*", "effect": "deny"},
-        ]
+        permissions.append({"action": "webfetch", "resource": "*", "effect": "deny"})
+    # Solver runs never search the web.
+    permissions.append({"action": "websearch", "resource": "*", "effect": "deny"})
     permissions += [
         {"action": "read", "resource": "**/.env", "effect": "deny"},
         {"action": "read", "resource": "**/.env.*", "effect": "deny"},
