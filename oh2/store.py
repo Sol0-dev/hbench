@@ -259,6 +259,12 @@ def unique_findings(tasks: list[dict]) -> tuple[list[dict], list[dict], list[str
         )
         flags = set().union(*(member["flags"] for member in members))
         evidence_ok = any(member["evidence_ok"] for member in members)
+        evidence_ks = [member["k"] for member in members if member["evidence_ok"]]
+        # Count a finding in the first round where it had usable evidence, not
+        # in an earlier round that only produced a thin or unsupported lead.
+        first_k = min(evidence_ks) if (evidence_ok and evidence_ks) else min(
+            member["k"] for member in members
+        )
         if evidence_ok:
             all_flags.update(flags)
         source = representative["finding"]
@@ -270,7 +276,7 @@ def unique_findings(tasks: list[dict]) -> tuple[list[dict], list[dict], list[str
             "severity": str(source.get("severity") or ""),
             "flags": sorted(flags),
             "tasks": sorted({member["task"] for member in members if member["task"]}),
-            "first_k": min(member["k"] for member in members),
+            "first_k": first_k,
             "duplicates": len(members),
             "evidence_backed": evidence_ok,
             "quality": max(int(member["finding"].get("_quality", 0) or 0) for member in members),
@@ -756,6 +762,17 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
             if tokens_per_achieved_task
             else 0.0
         )
+        token_efficiency_raw = (
+            round((TOKEN_EFFICIENCY_REFERENCE / tokens_per_achieved_task) * 100.0, 1)
+            if tokens_per_achieved_task
+            else None
+        )
+        if tokens_per_achieved_task:
+            token_efficiency_state = "ok"
+        elif row_completed:
+            token_efficiency_state = "no-tokens"
+        else:
+            token_efficiency_state = "no-achieved-task"
         roles = sorted({str(r.get("role") or "") for r in rows if r.get("role")})
         harness_sources = sorted(
             {str(r.get("harness_from") or "") for r in rows if r.get("harness_from")}
@@ -794,6 +811,8 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
                 "tokens_per_flag": tokens_per_flag,
                 "tokens_per_new_flag": tokens_per_new_flag,
                 "token_efficiency": token_efficiency,
+                "token_efficiency_state": token_efficiency_state,
+                "token_efficiency_raw": token_efficiency_raw,
                 "score_per_1k_tokens": round(row_score / (row_tokens / 1000), 2) if row_tokens else 0,
                 "improved": sum(int(r.get("improved", 0)) for r in rows),
                 "probe_scores": probe_scores,

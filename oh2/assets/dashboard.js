@@ -64,6 +64,13 @@ function roleText(row) {
   const roles = listValue(row.role);
   return roles.length ? roles.join(", ") : "-";
 }
+function roleShort(row) {
+  const roles = listValue(row.role);
+  const role = roles.length ? String(roles[0]) : "";
+  if (role === "first-improvement") return "first";
+  if (role === "improvement") return "improve";
+  return role || "-";
+}
 function harnessText(row) {
   const sources = listValue(row.harness_from);
   let text = sources.length ? sources.join(", ") : "project-base";
@@ -76,6 +83,13 @@ function harnessText(row) {
 function probeText(row) {
   const probes = row.probe_scores || [];
   return probes.length ? probes.map(score).join(" / ") : "-";
+}
+function probeSummary(row) {
+  const probes = (row.probe_scores || []).map(Number).filter((v) => isFinite(v));
+  if (!probes.length) return "-";
+  const lo = Math.min.apply(null, probes), hi = Math.max.apply(null, probes);
+  if (lo === hi) return score(lo) + (probes.length > 1 ? " x" + probes.length : "");
+  return score(lo) + "-" + score(hi) + (probes.length > 2 ? " x" + probes.length : "");
 }
 function confirmBadge(row, short) {
   if (row.confirm_score == null) return '<span class="badge pending">pending</span>';
@@ -315,32 +329,68 @@ function probeChart(rows) {
 function efficiencyChart(rows) {
   const data = (rows || []).filter(Boolean);
   if (!data.length) return emptyChart("No rounds recorded yet", true);
-  if (!data.some((r) => Number(r.token_efficiency || 0) > 0)) {
-    return emptyChart("No token efficiency recorded yet", true);
-  }
-  const W = chartWidth(520), H = 140, L = 42, R = 16, T = 22, B = 32;
+  const effOf = (r) => {
+    const state = r.token_efficiency_state;
+    if (state && state !== "ok") return null;
+    const value = Number(r.token_efficiency);
+    if (!isFinite(value)) return null;
+    // Legacy rows without a state used 0 to mean "no accomplished task".
+    if (!state && value <= 0) return null;
+    return Math.max(0, Math.min(100, value));
+  };
+  const points = data.map((row, index) => ({row: row, index: index, value: effOf(row)}));
+  const valid = points.filter((point) => point.value != null);
+  if (!valid.length) return emptyChart("No token efficiency recorded yet", true);
+  const W = chartWidth(520), H = 170, L = 42, R = 18, T = 34, B = 34;
   const iw = W - L - R, ih = H - T - B;
-  const maxVal = Math.max(10, Math.min(100, Math.ceil(Math.max.apply(null, data.map((r) => Number(r.token_efficiency || 0))) / 10) * 10));
+  const peak = Math.max.apply(null, valid.map((point) => point.value).concat([1]));
+  const maxVal = Math.max(10, Math.min(100, Math.ceil(peak / 10) * 10));
   const x = (i) => data.length === 1 ? L + iw / 2 : L + (i * iw) / (data.length - 1);
   const y = (v) => T + ih - (Math.max(0, Math.min(maxVal, Number(v) || 0)) / maxVal) * ih;
+  const baseY = T + ih;
   const ticks = [0, maxVal / 2, maxVal];
+  const tickText = (tick) => Number.isInteger(tick) ? String(tick) : tick.toFixed(1);
   let out = '<svg class="compact-chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Token efficiency per k">' +
-    "<title>Token efficiency per k</title><desc>Token efficiency on a zero to " + Math.round(maxVal) + " scale. Higher means fewer tokens per accomplished task.</desc>";
+    "<title>Token efficiency per k</title><desc>Token efficiency on a zero to " + Math.round(maxVal) + " scale. Higher means fewer tokens per accomplished task. Rounds without an accomplished task show n/a and break the line.</desc>";
   ticks.forEach((tick) => {
     const yy = y(tick).toFixed(1);
     out += '<line class="gridline" x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '"/>';
-    out += '<text x="' + (L - 7) + '" y="' + (Number(yy) + 3.5).toFixed(1) + '" text-anchor="end">' + Math.round(tick) + "</text>";
+    out += '<text x="' + (L - 7) + '" y="' + (Number(yy) + 3.5).toFixed(1) + '" text-anchor="end">' + tickText(tick) + "</text>";
   });
-  out += '<line class="axis" x1="' + L + '" x2="' + (W - R) + '" y1="' + (T + ih) + '" y2="' + (T + ih) + '"/>';
-  const pts = data.map((r, i) => x(i).toFixed(1) + "," + y(r.token_efficiency).toFixed(1));
-  out += '<polygon class="area" points="' + x(0).toFixed(1) + "," + (T + ih) + " " + pts.join(" ") + " " + x(data.length - 1).toFixed(1) + "," + (T + ih) + '"/>';
-  out += '<polyline class="series" points="' + pts.join(" ") + '"/>';
-  data.forEach((r, i) => {
-    const cx = x(i).toFixed(1), cy = y(r.token_efficiency).toFixed(1);
-    out += '<circle class="point" cx="' + cx + '" cy="' + cy + '" r="3.6">' +
-      "<title>k" + r.k + " token efficiency: " + score(r.token_efficiency) + " with " + compact(r.tokens) + " tokens</title></circle>";
-    out += '<text class="val" x="' + cx + '" y="' + (Number(cy) - 8).toFixed(1) + '" text-anchor="middle">' + score(r.token_efficiency) + "</text>";
-    out += '<text x="' + cx + '" y="' + (H - 10) + '" text-anchor="middle">k' + esc(r.k) + "</text>";
+  out += '<line class="axis" x1="' + L + '" x2="' + (W - R) + '" y1="' + baseY.toFixed(1) + '" y2="' + baseY.toFixed(1) + '"/>';
+  const segments = [];
+  let current = [];
+  points.forEach((point) => {
+    if (point.value == null) {
+      if (current.length) segments.push(current);
+      current = [];
+      return;
+    }
+    current.push(point);
+  });
+  if (current.length) segments.push(current);
+  segments.forEach((segment) => {
+    if (segment.length < 2) return;
+    const pts = segment.map((point) => x(point.index).toFixed(1) + "," + y(point.value).toFixed(1));
+    out += '<polygon class="area" points="' + x(segment[0].index).toFixed(1) + "," + baseY.toFixed(1) + " " +
+      pts.join(" ") + " " + x(segment[segment.length - 1].index).toFixed(1) + "," + baseY.toFixed(1) + '"/>';
+    out += '<polyline class="series" points="' + pts.join(" ") + '"/>';
+  });
+  points.forEach((point) => {
+    const cx = x(point.index).toFixed(1);
+    if (point.value == null) {
+      out += '<text class="na-label" x="' + cx + '" y="' + (baseY - 6).toFixed(1) + '" text-anchor="middle">n/a</text>';
+    } else {
+      const cy = y(point.value).toFixed(1);
+      const perTask = Number(point.row.tokens_per_achieved_task || 0);
+      const detail = perTask ? compact(perTask) + " tokens per accomplished task" : "tokens per accomplished task not recorded";
+      const raw = Number(point.row.token_efficiency_raw != null ? point.row.token_efficiency_raw : point.value);
+      const capNote = isFinite(raw) && raw > point.value + 0.05 ? " (capped from " + score(raw) + ")" : "";
+      out += '<circle class="point" cx="' + cx + '" cy="' + cy + '" r="3.6">' +
+        "<title>k" + point.row.k + " token efficiency: " + score(point.value) + capNote + " | " + detail + "</title></circle>";
+      out += '<text class="val" x="' + cx + '" y="' + (Number(cy) - 7).toFixed(1) + '" text-anchor="middle">' + score(point.value) + "</text>";
+    }
+    out += '<text x="' + cx + '" y="' + (H - 10) + '" text-anchor="middle">k' + esc(point.row.k) + "</text>";
   });
   return out + "</svg>";
 }
@@ -540,21 +590,18 @@ function taskInspector(run, task) {
   if (!task) return '<aside class="card inspector"><div class="empty">No task selected.</div></aside>';
   const rows = task.per_k || [];
   const perKTable = rows.length
-    ? '<div class="table-wrap"><table class="small-table task-rounds"><caption class="sr-only">Round breakdown for ' + esc(task.title) + '</caption><thead><tr>' +
-        "<th>k</th><th class=\"num\">Score</th><th>Role</th><th>Harness</th><th>Probes</th><th>Confirm</th><th class=\"num\">New</th><th class=\"num\">Repeats</th><th class=\"num\">Extra</th><th class=\"num\">Refined</th><th>Flags</th>" +
+    ? '<div class="table-wrap"><table class="small-table task-rounds compact-rounds"><caption class="sr-only">Round breakdown for ' + esc(task.title) + '</caption><thead><tr>' +
+        "<th>k</th><th class=\"num\">Score</th><th>Role</th><th>Probes</th><th>Confirm</th><th class=\"num\">New</th><th class=\"num\">Rep</th><th class=\"num\">Flags</th>" +
       "</tr></thead><tbody>" +
       rows.map((row) =>
         '<tr class="' + (state.focusK === row.k ? "is-focus" : "") + '">' +
           '<td class="mono">k' + esc(row.k) + "</td>" +
           '<td class="num">' + score(row.score) + "</td>" +
-          '<td>' + esc(roleText(row)) + "</td>" +
-          '<td class="mono">' + esc(harnessText(row)) + "</td>" +
-          '<td class="mono">' + esc(probeText(row)) + "</td>" +
+          '<td>' + esc(roleShort(row)) + "</td>" +
+          '<td class="mono">' + esc(probeSummary(row)) + "</td>" +
           "<td>" + confirmBadge(row, true) + "</td>" +
           '<td class="num">' + int(row.unique_new != null ? row.unique_new : row.new) + "</td>" +
           '<td class="num">' + int(row.repeat_count) + "</td>" +
-          '<td class="num">' + int(row.extra_count) + "</td>" +
-          '<td class="num">' + int(row.refined) + "</td>" +
           '<td class="mono">' + int(roundFlagCount(row)) + "</td>" +
         "</tr>"
       ).join("") + "</tbody></table></div>"
@@ -588,16 +635,28 @@ function taskInspector(run, task) {
     "</aside>";
 }
 
+function findingCountsByTask(run) {
+  const counts = {};
+  ((run.overall || {}).findings || []).forEach((finding) => {
+    (finding.tasks || []).forEach((taskId) => {
+      counts[taskId] = (counts[taskId] || 0) + 1;
+    });
+  });
+  return counts;
+}
+
 function tasksHTML(run) {
   const tasks = run.tasks || [];
   const task = selectedTask(run);
+  const uniqueFindings = findingCountsByTask(run);
   if (!tasks.length) return '<div class="empty"><strong>No tasks in this run.</strong>Start a run with a domain, target, and goal hint.</div>';
   const table = '<div class="table-wrap"><table class="task-table"><caption class="sr-only">Tasks in ' + esc(run.domain) + '</caption><thead><tr>' +
-    '<th>Task</th><th>Mode</th><th class="num">Best score</th><th class="num">Best k</th><th>Achieved</th><th class="num">New / flags</th><th>Trend</th>' +
+    '<th>Task</th><th>Mode</th><th class="num">Best score</th><th class="num">Best k</th><th>Achieved</th><th class="num">Findings / flags</th><th>Trend</th>' +
     "</tr></thead><tbody>" +
     tasks.map((item) => {
       const rows = item.per_k || [];
       const selected = task && item.task_id === task.task_id;
+      const findings = uniqueFindings[item.task_id] != null ? uniqueFindings[item.task_id] : item.new_total;
       return '<tr class="task-row ' + (selected ? "is-selected" : "") + '" data-task-row="' + esc(item.task_id) + '">' +
         '<td><button type="button" class="linkbtn" data-task="' + esc(item.task_id) + '">' + esc(item.title) + "</button>" +
           '<div class="task-id">' + esc(item.task_id) + " | " + esc(item.kind || "task") + "</div></td>" +
@@ -605,7 +664,7 @@ function tasksHTML(run) {
         '<td><div class="score-cell"><span class="meter" aria-hidden="true"><span style="width:' + clamp(item.best_score) + '%"></span></span><span class="score-num">' + score(item.best_score) + "</span></div></td>" +
         '<td class="num">' + (rows.length ? "k" + esc(item.best_k) : "-") + "</td>" +
         "<td>" + (item.achieved ? '<span class="badge good">k' + esc(item.achieved_k) + "</span>" : '<span class="badge">no</span>') + "</td>" +
-        '<td class="num">' + int(item.new_total) + " / " + int(item.flag_count) + "</td>" +
+        '<td class="num">' + int(findings) + " / " + int(item.flag_count) + "</td>" +
         '<td><span class="spark-wrap">' + sparkline(rows.map((row) => row.score), " small") + '<span class="muted mono" style="font-size:9px">' + rows.length + "r</span></span></td>" +
       "</tr>";
     }).join("") + "</tbody></table></div>";
@@ -692,8 +751,9 @@ function flagsHTML(run) {
         '<td>' + (finding.verified ? '<span class="badge good">verified</span>' : '<span class="badge">no</span>') + '</td>' +
         '<td><code>' + esc(finding.endpoint || "-") + '</code></td></tr>';
     }).join("") + '</tbody></table></div>';
+  const uniqueCount = (overall.flags || []).length;
   return '<div class="notice"><strong>Judge review.</strong><span>Each k resets its flag target. Repeats are used first to fill it. Extra flags are beyond it. New unique means not seen in an earlier k. New extra means a new flag beyond the target. Repeats can still count in this k.</span></div>' +
-    '<div class="card"><div class="card-head"><h2>Flags by k</h2><p>' + rows.length + ' submitted flag(s)</p></div>' +
+    '<div class="card"><div class="card-head"><h2>Flags by k</h2><p>' + rows.length + ' submission(s) | ' + uniqueCount + ' unique</p></div>' +
     '<div class="toolbar"><button class="btn" type="button" data-export="full">Download full JSON</button>' +
     '<button class="btn" type="button" data-export="cot">Download COT JSON</button>' +
     '<button class="btn" type="button" data-export="transcript">Download exact outputs JSON</button>' +
@@ -845,14 +905,15 @@ function perkHTML(run) {
     return '<div class="card"><div class="card-head"><h2>Per-k detail</h2></div><div class="empty"><strong>No rounds recorded.</strong>This run stopped before the first judged round. Charts and the heatmap will fill in after the next round.</div></div>';
   }
   const chartCards =
-    '<div class="chart-grid">' +
+    '<div class="chart-grid perk-charts">' +
       '<div class="card"><div class="card-head"><h2>Probe spread <span class="sub">candidate probes and the confirmation probe</span></h2></div>' +
         '<div class="chart">' + probeChart(perK) + "</div>" +
         '<div class="legend"><span><i class="gray"></i>probe</span><span><i class="dash"></i>probe range</span><span><i class="hollow"></i>confirmation</span></div>' +
       "</div>" +
-      '<div class="card"><div class="card-head"><h2>Token efficiency <span class="sub">0 to 100, higher is better</span></h2></div>' +
+      '<div class="card"><div class="card-head"><h2>Token efficiency <span class="sub">0 to 100, higher is better</span></h2>' +
+        '<div class="legend inline-legend"><span><i></i>efficiency</span></div></div>' +
         '<div class="chart">' + efficiencyChart(perK) + "</div>" +
-        '<div class="legend"><span><i></i>efficiency</span><span>tokens per accomplished task</span></div>' +
+        '<p class="chart-caption">tokens per accomplished task | rounds without an accomplished task show n/a</p>' +
       "</div>" +
     "</div>";
 

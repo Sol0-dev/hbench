@@ -146,6 +146,7 @@ main{width:100%;max-width:1540px;margin:0 auto;padding:15px 26px 34px;min-width:
 .kpi-value small{font-size:11px;color:var(--muted);font-weight:500;letter-spacing:0;margin-left:1px}
 .kpi-sub{display:block;font-size:9.5px;color:var(--muted);margin-top:2px;line-height:1.35;min-height:13px}
 .chart-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.chart-grid.perk-charts{align-items:start}
 .triple{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .chart{overflow-x:auto;overflow-y:hidden}
 .chart svg{display:block;width:100%;height:auto;min-width:0}
@@ -167,7 +168,10 @@ main{width:100%;max-width:1540px;margin:0 auto;padding:15px 26px 34px;min-width:
 
 .chart .pending-label{fill:var(--muted);font-size:9px;letter-spacing:.04em}
 .chart .confirm-label{fill:var(--accent);font-size:9px;font-weight:600;letter-spacing:.02em}
+.chart .na-label{fill:var(--faint);font-size:9px;letter-spacing:.03em}
+.chart-caption{margin:5px 0 0;font-size:9.5px;color:var(--muted);line-height:1.4}
 .legend{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:8px;font-size:9.5px;line-height:1;color:var(--muted)}
+.legend.inline-legend{margin-top:0}
 .legend span{display:inline-flex;align-items:center;gap:6px;line-height:1;white-space:nowrap}
 .legend i{width:8px;height:8px;border-radius:50%;background:var(--accent);display:inline-block;flex:0 0 8px;box-sizing:border-box}
 .legend i.gray{background:#95a1b3}
@@ -260,6 +264,9 @@ tr.is-focus td:first-child{box-shadow:inset 2px 0 0 var(--accent)}
 .small-table{font-size:10.5px}
 .small-table th{font-size:8.5px;padding:5px 6px}
 .small-table td{padding:5px 6px}
+.compact-rounds{font-size:9.5px}
+.compact-rounds th{padding:4px 5px}
+.compact-rounds td{padding:4px 5px}
 
 /* Heatmap */
 .heat-wrap{overflow-x:auto}
