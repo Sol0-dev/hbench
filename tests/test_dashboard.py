@@ -27,6 +27,7 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("Read-only", html)
             self.assertIn("Score per k", html)
             self.assertIn("Live activity", html)
+            self.assertIn("Download activity JSON", html)
             self.assertIn("Findings per k", html)
             self.assertIn("Score composition", html)
             self.assertIn("Evidence and coverage", html)

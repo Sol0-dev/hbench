@@ -10,7 +10,9 @@ from unittest import mock
 from oh2.domains import make_custom_task, resolve_domain
 from oh2.executor import AttemptRequest, _live_summary, run_attempt
 from oh2.harness import build_base
-from oh2.recursion import _split_flags
+from oh2.history import render_current_k
+from oh2.judge import review_flags
+from oh2.recursion import _fresh_flags, _split_flags
 
 
 class LiveStreamingTests(unittest.TestCase):
@@ -35,6 +37,47 @@ class LiveStreamingTests(unittest.TestCase):
         accepted, extra = _split_flags(["FLAG{a}", "FLAG{b}"], 1)
         self.assertEqual(accepted, ["FLAG{a}"])
         self.assertEqual(extra, ["FLAG{b}"])
+
+    def test_flags_reset_each_k_and_repeats_are_tracked(self) -> None:
+        accepted, extra = _split_flags(["FLAG{a}", "FLAG{b}"], 1)
+        self.assertEqual(accepted, ["FLAG{a}"])
+        self.assertEqual(extra, ["FLAG{b}"])
+        # A later k resets acceptance, but admin novelty still sees the repeat.
+        accepted, extra = _split_flags(["FLAG{a}"], 1)
+        self.assertEqual(accepted, ["FLAG{a}"])
+        self.assertEqual(_fresh_flags(["FLAG{a}"], {"FLAG{a}"}), [])
+
+    def test_judge_reviewers_accept_repeats_and_track_new_extra(self) -> None:
+        first = review_flags(["FLAG{a}", "FLAG{b}"], 2, set())
+        self.assertEqual(first.accepted, ["FLAG{a}", "FLAG{b}"])
+        self.assertTrue(first.achieved)
+        second = review_flags(["FLAG{a}", "FLAG{c}"], 2, {"FLAG{a}", "FLAG{b}"})
+        self.assertEqual(second.accepted, ["FLAG{a}", "FLAG{c}"])
+        self.assertEqual(second.repeat_flags, ["FLAG{a}"])
+        self.assertEqual(second.new_flags, ["FLAG{c}"])
+        self.assertTrue(second.achieved)
+        third = review_flags(["FLAG{a}", "FLAG{b}", "FLAG{d}"], 2, {"FLAG{a}", "FLAG{b}", "FLAG{c}"})
+        self.assertEqual(third.accepted, ["FLAG{a}", "FLAG{b}"])
+        self.assertEqual(third.extra, ["FLAG{d}"])
+        self.assertEqual(third.new_extra_flags, ["FLAG{d}"])
+        self.assertTrue(third.achieved)
+
+    def test_current_k_history_has_only_this_k(self) -> None:
+        attempt = {
+            "k": 2,
+            "candidate": "k2-probe",
+            "score": 90,
+            "achieved": True,
+            "transcript": [{"type": "tool", "name": "bash", "input": "curl /api/users/2"}],
+            "judge": {"findings": [{"flags": ["FLAG{current_k_only}"]}]},
+        }
+        text = render_current_k([attempt])
+        self.assertIn("FLAG{current_k_only}", text)
+        self.assertIn("k2-probe", text)
+        self.assertIn("curl /api/users/2", text)
+        self.assertNotIn("FLAG{earlier_k}", text)
+        empty = render_current_k([])
+        self.assertNotIn("FLAG{", empty)
 
     def test_opencode_stdout_is_streamed_before_return(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
