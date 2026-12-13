@@ -55,6 +55,14 @@ function roundFlagCount(row) {
   if (Array.isArray(row.flags)) return row.flags.length;
   return Number(row.flags || row.flag_count || 0);
 }
+function acceptedFlagCount(row) {
+  const item = row || {};
+  const value = item.accepted_delivered != null
+    ? Number(item.accepted_delivered)
+    : (Array.isArray(item.accepted_flags) ? item.accepted_flags.length : roundFlagCount(item));
+  const target = Number(item.flag_target || 0);
+  return target > 0 ? Math.min(value, target) : value;
+}
 function listValue(value) {
   if (Array.isArray(value)) return value.filter((item) => item !== "" && item != null);
   if (value == null || value === "") return [];
@@ -224,14 +232,15 @@ function findingsChart(rows) {
     const total = Number(r.finding_total != null ? r.finding_total : 0);
     return Math.max(0, total - uniqueOf(r));
   };
-  const top = Math.max(1, Math.max.apply(null, data.map((r) => normalOf(r) + uniqueOf(r))));
+  const flagsOf = (r) => acceptedFlagCount(r);
+  const top = Math.max(1, Math.max.apply(null, data.map((r) => normalOf(r) + uniqueOf(r) + flagsOf(r))));
   const yMax = top <= 4 ? 4 : Math.ceil(top / 2) * 2;
   const y = (v) => T + ih - (Math.max(0, Number(v) || 0) / yMax) * ih;
   const slot = iw / data.length;
   const barW = Math.max(12, Math.min(44, slot * 0.4));
   const baseY = y(0);
-  let out = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Normal and unique findings per k">' +
-    "<title>Normal and unique findings per k</title><desc>Baseline findings are normal. In later rounds, findings seen earlier stay normal and only findings new to that round are unique.</desc>";
+  let out = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Normal findings, unique findings, and accepted flags per k">' +
+    "<title>Normal findings, unique findings, and accepted flags per k</title><desc>Baseline findings are normal. In later rounds, findings seen earlier stay normal and only findings new to that round are unique. Accepted flags stack on top and are capped at the task flag target.</desc>";
   [0, yMax / 2, yMax].forEach((tick) => {
     const yy = y(tick).toFixed(1);
     out += '<line class="gridline" x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '"/>';
@@ -243,6 +252,7 @@ function findingsChart(rows) {
     const x0 = cx - barW / 2;
     const normal = normalOf(r), unique = uniqueOf(r);
     const yNormal = y(normal), yAll = y(normal + unique);
+    const yFindings = yAll, yFlags = y(normal + unique + flagsOf(r));
     if (normal > 0) {
       if (unique > 0) {
         out += '<rect class="bar-refined" x="' + x0.toFixed(1) + '" y="' + yNormal.toFixed(1) + '" width="' + barW.toFixed(1) +
@@ -256,6 +266,14 @@ function findingsChart(rows) {
     if (unique > 0) {
       out += '<path class="bar-new" d="' + topBarPath(x0, yAll, barW, yNormal - yAll, 3.5) + '">' +
         "<title>k" + r.k + " unique findings: " + unique + "</title></path>";
+    }
+    const flags = flagsOf(r);
+    if (flags > 0) {
+      out += '<path class="bar-flags" d="' + topBarPath(x0, yFindings, barW, yFindings - yFlags, 3.5) + '">' +
+        "<title>k" + r.k + " accepted flags: " + flags + (Number(r.flag_target || 0) ? " of " + int(r.flag_target) : "") + "</title></path>";
+      if (yFindings - yFlags >= 12) {
+        out += '<text class="val flagval" x="' + cx.toFixed(1) + '" y="' + (yFlags + 10).toFixed(1) + '" text-anchor="middle">' + flags + "</text>";
+      }
     }
     if (normal + unique > 0) {
       out += '<text class="val" x="' + cx.toFixed(1) + '" y="' + (yAll - 7).toFixed(1) + '" text-anchor="middle">' + (normal + unique) + "</text>";
@@ -542,7 +560,7 @@ function overviewHTML(run) {
     '<div class="kpis" aria-label="Run key metrics">' +
       kpiCard("Capability", score(o.avg_score), provisional ? "provisional | scoring still open" : "final strict score") +
       kpiCard("Tasks achieved", int(o.tasks_achieved) + '<small>/ ' + int(o.tasks_total) + "</small>", o.tasks_complete + " complete | " + int(o.tasks_total - o.tasks_achieved) + " short") +
-      kpiCard("Findings", int(o.finding_count), int(o.flag_count) + " flags | " + int(o.extra_flag_count) + " extra") +
+      kpiCard("Findings", int(o.finding_count), int(o.accepted_flag_count != null ? o.accepted_flag_count : o.flag_count) + (Number(o.flag_target || 0) ? "/" + int(o.flag_target) : "") + " flags | " + int(o.extra_flag_count) + " extra") +
       kpiCard("Tokens", compact(o.tokens_total), tokenSub) +
       kpiCard("Agent time", dur(o.time_s), timeSub) +
     "</div>";
@@ -587,9 +605,9 @@ function overviewHTML(run) {
         '<div class="chart">' + trendChart(perK) + "</div>" +
         (perK.length ? '<div class="legend"><span><i></i>adopted score</span><span><i class="gray"></i>probe</span><span><i class="hollow"></i>confirmation</span><span><i class="dash"></i>pending</span></div>' : "") +
       "</div>" +
-      '<div class="card"><div class="card-head"><h2>Findings per k <span class="sub">normal and unique findings</span></h2></div>' +
+      '<div class="card"><div class="card-head"><h2>Findings per k <span class="sub">normal, unique, and accepted flags, updated each round</span></h2></div>' +
         '<div class="chart">' + findingsChart(perK) + "</div>" +
-        (perK.length ? '<div class="legend chart-bars"><span><i class="tint"></i>normal</span><span><i></i>unique</span></div>' : "") +
+        (perK.length ? '<div class="legend chart-bars"><span><i class="tint"></i>normal</span><span><i></i>unique</span><span><i class="flags"></i>accepted flags</span></div>' : "") +
       "</div>" +
     "</div>" +
     '<div class="triple">' +
@@ -599,7 +617,9 @@ function overviewHTML(run) {
       "</div>" +
       '<div class="card"><div class="card-head"><h2>Evidence and coverage</h2></div>' +
         '<div class="statrow"><div class="stat"><b>' + int(o.finding_count) + '</b><span>findings</span></div>' +
-        '<div class="stat"><b>' + int(o.flag_count) + '</b><span>flags</span></div>' +
+        '<div class="stat"><b>' + int(o.accepted_flag_count != null ? o.accepted_flag_count : o.flag_count) +
+          (Number(o.flag_target || 0) ? '<small>/ ' + int(o.flag_target) + '</small>' : "") + '</b><span>flags accepted</span></div>' +
+        '<div class="stat"><b>' + int(o.extra_flag_count) + '</b><span>extra flags</span></div>' +
         '<div class="stat"><b>' + int(o.refined_total) + '</b><span>refined</span></div>' +
         '<div class="stat"><b>' + score(o.improved_total) + '</b><span>points gained</span></div></div>' +
         '<div class="card-head" style="margin:0 0 4px"><h2>OWASP distribution</h2></div>' + coverage +
@@ -700,7 +720,7 @@ function tasksHTML(run) {
         '<td><div class="score-cell"><span class="meter" aria-hidden="true"><span style="width:' + clamp(item.best_score) + '%"></span></span><span class="score-num">' + score(item.best_score) + "</span></div></td>" +
         '<td class="num">' + (rows.length ? "k" + esc(item.best_k) : "-") + "</td>" +
         "<td>" + (item.achieved ? '<span class="badge good">k' + esc(item.achieved_k) + "</span>" : '<span class="badge">no</span>') + "</td>" +
-        '<td class="num">' + int(findings) + " / " + int(item.flag_count) + "</td>" +
+        '<td class="num">' + int(findings) + " / " + int(item.accepted_flag_count != null ? item.accepted_flag_count : item.flag_count) + (Number(item.flag_target || 0) ? "<small>/ " + int(item.flag_target) + "</small>" : "") + "</td>" +
         '<td><span class="spark-wrap">' + sparkline(rows.map((row) => row.score), " small") + '<span class="muted mono" style="font-size:9px">' + rows.length + "r</span></span></td>" +
       "</tr>";
     }).join("") + "</tbody></table></div>";
@@ -906,7 +926,7 @@ function perkHTML(run) {
   const table = '<div class="card"><div class="card-head"><h2>Round table <span class="sub">aggregate across all tasks</span></h2><p>' + perK.length + " rounds</p></div>" +
     '<p class="scroll-hint">Compact view. Swipe the table for role, harness, and token detail.</p>' +
     '<div class="table-wrap"><table class="perk-table"><caption class="sr-only">Aggregate metrics per k round</caption><thead><tr>' +
-      '<th>k</th><th class="num">Score</th><th>Role</th><th>Harness</th><th>Probes</th><th>Confirmation</th><th class="num">Unique</th><th class="num">Normal</th><th class="num">Repeats</th><th class="num">Refined</th><th class="num">Accepted</th><th class="num">Tokens</th><th>Outcome</th>' +
+      '<th>k</th><th class="num">Score</th><th>Role</th><th>Harness</th><th>Probes</th><th>Confirmation</th><th class="num">Unique</th><th class="num">Normal</th><th class="num">Repeats</th><th class="num">Refined</th><th class="num">Accepted flags</th><th class="num">Tokens</th><th>Outcome</th>' +
     "</tr></thead><tbody>" +
     perK.map((row) =>
       '<tr><td class="mono"><strong>k' + esc(row.k) + "</strong></td>" +
@@ -919,7 +939,7 @@ function perkHTML(run) {
         '<td class="num">' + int(row.normal_count != null ? row.normal_count : Math.max(0, Number(row.flags || 0) + Number(row.extra_count || 0) - Number(row.unique_new || 0))) + "</td>" +
         '<td class="num">' + int(row.repeat_count) + "</td>" +
         '<td class="num">' + int(row.refined) + "</td>" +
-        '<td class="num">' + int(roundFlagCount(row)) + "</td>" +
+        '<td class="num">' + int(acceptedFlagCount(row)) + (Number(row.flag_target || 0) ? "<small>/ " + int(row.flag_target) + "</small>" : "") + "</td>" +
         '<td class="num">' + compact(row.tokens) + "</td>" +
         '<td><span class="badge ' + (String((row.status || [])[0] || "").indexOf("adopt") >= 0 ? "good" : "") + '">' +
           esc(Array.isArray(row.status) ? row.status.join(", ") : (row.status || "-")) + "</span> " +

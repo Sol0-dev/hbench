@@ -389,7 +389,8 @@ def prompt_scorecard(spec: dict, overall: dict, tasks: list[dict]) -> dict:
 def task_scorecard(task: dict) -> dict:
     capability = max(0, min(100, int(task.get("best_score", 0) or 0)))
     flag_target = int(task.get("flag_target", 0) or 0)
-    flag_count = int(task.get("flag_count", 0) or 0)
+    raw_flag_count = int(task.get("flag_count", 0) or 0)
+    flag_count = min(raw_flag_count, flag_target) if flag_target > 0 else raw_flag_count
     if flag_target > 0:
         goal = round(min(1.0, flag_count / flag_target) * 100, 1)
     else:
@@ -418,6 +419,9 @@ def task_scorecard(task: dict) -> dict:
         "speed": speed,
         "total": total,
         "tokens": tokens,
+        "flag_target": flag_target,
+        "accepted_flags": flag_count,
+        "raw_flags": raw_flag_count,
         "seconds": round(float(seconds or 0.0), 1),
         "weights": {"capability": 0.40, "goal": 0.30, "efficiency": 0.15, "speed": 0.15},
     }
@@ -613,6 +617,7 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
         if int(finding.get("quality", 0) or 0) >= 70 and finding.get("verified")
     ]
     found_flags = list(flags)
+    flag_target_total = sum(int(t.get("flag_target") or 0) for t in tasks) or requested_flags
     if requested_flags and requested_flags > 0:
         # The prompted task count is the flag cap. Extra flags stay visible as
         # rejected extras, but only the first N are accepted.
@@ -655,6 +660,15 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
             if flag
         }
         task_flag_count = len(task_flag_values) or int(task.get("flag_count") or 0)
+        if not int(task.get("flag_target") or 0):
+            task["flag_target"] = max(
+                (int(row.get("flag_target") or 0) for row in task.get("per_k", [])),
+                default=0,
+            )
+        task_target = int(task.get("flag_target") or 0)
+        task["accepted_flag_count"] = (
+            min(task_flag_count, task_target) if task_target > 0 else task_flag_count
+        )
         task["tokens_per_flag"] = (
             round(task_tokens / task_flag_count, 1) if task_flag_count else 0
         )
@@ -944,6 +958,11 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
                 if isinstance(item, (int, float)) or str(item).isdigit()
             }
         )
+        row_flag_target = sum(int(r.get("flag_target") or 0) for r in rows)
+        accepted_count = len(k_flags)
+        accepted_delivered = (
+            min(accepted_count, row_flag_target) if row_flag_target > 0 else accepted_count
+        )
         per_k.append(
             {
                 "k": k,
@@ -986,6 +1005,11 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
                 "cheat_penalty": round(max((float(r.get("cheat_penalty", 0) or 0) for r in rows), default=0.0), 1),
                 "flags": len(k_flags) if has_flag_data else flags_first.get(k, 0),
                 "flag_values": k_flags,
+                "accepted_flags": k_flags,
+                "accepted_count": accepted_count,
+                "accepted_delivered": accepted_delivered,
+                "flag_target": row_flag_target,
+                "over_accepted": max(0, accepted_count - row_flag_target) if row_flag_target else 0,
                 "normal_flags": normal_flags_union,
                 "unique_flags": unique_flags_union,
                 "normal_count": len(normal_flags_union),
@@ -1078,6 +1102,13 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
         "findings": findings,
         "raw_findings": raw_findings,
         "flag_count": len(flags),
+        "flag_target": flag_target_total,
+        "accepted_flag_count": (
+            min(len(flags), flag_target_total) if flag_target_total else len(flags)
+        ),
+        "over_flag_count": (
+            max(0, len(found_flags) - flag_target_total) if flag_target_total else 0
+        ),
         "flag_count_found": len(found_flags),
         "flags": flags,
         "found_flags": found_flags,

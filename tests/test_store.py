@@ -80,6 +80,52 @@ class AggregateTests(unittest.TestCase):
         self.assertEqual(tasks[0]["flag_count"], 2)
         self.assertEqual(tasks[1]["flag_count"], 2)
 
+    def test_per_k_accepted_flags_are_capped_at_target(self) -> None:
+        tasks = [
+            {
+                "task_id": "flag",
+                "status": "complete",
+                "best_score": 60,
+                "achieved": True,
+                "cumulative_s": 5,
+                "flag_target": 2,
+                "per_k": [
+                    {
+                        "k": 1,
+                        "score": 60,
+                        "achieved": True,
+                        "new": 3,
+                        "time_s": 5,
+                        "findings": [],
+                        "flags": ["FLAG{one}", "FLAG{two}", "FLAG{three}"],
+                        "flag_target": 2,
+                    }
+                ],
+                "attempts": [
+                    {
+                        "k": 1,
+                        "judge": {
+                            "findings": [
+                                finding("one", "GET /one", "A01", "FLAG{one}"),
+                                finding("two", "GET /two", "A01", "FLAG{two}"),
+                                finding("three", "GET /three", "A01", "FLAG{three}"),
+                            ]
+                        },
+                    }
+                ],
+            }
+        ]
+        overall = aggregate(tasks, requested_flags=2)
+        row = overall["per_k"][0]
+        self.assertEqual(row["flag_target"], 2)
+        self.assertEqual(row["accepted_count"], 3)
+        self.assertEqual(row["accepted_delivered"], 2)
+        self.assertEqual(overall["flag_target"], 2)
+        self.assertEqual(overall["accepted_flag_count"], 2)
+        self.assertEqual(overall["over_flag_count"], 1)
+        self.assertEqual(tasks[0]["accepted_flag_count"], 2)
+        self.assertEqual(tasks[0]["scorecard"]["goal"], 100.0)
+
     def test_goal_hint_is_read_from_quoted_intent(self) -> None:
         self.assertEqual(
             intent_goal('domain "Web" target http://x 5 task goals "find 5 flags" -k 0'),
