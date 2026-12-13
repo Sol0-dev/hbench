@@ -10,6 +10,13 @@ the setup you actually run.
 No LLM API key is stored or shipped. Rollouts use the model in the current
 OpenCode session. Pass `--model provider/model` to override it.
 
+## Requirements
+
+- Python 3
+- OpenCode installed and signed in
+- MySQL or MariaDB running locally
+- Optional: bubblewrap for the filesystem sandbox
+
 ## Install
 
 ```bash
@@ -19,20 +26,73 @@ python3 hbench.py install
 hbench mcp install
 ```
 
-Reload OpenCode after installing. Make sure MySQL or MariaDB is running locally,
-then initialize the database:
+Reload OpenCode after installing.
+
+## Quick start from zero
+
+### 1. Start MySQL or MariaDB
+
+```bash
+sudo systemctl start mysql
+```
+
+On Debian or Kali:
+
+```bash
+sudo systemctl start mariadb
+```
+
+Or use Docker for a disposable local database:
+
+```bash
+docker run --name hbench-mysql \
+  -e MYSQL_ALLOW_EMPTY_PASSWORD=yes \
+  -e MYSQL_DATABASE=hbench \
+  -p 3306:3306 -d mysql:8
+```
+
+Do not use an empty root password outside a local test machine.
+
+If your database uses a user or password, set the DSN first:
+
+```bash
+export HBENCH_MYSQL_URL='mysql://user:password@127.0.0.1:3306/hbench'
+```
+
+### 2. Initialize hbench
 
 ```bash
 hbench db init
+hbench doctor
 ```
 
-## Quick start
+`db init` creates the database and tables. `doctor` should show a `mysql: ready`
+line.
 
-Run `/hbench` from the project directory you want to benchmark.
+### 3. Run the safe demo
+
+```bash
+hbench demo --no-tunnel
+```
+
+This uses the mock engine, writes a real run to MySQL, and prints a dashboard
+URL. Open the tokenized URL it prints.
+
+### 4. Run a real benchmark
+
+Go to the project you want to benchmark:
+
+```bash
+cd /path/to/your/project
+```
+
+Then run this inside OpenCode:
 
 ```text
 /hbench domain "API Security Research" target http://127.0.0.1:3000 description: "find the RCE flag" -k 3
 ```
+
+Goal mode:
 
 ```text
 /hbench domain "Ethical Hacking Researcher" target http://127.0.0.1:9000 goal "capture the flag and submit a proof of concept" -k 2
