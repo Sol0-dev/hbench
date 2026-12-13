@@ -248,16 +248,19 @@ function probeChart(rows) {
   const data = (rows || []).filter(Boolean);
   const any = data.some((r) => (r.probe_scores || []).length || r.confirm_score != null);
   if (!data.length || !any) return emptyChart("No probe or confirmation data yet");
-  const W = chartWidth(720), H = 300, L = 42, R = 16, T = 20, B = 32;
+  const W = chartWidth(720), H = 300, L = 46, R = 20, T = 26, B = 48;
   const iw = W - L - R, ih = H - T - B;
-  const x = (i) => data.length === 1 ? L + iw / 2 : L + (i * iw) / (data.length - 1);
+  const slot = iw / data.length;
+  const x = (i) => L + slot * (i + 0.5);
   const y = (v) => T + ih - (clamp(v) / 100) * ih;
+  const kY = H - 24;
+  const statusY = H - 7;
   let out = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Probe spread and confirmation score per k">' +
-    "<title>Probe spread and confirmation score per k</title><desc>Each vertical range shows the spread of probe scores for a round. Diamonds mark the confirmation probe.</desc>";
+    "<title>Probe spread and confirmation score per k</title><desc>Each bucket shows the full probe range, one dot per probe, and the confirmation score or pending status below the round label.</desc>";
   [0, 25, 50, 75, 100].forEach((tick) => {
     const yy = y(tick).toFixed(1);
     out += '<line class="gridline" x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '"/>';
-    out += '<text x="' + (L - 7) + '" y="' + (Number(yy) + 3.5).toFixed(1) + '" text-anchor="end">' + tick + "</text>";
+    out += '<text x="' + (L - 8) + '" y="' + (Number(yy) + 3.5).toFixed(1) + '" text-anchor="end">' + tick + "</text>";
   });
   out += '<line class="axis" x1="' + L + '" x2="' + (W - R) + '" y1="' + (T + ih) + '" y2="' + (T + ih) + '"/>';
   data.forEach((r, i) => {
@@ -265,28 +268,46 @@ function probeChart(rows) {
     const probes = (r.probe_scores || []).map(Number).filter((v) => isFinite(v));
     if (probes.length) {
       const lo = Math.min.apply(null, probes), hi = Math.max.apply(null, probes);
-      out += '<line class="range" x1="' + cx.toFixed(1) + '" x2="' + cx.toFixed(1) + '" y1="' + y(lo).toFixed(1) + '" y2="' + y(hi).toFixed(1) + '"/>';
+      let topY = y(hi), bottomY = y(lo);
+      // Keep a visible range line even when every probe scored the same.
+      if (bottomY - topY < 9) {
+        const midY = (topY + bottomY) / 2;
+        topY = midY - 4.5;
+        bottomY = midY + 4.5;
+      }
+      out += '<line class="range" x1="' + cx.toFixed(1) + '" x2="' + cx.toFixed(1) + '" y1="' + topY.toFixed(1) + '" y2="' + bottomY.toFixed(1) + '"/>';
+      const counts = {};
       probes.forEach((p) => {
-        out += '<circle class="probe" cx="' + cx.toFixed(1) + '" cy="' + y(p).toFixed(1) + '" r="3.2">' +
-          "<title>k" + r.k + " probe: " + score(p) + "</title></circle>";
+        const key = score(p);
+        counts[key] = (counts[key] || 0) + 1;
       });
-      const mid = y((lo + hi) / 2);
-      if (W >= 500) {
-        const last = i === data.length - 1;
-        const labelX = last ? Number(cx) - 9 : Number(cx) + 9;
-        out += '<text class="val" x="' + labelX.toFixed(1) + '" y="' + (mid + 3).toFixed(1) + '" text-anchor="' + (last ? "end" : "start") + '">' + score(lo) + "-" + score(hi) + "</text>";
+      const seen = {};
+      probes.forEach((p) => {
+        const key = score(p);
+        const index = seen[key] || 0;
+        seen[key] = index + 1;
+        const count = counts[key];
+        const offset = count === 1 ? 0 : (index - (count - 1) / 2) * 7;
+        out += '<circle class="probe" cx="' + (cx + offset).toFixed(1) + '" cy="' + y(p).toFixed(1) + '" r="3.2">' +
+          "<title>k" + r.k + " probe: " + key + "</title></circle>";
+      });
+      if (W >= 480) {
+        const midY = (topY + bottomY) / 2;
+        out += '<text class="val range-label" x="' + (cx + 13).toFixed(1) + '" y="' + (midY + 3).toFixed(1) + '" text-anchor="start">' + score(lo) + "-" + score(hi) + "</text>";
       }
     }
     if (r.confirm_score != null) {
       const dy = y(r.confirm_score);
-      out += '<path class="confirm" d="M ' + cx.toFixed(1) + " " + (dy - 5).toFixed(1) + " L " + (Number(cx) + 5).toFixed(1) + " " + dy.toFixed(1) +
-        " L " + cx.toFixed(1) + " " + (dy + 5).toFixed(1) + " L " + (Number(cx) - 5).toFixed(1) + " " + dy.toFixed(1) + ' Z">' +
+      out += '<path class="confirm" d="M ' + cx.toFixed(1) + " " + (dy - 4.5).toFixed(1) + " L " + (Number(cx) + 4.5).toFixed(1) + " " + dy.toFixed(1) +
+        " L " + cx.toFixed(1) + " " + (dy + 4.5).toFixed(1) + " L " + (Number(cx) - 4.5).toFixed(1) + " " + dy.toFixed(1) + ' Z">' +
         "<title>k" + r.k + " confirmation: " + score(r.confirm_score) + (r.confirmed ? " confirmed" : " rejected") + "</title></path>";
-    } else {
-      const pendingAnchor = data.length === 1 ? "middle" : i === 0 ? "start" : i === data.length - 1 ? "end" : "middle";
-      out += '<text class="pending-label" x="' + cx.toFixed(1) + '" y="' + (T - 6) + '" text-anchor="' + pendingAnchor + '">pending</text>';
     }
-    out += '<text x="' + cx.toFixed(1) + '" y="' + (H - 10) + '" text-anchor="middle">k' + esc(r.k) + "</text>";
+    out += '<text x="' + cx.toFixed(1) + '" y="' + kY + '" text-anchor="middle">k' + esc(r.k) + "</text>";
+    if (r.confirm_score != null) {
+      out += '<text class="confirm-label" x="' + cx.toFixed(1) + '" y="' + statusY + '" text-anchor="middle">confirm ' + score(r.confirm_score) + "</text>";
+    } else {
+      out += '<text class="pending-label" x="' + cx.toFixed(1) + '" y="' + statusY + '" text-anchor="middle">pending</text>';
+    }
   });
   return out + "</svg>";
 }

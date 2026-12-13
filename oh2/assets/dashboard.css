@@ -165,7 +165,8 @@ main{width:100%;max-width:1540px;margin:0 auto;padding:15px 26px 34px;min-width:
 .compact-chart .val{font-size:8.5px}
 .chart .empty-text{fill:var(--muted);font-size:11px}
 
-.chart .pending-label{fill:var(--accent);font-size:9px;letter-spacing:.04em}
+.chart .pending-label{fill:var(--muted);font-size:9px;letter-spacing:.04em}
+.chart .confirm-label{fill:var(--accent);font-size:9px;font-weight:600;letter-spacing:.02em}
 .legend{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:8px;font-size:9.5px;line-height:1;color:var(--muted)}
 .legend span{display:inline-flex;align-items:center;gap:6px;line-height:1;white-space:nowrap}
 .legend i{width:8px;height:8px;border-radius:50%;background:var(--accent);display:inline-block;flex:0 0 8px;box-sizing:border-box}
