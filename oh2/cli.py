@@ -1349,7 +1349,18 @@ def cmd_doctor(args) -> int:
     print(f"dashboard:       {config.ASSETS / 'dashboard.html'}")
     print("api key:         not requested, model calls go through the current OpenCode session")
     print("open ended:      enabled with --open-ended or by saying open ended in /hbench")
-    server = dash.server_status(RunStore(args.runs_dir or config.DEFAULT_RUNS_DIR))
+    from . import db as db_layer
+
+    if not db_layer.enabled():
+        print("mysql:           disabled with HBENCH_DB_SYNC=off")
+    else:
+        try:
+            database = db_layer.Database()
+            database.init()
+            print(f"mysql:           ready at {database.redacted_url()}")
+        except Exception as exc:
+            print(f"mysql:           unavailable ({exc})")
+    server = dash.server_status(RunStore(args.runs_dir or config.DEFAULT_RUNS_DIR, require_db=False))
     print(f"dashboard server:{' running at ' + str(server.get('url')) if server.get('running') else ' stopped'}")
     print()
     profile = discovery.scan_project(Path.cwd())
@@ -1969,7 +1980,15 @@ def main(argv: list[str] | None = None) -> int:
         "serve": cmd_serve,
         "install": cmd_install,
     }
-    return handlers[args.command](args)
+    try:
+        return handlers[args.command](args)
+    except Exception as exc:
+        from .db import DatabaseUnavailable
+
+        if isinstance(exc, DatabaseUnavailable):
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        raise
 
 
 if __name__ == "__main__":

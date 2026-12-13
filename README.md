@@ -19,7 +19,12 @@ python3 hbench.py install
 hbench mcp install
 ```
 
-Reload OpenCode after installing.
+Reload OpenCode after installing. Make sure MySQL or MariaDB is running locally,
+then initialize the database:
+
+```bash
+hbench db init
+```
 
 ## Quick start
 
@@ -85,9 +90,15 @@ requests without the token return 403.
 Tabs: Overview, Tasks, Flags, Per-k, Activity, and Updates. The dashboard
 refreshes every second. Updates is read only.
 
-## MySQL backend, optional
+## MySQL backend
 
-MySQL is disabled unless `HBENCH_MYSQL_URL` is set.
+MySQL is part of the default setup. The default DSN is:
+
+```text
+mysql://root@127.0.0.1:3306/hbench
+```
+
+Set `HBENCH_MYSQL_URL` to use another server:
 
 ```bash
 export HBENCH_MYSQL_URL='mysql://user:password@127.0.0.1:3306/hbench'
@@ -107,8 +118,11 @@ hbench db update tasks 1 file.json
 hbench db delete-run <run-id>
 ```
 
-Set `HBENCH_DB_SYNC=off` for manual sync only, or change
+Set `HBENCH_DB_SYNC=off` only for a file-only development run. Change
 `HBENCH_DB_INTERVAL` to control live mirror frequency.
+
+If MySQL is unavailable, hbench exits with a clear error instead of silently
+running without the database.
 
 The JSON run store remains the live source of truth. MySQL is a synchronized
 backend. Row level CRUD edits MySQL directly. Use `db put` or `db sync` to
@@ -137,6 +151,14 @@ flags, private keys, `.env` values, customer data, and target credentials.
 - Force required to delete active or paused runs.
 
 ## Tests
+
+MySQL is required by default. For a file-only test run:
+
+```bash
+HBENCH_DB_SYNC=off python3 -m unittest discover -s tests -v
+```
+
+With MySQL running:
 
 ```bash
 python3 -m unittest discover -s tests -v

@@ -1,16 +1,17 @@
-"""Optional MySQL/MariaDB mirror and CRUD layer for hbench.
+"""MySQL/MariaDB persistence and CRUD layer for hbench.
 
-The JSON run store remains the source of truth for a live benchmark. When
-``HBENCH_MYSQL_URL`` is set, every saved run is mirrored into MySQL and the
-same data can be queried or edited through ``hbench db ...``.
+The JSON run store remains the live source of truth for a benchmark. Every
+saved run is mirrored into MySQL by default, and the same data can be queried
+or edited through ``hbench db ...``.
 
 DSN format::
 
     mysql://user:password@127.0.0.1:3306/hbench
 
 Environment:
-    HBENCH_MYSQL_URL   DSN for the database (empty disables the mirror)
-    HBENCH_DB_SYNC     ``live`` (default) or ``off`` for manual sync only
+    HBENCH_MYSQL_URL   DSN override (default: mysql://root@127.0.0.1:3306/hbench)
+    HBENCH_DB_SYNC     ``live`` (default) or ``off`` for a file-only dev run
+    HBENCH_DB_REQUIRED ``1`` (default) to fail when MySQL is unavailable
     HBENCH_DB_INTERVAL minimum seconds between live full-run mirrors (default 2)
 """
 
@@ -35,6 +36,11 @@ except Exception:  # pragma: no cover - exercised only without the driver
 
 DEFAULT_URL = "mysql://root@127.0.0.1:3306/hbench"
 MAX_ARTIFACT_BYTES = 1024 * 1024
+SCHEMA_READY: set[tuple[str, int, str]] = set()
+
+
+class DatabaseUnavailable(RuntimeError):
+    """Raised when the default MySQL backend cannot be reached."""
 RUN_FIELDS = {
     "run_id", "status", "domain", "target", "model", "engine", "k", "selection",
     "standard_name", "score", "capability_score", "flag_count", "finding_count",
@@ -306,7 +312,15 @@ def _env_url() -> str:
 
 
 def enabled() -> bool:
-    return bool(_env_url())
+    mode = os.environ.get("HBENCH_DB_SYNC", "live").strip().lower()
+    return mode not in ("off", "0", "false", "no")
+
+
+def required() -> bool:
+    if not enabled():
+        return False
+    value = os.environ.get("HBENCH_DB_REQUIRED", "1").strip().lower()
+    return value not in ("0", "false", "no", "off")
 
 
 def _dsn(url: str | None = None) -> dict[str, Any]:
@@ -417,10 +431,14 @@ class Database:
                 self.conn = None
 
     def init(self) -> None:
+        key = (self.config["host"], int(self.config["port"]), self.config["database"])
+        if key in SCHEMA_READY:
+            return
         with self.conn.cursor() as cur:
             for statement in DDL:
                 cur.execute(statement)
         self.conn.commit()
+        SCHEMA_READY.add(key)
 
     def columns(self, table: str) -> list[str]:
         self._table(table)

@@ -942,7 +942,14 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
 class RunStore:
     _TERMINAL = {"complete", "completed", "failed", "cancelled", "stopped", "budget_exhausted"}
 
-    def __init__(self, root: str | Path | None = None, *, create: bool = True, mirror: bool = True):
+    def __init__(
+        self,
+        root: str | Path | None = None,
+        *,
+        create: bool = True,
+        mirror: bool = True,
+        require_db: bool | None = None,
+    ):
         self.root = Path(root).expanduser() if root else config.runs_dir()
         if create:
             self.root.mkdir(parents=True, exist_ok=True)
@@ -953,16 +960,28 @@ class RunStore:
             self._db_interval = max(0.0, float(os.environ.get("HBENCH_DB_INTERVAL", "2") or 2))
         except ValueError:
             self._db_interval = 2.0
-        sync_mode = os.environ.get("HBENCH_DB_SYNC", "live").strip().lower()
-        if mirror and os.environ.get("HBENCH_MYSQL_URL", "").strip() and sync_mode not in ("off", "0", "false", "no"):
-            try:
-                from . import db as db_layer
+        if require_db is None:
+            require_db = os.environ.get("HBENCH_DB_REQUIRED", "1").strip().lower() not in (
+                "0", "false", "no", "off",
+            )
+        self._db_required = bool(require_db)
+        if mirror:
+            from . import db as db_layer
 
-                self._db = db_layer.Database()
-                self._db.init()
-            except Exception as exc:  # keep the JSON store working
-                self._db = None
-                self._db_warn(exc)
+            if db_layer.enabled():
+                try:
+                    self._db = db_layer.Database()
+                    self._db.init()
+                except Exception as exc:  # keep the JSON store working when allowed
+                    self._db = None
+                    if self._db_required:
+                        raise db_layer.DatabaseUnavailable(
+                            "MySQL is required but unavailable: "
+                            f"{exc}. Start MySQL or MariaDB, set HBENCH_MYSQL_URL "
+                            "if needed, or set HBENCH_DB_SYNC=off for a file-only "
+                            "development run."
+                        ) from exc
+                    self._db_warn(exc)
 
     def _db_warn(self, exc: Exception) -> None:
         if self._db_error_shown:
