@@ -666,22 +666,25 @@ class Database:
                 ):
                     accepted = row.get("flags") if isinstance(row.get("flags"), list) else []
                     extra = row.get("extra_flags") if isinstance(row.get("extra_flags"), list) else []
-                    new_flags = set(str(item) for item in (row.get("new_flags") or []))
                     repeat_flags = set(str(item) for item in (row.get("repeat_flags") or []))
-                    new_extra = set(str(item) for item in (row.get("new_extra_flags") or []))
+                    unique_flags = set(
+                        str(item)
+                        for item in (
+                            row.get("unique_flags")
+                            if isinstance(row.get("unique_flags"), list)
+                            else ([] if _int(row.get("k")) == 0 else (row.get("new_flags") or []))
+                        )
+                    )
                     for flag in accepted + extra:
                         if not flag:
                             continue
                         value = str(flag)
-                        status = "accepted" if flag in accepted else "extra"
-                        if value in new_extra:
-                            novelty = "new extra"
-                        elif value in new_flags:
-                            novelty = "new"
-                        elif value in repeat_flags or value in seen_flags:
-                            novelty = "repeat"
-                        else:
-                            novelty = "new extra" if status == "extra" else "new"
+                        status = "unique" if value in unique_flags else "normal"
+                        novelty = (
+                            "unique"
+                            if value in unique_flags
+                            else ("repeat" if value in repeat_flags or value in seen_flags else "normal")
+                        )
                         title, endpoint = finding_titles.get(value, ("", ""))
                         self._insert(cur, "flags", {
                             "run_id": run_id, "task_id": task_id,

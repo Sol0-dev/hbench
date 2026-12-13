@@ -585,6 +585,22 @@ def apply_capability_matrix(overall: dict, tasks: list[dict], prompt: dict, stat
     return overall
 
 
+def _finding_rows(value: object) -> list[dict]:
+    rows: list[dict] = []
+    if not isinstance(value, list):
+        return rows
+    for item in value:
+        if isinstance(item, dict):
+            key = str(item.get("id") or item.get("title") or "").strip()
+            title = str(item.get("title") or key)
+        else:
+            key = str(item).strip()
+            title = key
+        if key:
+            rows.append({"id": key, "title": title})
+    return rows
+
+
 def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
     done = [t for t in tasks if t.get("status") == "complete"]
     total = len(tasks)
@@ -753,6 +769,61 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
                 if item
             }
         )
+        normal_flags_union = sorted(
+            {
+                str(item)
+                for r in rows
+                for item in (r.get("normal_flags") if isinstance(r.get("normal_flags"), list) else [])
+                if item
+            }
+        )
+        unique_flags_union = sorted(
+            {
+                str(item)
+                for r in rows
+                for item in (r.get("unique_flags") if isinstance(r.get("unique_flags"), list) else [])
+                if item
+            }
+        )
+        has_flag_novelty = any(isinstance(r.get("unique_flags"), list) for r in rows)
+        normal_findings_map: dict[str, str] = {}
+        unique_findings_map: dict[str, str] = {}
+        all_findings_map: dict[str, str] = {}
+        round_findings_map: dict[str, str] = {}
+        for r in rows:
+            for item in _finding_rows(r.get("normal_findings")):
+                normal_findings_map[item["id"]] = item["title"]
+            for item in _finding_rows(r.get("unique_findings")):
+                unique_findings_map[item["id"]] = item["title"]
+            for item in _finding_rows(r.get("findings")):
+                all_findings_map[item["id"]] = item["title"]
+            for item in _finding_rows(r.get("round_findings")):
+                round_findings_map[item["id"]] = item["title"]
+        has_finding_novelty = any(isinstance(r.get("unique_findings"), list) for r in rows)
+        normal_findings_values = [
+            {"id": key, "title": title}
+            for key, title in sorted(normal_findings_map.items(), key=lambda item: (item[1].lower(), item[0]))
+        ]
+        unique_findings_values = [
+            {"id": key, "title": title}
+            for key, title in sorted(unique_findings_map.items(), key=lambda item: (item[1].lower(), item[0]))
+        ]
+        all_findings_values = [
+            {"id": key, "title": title}
+            for key, title in sorted(all_findings_map.items(), key=lambda item: (item[1].lower(), item[0]))
+        ]
+        round_findings_values = [
+            {"id": key, "title": title}
+            for key, title in sorted(round_findings_map.items(), key=lambda item: (item[1].lower(), item[0]))
+        ]
+        new_findings_count = (
+            len(unique_findings_values) if has_finding_novelty else first_seen.get(k, 0)
+        )
+        finding_total = (
+            len(all_findings_values)
+            if has_finding_novelty
+            else sum(count for first_k, count in first_seen.items() if first_k <= k)
+        )
         k_new = sorted(set(k_flags) | set(k_extra))
         tokens_per_flag = round(row_tokens / len(k_flags), 1) if k_flags else 0
         tokens_per_new_flag = round(row_tokens / len(k_new), 1) if k_new else 0
@@ -795,10 +866,6 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
                 if isinstance(item, (int, float)) or str(item).isdigit()
             }
         )
-        new_findings = finding_first.get(k, 0)
-        cumulative_findings = sum(
-            count for first_k, count in finding_first.items() if first_k <= k
-        )
         per_k.append(
             {
                 "k": k,
@@ -820,16 +887,31 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
                 "probe_scores": probe_scores,
                 "confirm_score": round(sum(confirm_scores) / len(confirm_scores), 1) if confirm_scores else None,
                 "confirmed": all(bool(r.get("confirmed")) for r in rows) if rows else False,
-                "new": len(k_new) if has_flag_data else first_seen.get(k, 0),
-                "new_findings": new_findings,
-                "finding_total": cumulative_findings,
+                "new": (
+                    len(unique_flags_union)
+                    if has_flag_novelty
+                    else (len(k_new) if has_flag_data else first_seen.get(k, 0))
+                ),
+                "new_findings": new_findings_count,
+                "finding_total": finding_total,
+                "findings": all_findings_values,
+                "normal_findings": normal_findings_values,
+                "unique_findings": unique_findings_values,
+                "round_findings": round_findings_values,
+                "finding_count": len(all_findings_values),
+                "normal_finding_count": len(normal_findings_values),
+                "unique_finding_count": len(unique_findings_values),
                 "flags": len(k_flags) if has_flag_data else flags_first.get(k, 0),
                 "flag_values": k_flags,
+                "normal_flags": normal_flags_union,
+                "unique_flags": unique_flags_union,
+                "normal_count": len(normal_flags_union),
+                "unique_count": len(unique_flags_union),
                 "extra_count": len(k_extra),
                 "extra_flags": k_extra,
                 "new_flags": new_flags,
                 "repeat_flags": repeat_flags,
-                "unique_new": len(new_flags),
+                "unique_new": len(unique_flags_union) if has_flag_novelty else len(new_flags),
                 "repeat_count": len(repeat_flags),
                 "new_extra_flags": new_extra_flags,
                 "new_extra_count": len(new_extra_flags),

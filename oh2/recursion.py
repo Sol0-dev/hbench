@@ -281,6 +281,7 @@ class TaskSession:
     best_judged: JudgeResult | None = None
     seen_ids: set[str] = field(default_factory=set)
     known_flags: set[str] = field(default_factory=set)
+    known_findings: dict[str, str] = field(default_factory=dict)
     adopted_k: list[int] = field(default_factory=list)
     time_to_achieve: float | None = None
 
@@ -290,6 +291,31 @@ def _flags_for_records(records: list[AttemptRecord]) -> list[str]:
     for record in records:
         found.update(finding_flags(record.judge or {}))
     return sorted(found)
+
+
+def _findings_for_records(records: list[AttemptRecord]) -> list[dict]:
+    """Return evidence-backed finding ids and titles from this k round."""
+    rows: dict[str, str] = {}
+    for record in records:
+        judged = record.judge or {}
+        for finding in judged.get("findings") or []:
+            if not isinstance(finding, dict):
+                continue
+            if finding.get("_evidence_ok") is False:
+                continue
+            key = str(
+                finding.get("id")
+                or finding.get("finding_id")
+                or finding.get("title")
+                or ""
+            ).strip()
+            if not key:
+                continue
+            rows.setdefault(key, str(finding.get("title") or key))
+    return [
+        {"id": key, "title": title}
+        for key, title in sorted(rows.items(), key=lambda item: (item[1].lower(), item[0]))
+    ]
 
 
 def _fresh_flags(flags: list[str], known: set[str]) -> list[str]:
@@ -409,9 +435,16 @@ def start_task(
     run.cumulative_s += duration
     seen_ids = set(judged.finding_ids)
     baseline_flags = _flags_for_records([record])
+    baseline_findings = _findings_for_records([record])
     review = review_flags(baseline_flags, flag_target, set())
-    accepted_flags = review.accepted
-    extra_flags = review.extra
+    # Baseline findings are normal. They are never unique or extra.
+    accepted_flags = sorted(baseline_flags)
+    extra_flags: list[str] = []
+    new_flags: list[str] = []
+    repeat_flags: list[str] = []
+    new_extra_flags: list[str] = []
+    accepted_new_flags: list[str] = []
+    accepted_repeat_flags: list[str] = []
     stage_achieved = (
         review.achieved if flag_target > 0 else bool(judged.achieved)
     )
@@ -440,7 +473,7 @@ def start_task(
             "probe_scores": [judged.score],
             "adopted_candidate": "base",
             "improved": 0,
-            "new": len(baseline_flags),
+            "new": 0,
             "refined": 0,
             "time_s": round(duration, 3),
             "cumulative_s": round(run.cumulative_s, 3),
@@ -451,17 +484,29 @@ def start_task(
             "harness_from": "project-base",
             "harness_from_k": None,
             "adopted_from": [],
+            "findings": baseline_findings,
+            "normal_findings": baseline_findings,
+            "unique_findings": [],
+            "round_findings": baseline_findings,
+            "finding_count": len(baseline_findings),
+            "normal_finding_count": len(baseline_findings),
+            "unique_finding_count": 0,
             "flags": accepted_flags,
             "flag_count": len(accepted_flags),
             "submitted": len(accepted_flags),
-            "extra_flags": extra_flags,
-            "extra_count": len(extra_flags),
-            "new_flags": sorted(baseline_flags),
+            "normal_flags": accepted_flags,
+            "unique_flags": [],
+            "normal_count": len(accepted_flags),
+            "unique_count": 0,
+            "extra_flags": [],
+            "extra_count": 0,
+            "new_flags": [],
             "repeat_flags": [],
-            "unique_new": len(baseline_flags),
+            "unique_new": 0,
             "repeat_count": 0,
             "new_extra_flags": [],
-            "new_extra_count": 0,        }
+            "new_extra_count": 0,
+        }
     )
     run.harness_history.append(
         {
@@ -484,6 +529,7 @@ def start_task(
         best_judged=judged,
         seen_ids=seen_ids,
         known_flags=set(baseline_flags),
+        known_findings={row["id"]: row["title"] for row in baseline_findings},
         time_to_achieve=time_to_achieve,
     )
 
@@ -745,6 +791,25 @@ def refine_round(
         if flag_target > 0
         else any(item[0].achieved for item in all_results)
     )
+    round_findings = _findings_for_records([item[0] for item in all_results])
+    known_findings = dict(session.known_findings)
+    unique_finding_rows = [
+        row for row in round_findings if row["id"] not in known_findings
+    ]
+    unique_finding_ids = {row["id"] for row in unique_finding_rows}
+    finding_map = dict(known_findings)
+    finding_map.update({row["id"]: row["title"] for row in round_findings})
+    finding_rows = [
+        {"id": key, "title": title}
+        for key, title in sorted(finding_map.items(), key=lambda item: (item[1].lower(), item[0]))
+    ]
+    normal_finding_rows = [
+        row for row in finding_rows if row["id"] not in unique_finding_ids
+    ]
+
+    unique_flags = list(new_flags)
+    cumulative_flags = set(session.known_flags) | set(round_flags)
+    normal_flags = sorted(cumulative_flags - set(unique_flags))
     for rec, judged_probe, _h, _d in all_results:
         rec.new_ids = sorted(set(judged_probe.finding_ids) - seen_ids)
     seen_ids.update(
@@ -789,7 +854,7 @@ def refine_round(
             "confirmed": bool(confirmed),
             "adopted_candidate": winner_rec.candidate if adopted_ok else "kept-best",
             "improved": improved,
-            "new": len(new_flags),
+            "new": len(unique_flags),
             "refined": refined,
             "time_s": round(round_duration, 3),
             "cumulative_s": round(run.cumulative_s, 3),
@@ -800,14 +865,25 @@ def refine_round(
             "harness_from": "project-base",
             "harness_from_k": None,
             "adopted_from": list(previous_adopted),
+            "findings": finding_rows,
+            "normal_findings": normal_finding_rows,
+            "unique_findings": unique_finding_rows,
+            "round_findings": round_findings,
+            "finding_count": len(finding_rows),
+            "normal_finding_count": len(normal_finding_rows),
+            "unique_finding_count": len(unique_finding_rows),
             "flags": accepted_flags,
             "flag_count": len(accepted_flags),
             "submitted": len(accepted_flags),
+            "normal_flags": normal_flags,
+            "unique_flags": unique_flags,
+            "normal_count": len(normal_flags),
+            "unique_count": len(unique_flags),
             "extra_flags": extra_flags,
             "extra_count": len(extra_flags),
             "new_flags": new_flags,
             "repeat_flags": repeat_flags,
-            "unique_new": len(new_flags),
+            "unique_new": len(unique_flags),
             "repeat_count": len(repeat_flags),
             "new_extra_flags": new_extra_flags,
             "new_extra_count": len(new_extra_flags),
@@ -861,6 +937,7 @@ def refine_round(
     session.best_judged = best_judged
     session.seen_ids = seen_ids
     session.known_flags.update(round_flags)
+    session.known_findings = finding_map
     return run
 
 
