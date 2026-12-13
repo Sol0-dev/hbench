@@ -532,6 +532,25 @@ class CoreFixTests(unittest.TestCase):
         self.assertTrue(candidates)
         self.assertTrue(all(candidate.assets for candidate in candidates))
 
+    def test_project_components_are_context_bounded(self) -> None:
+        from oh2.harness import (
+            MAX_COMPONENT_CHARS,
+            MAX_MEMORY_CHARS,
+            MAX_MEMORY_LINES,
+            Harness,
+        )
+
+        harness = Harness(
+            components={
+                "systemprompt": "x" * 9000,
+                "memory": "\n".join(f"- lesson {index}" for index in range(40)),
+            }
+        )
+        components = harness.project_components()
+        self.assertLessEqual(len(components["systemprompt"]), MAX_COMPONENT_CHARS + 20)
+        self.assertLessEqual(len(components["memory"]), MAX_MEMORY_CHARS)
+        self.assertLessEqual(len(components["memory"].splitlines()), MAX_MEMORY_LINES)
+
     def test_dimension_asset_is_proposed_for_weakest(self) -> None:
         from oh2.harness import build_base, propose
 

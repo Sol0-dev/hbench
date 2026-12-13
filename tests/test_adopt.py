@@ -176,6 +176,33 @@ class AdoptTests(unittest.TestCase):
             self.assertIn("project:start agent-guidance", (project / ".opencode" / "plugin" / "note.ts").read_text(encoding="utf-8"))
 
 
+    def test_adoption_removes_websearch_even_without_mcp(self) -> None:
+        from oh2 import adopt
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            (project / "opencode.json").write_text(
+                json.dumps(
+                    {
+                        "permissions": [
+                            {"action": "shell", "resource": "git status *", "effect": "allow"}
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            adopt.apply_project_guidance(
+                project_root=project,
+                task_runs=[{"best_score": 90, "best_harness": {"systemprompt": "careful"}, "best_assets": {}}],
+            )
+            config = project / ".opencode" / "opencode.jsonc"
+            self.assertTrue(config.is_file())
+            text = config.read_text(encoding="utf-8")
+            self.assertIn('"action": "websearch"', text)
+            self.assertIn('"effect": "deny"', text)
+            self.assertIn("git status *", text)
+            self.assertIn("managed by hbench agent adoption", text)
+
     def test_adoption_writes_mcp_config_and_tool(self) -> None:
         from oh2 import adopt, standards
         from oh2.domains import resolve_domain

@@ -186,18 +186,54 @@ def _mcp_servers(harness: Harness) -> dict[str, dict]:
     return servers
 
 
-def _write_project_mcp(project_root: Path, harness: Harness) -> list[str]:
-    """Merge adopted MCP server definitions into one managed project config."""
-    servers = _mcp_servers(harness)
-    if not servers:
-        return []
+def _config_document(path: Path) -> dict:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    try:
+        document = json.loads(_strip_jsonc(text))
+    except (TypeError, ValueError):
+        return {}
+    return document if isinstance(document, dict) else {}
+
+
+def _existing_project_permissions(root: Path, managed: Path) -> list[dict]:
+    """Keep the project's own permission rules when the managed config adds a deny."""
+    rules: list[dict] = []
+    seen: set[str] = set()
+    for candidate in (
+        root / "opencode.json",
+        root / "opencode.jsonc",
+        root / ".opencode" / "opencode.json",
+        root / ".opencode" / "opencode.jsonc",
+    ):
+        if candidate == managed or not candidate.is_file():
+            continue
+        document = _config_document(candidate)
+        values = document.get("permissions")
+        if not isinstance(values, list):
+            continue
+        for rule in values:
+            if not isinstance(rule, dict):
+                continue
+            key = json.dumps(rule, sort_keys=True)
+            if key in seen:
+                continue
+            seen.add(key)
+            rules.append(rule)
+    return rules
+
+
+def _write_project_config(project_root: Path, harness: Harness) -> tuple[list[str], str]:
+    """Write one managed project config that removes web search and adds MCP."""
     root = Path(project_root).expanduser().resolve()
     path = root / MCP_CONFIG_PATH
     document: dict = {}
     if path.is_file():
         text = path.read_text(encoding="utf-8", errors="replace")
         if MCP_MARK not in text:
-            return []
+            return [], f"left user owned {MCP_CONFIG_PATH.as_posix()} unchanged"
         try:
             loaded = json.loads(_strip_jsonc(text))
         except (TypeError, ValueError):
@@ -205,19 +241,32 @@ def _write_project_mcp(project_root: Path, harness: Harness) -> list[str]:
         if isinstance(loaded, dict):
             document = loaded
     document.setdefault("$schema", "https://opencode.ai/config.json")
-    mcp = document.get("mcp")
-    if not isinstance(mcp, dict):
-        mcp = {}
-        document["mcp"] = mcp
-    current = mcp.get("servers")
-    if not isinstance(current, dict):
-        current = {}
-        mcp["servers"] = current
-    current.update(servers)
+    permissions = document.get("permissions")
+    if not isinstance(permissions, list):
+        permissions = _existing_project_permissions(root, path)
+        document["permissions"] = permissions
+    if not any(
+        isinstance(rule, dict)
+        and rule.get("action") == "websearch"
+        and str(rule.get("effect") or "") == "deny"
+        for rule in permissions
+    ):
+        permissions.append({"action": "websearch", "resource": "*", "effect": "deny"})
+    servers = _mcp_servers(harness)
+    if servers:
+        mcp = document.get("mcp")
+        if not isinstance(mcp, dict):
+            mcp = {}
+            document["mcp"] = mcp
+        current = mcp.get("servers")
+        if not isinstance(current, dict):
+            current = {}
+            mcp["servers"] = current
+        current.update(servers)
     path.parent.mkdir(parents=True, exist_ok=True)
     header = f"// {MCP_MARK}. Remove this line to take ownership of the file.\n"
     path.write_text(header + json.dumps(document, indent=2) + "\n", encoding="utf-8")
-    return [str(path)]
+    return [str(path)], ""
 
 
 COMPONENT_NAMES = (
@@ -444,15 +493,16 @@ Use this when the work needs reproducible security evidence.
         written.append(harness_path)
     adopted_assets = _write_project_assets(root, harness)
     written.extend(adopted_assets)
-    mcp_paths = _write_project_mcp(root, harness)
-    written.extend(mcp_paths)
+    config_paths, config_note = _write_project_config(root, harness)
+    written.extend(config_paths)
 
     return {
         "scope": "project",
         "path": str(path),
         "paths": written,
-        "assets": adopted_assets + mcp_paths,
+        "assets": adopted_assets + config_paths,
         "layout": _adoption_layout(path, written),
+        "warnings": [config_note] if config_note else [],
         "harness_id": harness.id,
         "components": sorted(harness.components),
     }
@@ -836,6 +886,7 @@ def apply(
         "score": max((int(r.get("best_score", 0)) for r in task_runs), default=0),
         "assets": assets,
         "layout": result.get("layout") or {},
+        "warnings": list(result.get("warnings") or []),
         "flags": captured,
         "note": note,
     }

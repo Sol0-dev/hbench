@@ -14,6 +14,21 @@ from oh2.harness import build_base
 
 
 class ImprovementTests(unittest.TestCase):
+    def test_trim_value_keeps_rollout_json_bounded(self) -> None:
+        import json
+
+        from oh2.improvement import _trim_value
+
+        document = {
+            "transcript": [{"output": "x" * 5000, "input": "y" * 4000} for _ in range(100)],
+            "reasoning": ["z" * 3000 for _ in range(50)],
+        }
+        trimmed = _trim_value(document)
+        self.assertLessEqual(len(trimmed["transcript"]), 30)
+        self.assertLessEqual(len(trimmed["reasoning"]), 30)
+        self.assertLessEqual(len(trimmed["transcript"][0]["output"]), 1503)
+        json.dumps(trimmed)
+
     def test_library_persists_lessons_and_context_has_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             domain = resolve_domain("Web Application and API Security Researcher")

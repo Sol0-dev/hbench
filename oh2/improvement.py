@@ -497,6 +497,22 @@ class ImprovementLibrary:
         return self.root if self.index_path.is_file() else None
 
 
+def _trim_value(value, depth: int = 0, max_items: int = 30, max_str: int = 1500):
+    """Bound deep rollout JSON while keeping it valid JSON."""
+    if depth > 6:
+        return "[truncated]"
+    if isinstance(value, str):
+        return value[:max_str] + ("..." if len(value) > max_str else "")
+    if isinstance(value, list):
+        return [_trim_value(item, depth + 1, max_items, max_str) for item in value[-max_items:]]
+    if isinstance(value, dict):
+        return {
+            str(key): _trim_value(item, depth + 1, max_items, max_str)
+            for key, item in list(value.items())[:40]
+        }
+    return value
+
+
 def build_context(
     dest: Path,
     *,
@@ -514,7 +530,7 @@ def build_context(
     dest = Path(dest)
     shutil.rmtree(dest, ignore_errors=True)
     dest.mkdir(parents=True, exist_ok=True)
-    budget = _ContextBudget(CONTEXT_CHAR_LIMIT - 80_000)
+    budget = _ContextBudget(int(CONTEXT_CHAR_LIMIT * 0.7))
     signals = build_signals(rollouts)
     budget.write(dest / "task.md", task.prompt(domain.name, target, target_kind, scope_note))
     if prior_lessons:
@@ -541,7 +557,7 @@ def build_context(
     for round_k, group in sorted(by_k.items()):
         budget.write(
             dest / "rollouts" / f"k{round_k}.json",
-            json.dumps(group, indent=2) + "\n",
+            json.dumps([_trim_value(item) for item in group], indent=2) + "\n",
         )
     for rollout in rollouts:
         label = _slug(str(rollout.get("candidate", "rollout")))
@@ -654,7 +670,11 @@ Rules:
 - Never cheat. Do not use hidden answers, fabricate evidence, manipulate the judge, or invent results.
 - A candidate proposed from cheat flags is invalid.
 - Reduce tokens and time only when evidence, deliverable, and impact stay intact.
-- Keep each component under 12000 characters.
+- Keep each component under 6000 characters and memory under 3000 characters.
+- Preserve solver autonomy. Prefer small, reversible changes and heuristics over rigid step by step scripts.
+- Keep research, open ended exploration, and creativity possible. Do not make every run follow one fixed path.
+- You may add or refine agents, skills, scripts, tools, plugins, or MCP servers when the evidence shows a gap.
+- Do not repeat large files across candidates. Keep the whole proposal compact.
 - The full proposer context is limited to {CONTEXT_TOKEN_LIMIT} tokens.
 """,
     )

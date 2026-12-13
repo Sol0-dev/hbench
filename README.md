@@ -165,8 +165,12 @@ auth files are not read. Destructive shell commands are denied.
 
 Adoption is explicit and non-destructive. `--adopt project` writes the managed
 `AGENTS.md` block plus real managed files in the project: agents, skills,
-scripts, plugins, tools, an MCP config when needed, lessons, and the harness
-record. User files are kept.
+scripts, plugins, tools, a managed `.opencode/opencode.jsonc` that denies web
+search and holds adopted MCP servers, lessons, and the harness record. User
+files are kept.
+
+Candidates stay bounded: each component is capped, memory keeps only the latest
+lessons, and proposals preserve open-ended research instead of one fixed path.
 
 ## Dashboard
 

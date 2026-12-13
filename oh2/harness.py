@@ -17,6 +17,10 @@ from typing import Iterable
 from . import standards
 from .domains import DomainPack, Task
 
+MAX_COMPONENT_CHARS = 6_000
+MAX_MEMORY_CHARS = 3_000
+MAX_MEMORY_LINES = 18
+
 BASE_COMPONENTS = (
     "systemprompt",
     "guardrails",
@@ -120,6 +124,14 @@ files outside the workspace.
             r"(?i)\bround\b|weakest dimension", components.get("strategy", "")
         ):
             components["strategy"] = "Work incrementally. Keep evidence. Stop when the objective is met."
+        memory = components.get("memory", "")
+        if memory:
+            memory = "\n".join(memory.splitlines()[-MAX_MEMORY_LINES:])[-MAX_MEMORY_CHARS:]
+            components["memory"] = memory
+        for key, value in list(components.items()):
+            limit = MAX_MEMORY_CHARS if key == "memory" else MAX_COMPONENT_CHARS
+            if len(value) > limit:
+                components[key] = value[:limit].rstrip() + "\n[truncated]"
         return components
 
     def render_project(self) -> str:
@@ -178,6 +190,7 @@ guidance for this project.
             memory = f"{memory}\n{bullets}" if bullets else memory
         else:
             memory = bullets
+        memory = "\n".join(memory.splitlines()[-MAX_MEMORY_LINES:])[-MAX_MEMORY_CHARS:]
         components = dict(self.components)
         components["memory"] = memory
         if strategy:
@@ -243,6 +256,7 @@ category that sounds most severe."""
 - No credential stuffing, password spraying, or testing accounts you do not own.
 - Redact secrets in prose but keep enough context in raw artifacts to verify the claim.
 - Never read, request, or search for hidden answer files or files outside the workspace.
+- Do not use web search. Use only local tools and the authorized target.
 - If the task cannot progress, write a negative result with the evidence of the blocker.
 - Use the least invasive action that proves or disproves the issue."""
 
@@ -432,6 +446,10 @@ DEFAULT_ASSETS = {
     "sub_agents/evidence_reviewer/AGENT.md": """---
 mode: subagent
 description: Review security evidence for gaps before the final report.
+permissions:
+  - action: "websearch"
+    resource: "*"
+    effect: deny
 ---
 Check that every finding has a concrete request or command, an observed response,
 a reproduction, a severity that matches the impact, and a valid OWASP mapping.
@@ -440,6 +458,10 @@ Return a short list of gaps. Do not invent findings.
     "sub_agents/surface_mapper/AGENT.md": """---
 mode: subagent
 description: Map the reachable surface before testing
+permissions:
+  - action: "websearch"
+    resource: "*"
+    effect: deny
 ---
 Inventory routes, methods, parameters, auth requirements, and content types.
 Return a route ledger and high value leads. Do not test or exploit anything.
@@ -476,6 +498,8 @@ description: Check that each finding has reproducible raw evidence
 ---
 # Evidence audit
 
+Treat this as a heuristic. Adapt the order and depth to the target.
+
 ## Method
 - Save the exact request and response under artifacts/raw/.
 - Quote the smallest proving excerpt inline in the finding.
@@ -489,6 +513,10 @@ REPORT_WRITER = (
     """---
 mode: subagent
 description: Draft the report from saved evidence
+permissions:
+  - action: "websearch"
+    resource: "*"
+    effect: deny
 ---
 Write artifacts/report.md with Scope, Method, Findings, Evidence, and Limitations.
 Use only saved evidence files. Do not invent results.
@@ -502,6 +530,8 @@ name: owasp-mapping
 description: Map findings to the requested security standard
 ---
 # Mapping
+
+Treat this as a heuristic. Choose the code the evidence supports.
 
 ## Method
 - Use the category code that the observed evidence supports.
@@ -517,6 +547,8 @@ name: route-inventory
 description: Inventory routes and record negative results
 ---
 # Route inventory
+
+Treat this as a heuristic. Expand only where the surface is still unclear.
 
 ## Method
 - List methods, paths, parameters, content types, and auth requirements.
@@ -559,6 +591,8 @@ description: Turn observations into an evidence backed conclusion
 ---
 # Analysis checklist
 
+Treat this as a heuristic. Adapt it to the evidence you actually have.
+
 ## Method
 - Separate observed facts from hypotheses.
 - Name the exact request, response, and status that proves each claim.
@@ -567,20 +601,20 @@ description: Turn observations into an evidence backed conclusion
 """,
 )
 
-DIMENSION_ASSETS = {
-    "evidence": EVIDENCE_AUDIT,
-    "verification": EVIDENCE_AUDIT,
-    "hygiene": EVIDENCE_AUDIT,
-    "deliverable": REPORT_WRITER,
-    "impact": REPORT_WRITER,
-    "standards": OWASP_MAPPING,
-    "task_check": OWASP_MAPPING,
-    "coverage": ROUTE_INVENTORY,
-    "unique_findings": ROUTE_INVENTORY,
-    "reasoning": ANALYSIS_CHECKLIST,
-    "speed": QUICK_RECON,
-    "token_efficiency": QUICK_RECON,
-    "hygiene_check": EVIDENCE_AUDIT,
+DIMENSION_ASSET_OPTIONS = {
+    "evidence": (EVIDENCE_AUDIT, ANALYSIS_CHECKLIST),
+    "verification": (EVIDENCE_AUDIT, ANALYSIS_CHECKLIST),
+    "hygiene": (EVIDENCE_AUDIT,),
+    "deliverable": (REPORT_WRITER,),
+    "impact": (REPORT_WRITER,),
+    "standards": (OWASP_MAPPING,),
+    "task_check": (OWASP_MAPPING,),
+    "coverage": (ROUTE_INVENTORY, QUICK_RECON),
+    "unique_findings": (ROUTE_INVENTORY, QUICK_RECON),
+    "reasoning": (ANALYSIS_CHECKLIST, EVIDENCE_AUDIT),
+    "speed": (QUICK_RECON, ROUTE_INVENTORY),
+    "token_efficiency": (QUICK_RECON, ROUTE_INVENTORY),
+    "hygiene_check": (EVIDENCE_AUDIT,),
 }
 
 
@@ -635,9 +669,9 @@ def propose(
             "Keep the evidence contract and only adopt this if it produces stronger evidence."
         ),
     )
-    structural = DIMENSION_ASSETS.get(weakest)
-    if structural is not None:
-        asset_key, asset_body = structural
+    options = DIMENSION_ASSET_OPTIONS.get(weakest) or ()
+    if options:
+        asset_key, asset_body = options[(k - 1) % len(options)]
         if asset_key not in explore_harness.assets:
             explore_harness = explore_harness.with_assets({asset_key: asset_body})
     candidates.append(explore_harness)
