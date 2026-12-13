@@ -398,6 +398,8 @@ def model_candidates(
         label = _slug(str(item.get("label", "model")))
         if not _safe_harness(components, assets):
             continue
+        if not _small_refinement(base, components, assets, edits):
+            continue
         result.append(
             Harness(
                 components=components,
@@ -424,6 +426,40 @@ def _safe_harness(components: dict, assets: dict | None = None) -> bool:
         r"(?i)\bflag\{[^}]+\}",
     )
     return not any(re.search(pattern, blob) for pattern in bad)
+
+
+def _small_refinement(
+    base: Harness, components: dict, assets: dict, edits: list
+) -> bool:
+    """Keep k updates as small refinements on top of the existing harness.
+
+    A candidate may change at most two components, may not delete most of an
+    existing component, and may add only two short edits and one small asset.
+    This prevents a k round from overloading the project harness.
+    """
+    changed = 0
+    for key, old in base.components.items():
+        new = components.get(key, old)
+        if new == old:
+            continue
+        changed += 1
+        old_len = len(str(old or ""))
+        new_len = len(str(new or ""))
+        if new_len > max(old_len + 1200, int(old_len * 1.25)):
+            return False
+        if old_len > 200 and new_len < int(old_len * 0.6):
+            return False
+    if changed > 2:
+        return False
+    if len(edits) > 2:
+        return False
+    if any(len(str(edit or "")) > 240 for edit in edits):
+        return False
+    if len(assets) > 1:
+        return False
+    if any(len(str(value or "")) > 6000 for value in assets.values()):
+        return False
+    return True
 
 
 def seed_from_library(library: ImprovementLibrary, domain: DomainPack, task: Task) -> Harness:

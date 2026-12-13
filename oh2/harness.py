@@ -163,7 +163,7 @@ guidance for this project.
         seen = {str(item).strip() for item in self.edits if str(item).strip()}
         clean: list[str] = []
         for raw in edits:
-            value = str(raw or "").strip()
+            value = str(raw or "").strip()[:240]
             if not value or value in seen:
                 continue
             seen.add(value)
@@ -172,7 +172,7 @@ guidance for this project.
             return replace(self, label=label)
         memory = self.components.get("memory", "").rstrip()
         lower_memory = memory.lower()
-        fresh = [item for item in clean if item.lower() not in lower_memory]
+        fresh = [item for item in clean if item.lower() not in lower_memory][:3]
         bullets = "\n".join(f"- {item}" for item in fresh)
         if memory:
             memory = f"{memory}\n{bullets}" if bullets else memory
@@ -181,7 +181,17 @@ guidance for this project.
         components = dict(self.components)
         components["memory"] = memory
         if strategy:
-            components["strategy"] = strategy.strip()
+            existing = components.get("strategy", "").rstrip()
+            strategy_text = re.sub(r"(?i)^\s*Round\s+\d+\s*", "", strategy.strip()).strip()
+            line = "- " + strategy_text
+            if strategy_text and line not in existing:
+                combined = (existing + "\n" + line).strip()
+                lines = combined.splitlines()
+                if len(lines) > 14:
+                    combined = "\n".join(lines[-14:])
+                if len(combined) > 2400:
+                    combined = combined[-2400:]
+                components["strategy"] = combined
         return replace(
             self,
             components=components,
