@@ -166,7 +166,8 @@ def _wrapper(
         path.mkdir(parents=True, exist_ok=True)
     wrapper_dir = (Path(aux_dir).parent if aux_dir is not None else workspace.parent) / ".sandbox"
     wrapper_dir.mkdir(parents=True, exist_ok=True)
-    script = wrapper_dir / ("sh-" + workspace.name)
+    script_name = Path(aux_dir).name if aux_dir is not None else workspace.name
+    script = wrapper_dir / ("sh-" + script_name)
     binds: list[str] = []
     for system in ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/opt", "/usr/local"):
         if Path(system).exists():

@@ -366,7 +366,7 @@ def _env(req: AttemptRequest) -> dict[str, str]:
     # Neutral marker used only by the local MCP guard. No run id, task id, k,
     # candidate, benchmark name, or score is exposed to the child process.
     env["AGENT_WORKSPACE"] = str(_agent_cwd(req))
-    if req.harness_scope in ("global", "both"):
+    if req.harness_scope in ("global", "both") and not _in_place(req):
         config_home = req.workspace / ".config"
         config_home.mkdir(parents=True, exist_ok=True)
         env["XDG_CONFIG_HOME"] = str(config_home)
