@@ -446,6 +446,8 @@ def start_task(
             "notes": [baseline_note],
             "edits": [],
             "status": "baseline",
+            "role": "baseline",
+            "harness_from_k": 0,
             "flags": accepted_flags,
             "flag_count": len(accepted_flags),
             "submitted": len(accepted_flags),
@@ -518,6 +520,7 @@ def refine_round(
 ) -> TaskRun:
     """Run one k round for a task, starting from a fresh flag and score count."""
     run = session.run
+    harness_from_k = run.best_k
     if work_root is None:
         work_root = workspaces / ".work"
     best_harness = session.best_harness
@@ -790,6 +793,8 @@ def refine_round(
             "notes": notes[:6],
             "edits": list(proposed_edits),
             "status": "adopted" if adopted_ok else "rejected",
+            "role": "first-improvement" if k == 1 else "improvement",
+            "harness_from_k": harness_from_k,
             "flags": accepted_flags,
             "flag_count": len(accepted_flags),
             "submitted": len(accepted_flags),

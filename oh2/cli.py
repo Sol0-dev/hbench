@@ -1010,7 +1010,7 @@ def _run_from_args(args, intent: str) -> int:
                     dash.render(store, run_id)
                     stop_run = True
                     break
-                print(f"  [k{round_k}] {task.id} | {task.title}")
+                print(f"  [k{round_k}] {task.id} | {task.title}" + (" | first improvement" if round_k == 1 else ""))
                 emit_event({"type": "task_started", "task": task.id, "k": round_k})
                 try:
                     refine_round(
