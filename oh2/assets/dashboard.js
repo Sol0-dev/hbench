@@ -941,7 +941,10 @@ function perkHTML(run) {
     perK.map((row) => {
       const matrix = row.matrix || {};
       const components = matrix.components || {};
-      return '<tr><td class="mono">k' + esc(row.k) + '</td><td class="num"><strong>' + score(matrix.score) + "</strong></td>" +
+      const judgeText = (matrix.judges || [])
+        .map((judge) => (judge.name || judge.id || "judge") + ": " + score(judge.score))
+        .join(" | ");
+      return '<tr><td class="mono">k' + esc(row.k) + '</td><td class="num" title="' + esc(judgeText) + '"><strong>' + score(matrix.score) + "</strong></td>" +
         matrixKeys.map((item) => '<td class="num">' + (components[item[0]] != null ? score(components[item[0]]) : "-") + "</td>").join("") +
         '<td class="num">' + (matrix.cheat_penalty ? '<span class="badge warn">-' + score(matrix.cheat_penalty) + "</span>" : '<span class="badge good">clean</span>') + "</td></tr>";
     }).join("") + "</tbody></table></div></div>";

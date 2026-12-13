@@ -427,15 +427,23 @@ PANEL_PROFILES = (
     },
     {
         "id": "task",
-        "name": "Task, schema, efficiency, and reasoning auditor",
-        "personality": "Strict completion. Score the task once, then the cost and reasoning.",
+        "name": "Task completion and schema auditor",
+        "personality": "Strict completion. The task check and schema must hold.",
         "minimum": 50,
         "weights": {
             "task_check": 15.0,
             "schema": 5.0,
+        },
+    },
+    {
+        "id": "efficiency",
+        "name": "Efficiency, Speed, Reasoning, and Unique findings auditor",
+        "personality": "Strict cost and effort. Fewer tokens, less time, real effort, new findings, no cheating.",
+        "minimum": 45,
+        "weights": {
             "token_efficiency": 8.0,
             "speed": 4.0,
-            "reasoning": 4.0,
+            "reasoning_effort": 4.0,
             "unique_findings": 4.0,
         },
     },
@@ -454,6 +462,17 @@ def _run_profile(profile: dict, breakdown: dict, checks: dict) -> dict:
         for name, weight in profile["weights"].items()
         if name in breakdown
     }
+    if not weights:
+        return {
+            "id": profile["id"],
+            "name": profile["name"],
+            "personality": profile["personality"],
+            "score": 100.0,
+            "minimum": profile["minimum"],
+            "passed": True,
+            "applicable": False,
+            "limit_tokens": JUDGE_CONTEXT_TOKEN_LIMIT,
+        }
     total_weight = sum(weights.values()) or 1.0
     score = sum(_dimension_ratio(breakdown, name) * weight for name, weight in weights.items())
     score = round((score / total_weight) * 100, 1)
@@ -465,6 +484,8 @@ def _run_profile(profile: dict, breakdown: dict, checks: dict) -> dict:
         "score": score,
         "minimum": profile["minimum"],
         "passed": passed,
+        "applicable": True,
+        "limit_tokens": JUDGE_CONTEXT_TOKEN_LIMIT,
     }
 
 
@@ -475,7 +496,8 @@ def judge_panel(breakdown: dict, checks: dict) -> tuple[list[dict], int, bool]:
     weights = {
         "evidence": 0.45,
         "standards": 0.15,
-        "task": 0.40,
+        "task": 0.20,
+        "efficiency": 0.20,
     }
     total_weight = sum(weights.values()) or 1.0
     score = sum(item["score"] * weights.get(item["id"], 0.0) for item in profiles)
@@ -743,7 +765,9 @@ def judge_workspace(
         * 10.0,
     )
     if context:
-        breakdown["reasoning"] = _points("reasoning", int(round(effort)), 100, "reasoning effort and creativity")
+        breakdown["reasoning_effort"] = _points(
+            "reasoning_effort", int(round(effort)), 100, "reasoning effort and creativity"
+        )
         breakdown["unique_findings"] = _points(
             "unique_findings", int(round(unique_points)), 100, f"{unique_count} unique finding(s) this k"
         )
@@ -809,6 +833,7 @@ def judge_workspace(
         "available_weight": round(matrix_weight, 1),
         "cheat_penalty": cheat_penalty,
         "score": matrix_score,
+        "judges": profiles,
     }
     checks["critical_ok"] = critical_ok
     checks["panel_passed"] = panel_passed

@@ -840,6 +840,38 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
         ]
         matrix = {}
         if matrix_rows:
+            judge_scores: dict[str, dict] = {}
+            for matrix_row in matrix_rows:
+                for judge in matrix_row.get("judges") or []:
+                    if not isinstance(judge, dict):
+                        continue
+                    key = str(judge.get("id") or judge.get("name") or "")
+                    if not key:
+                        continue
+                    row = judge_scores.setdefault(
+                        key,
+                        {
+                            "id": judge.get("id", key),
+                            "name": judge.get("name", key),
+                            "minimum": judge.get("minimum"),
+                            "scores": [],
+                            "passed": True,
+                        },
+                    )
+                    if isinstance(judge.get("score"), (int, float)):
+                        row["scores"].append(float(judge["score"]))
+                    if judge.get("passed") is False:
+                        row["passed"] = False
+            judges = [
+                {
+                    "id": row["id"],
+                    "name": row["name"],
+                    "minimum": row["minimum"],
+                    "score": round(sum(row["scores"]) / len(row["scores"]), 1) if row["scores"] else None,
+                    "passed": row["passed"],
+                }
+                for row in judge_scores.values()
+            ]
             matrix = {
                 "components": {
                     key: round(sum(values) / len(values), 1)
@@ -850,6 +882,7 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
                 "cheat_penalty": round(
                     max((float(r.get("cheat_penalty", 0) or 0) for r in matrix_rows), default=0.0), 1
                 ),
+                "judges": judges,
             }
         reasoning_values = [
             float(r.get("reasoning_effort"))

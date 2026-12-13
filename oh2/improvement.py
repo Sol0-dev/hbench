@@ -288,6 +288,8 @@ def build_signals(rollouts: list[dict]) -> dict:
             matrix = score_matrix(components, cheat_penalty)
             if isinstance(judge_matrix.get("score"), (int, float)):
                 matrix["score"] = round(float(judge_matrix["score"]), 1)
+            if isinstance(judge_matrix.get("judges"), list):
+                matrix["judges"] = judge_matrix["judges"]
         else:
             speed = (
                 round(min(100.0, (SPEED_REFERENCE_SECONDS / duration) * 100.0), 1)
