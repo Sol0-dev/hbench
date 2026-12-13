@@ -213,7 +213,7 @@ function topBarPath(x, y, w, h, radius) {
 function findingsChart(rows) {
   const data = (rows || []).filter(Boolean);
   if (!data.length) return emptyChart("No rounds recorded yet", true);
-  const W = chartWidth(520), H = 150, L = 40, R = 22, T = 26, B = 34;
+  const W = chartWidth(720), H = 300, L = 42, R = 16, T = 20, B = 32;
   const iw = W - L - R, ih = H - T - B;
   const freshOf = (r) => Number(r.new_findings != null ? r.new_findings : (r.new || 0));
   const refinedOf = (r) => Number(r.refined || 0);
@@ -223,7 +223,7 @@ function findingsChart(rows) {
   const slot = iw / data.length;
   const barW = Math.max(12, Math.min(44, slot * 0.4));
   const baseY = y(0);
-  let out = '<svg class="compact-chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="New findings and harness refinements per k">' +
+  let out = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="New findings and harness refinements per k">' +
     "<title>New findings and harness refinements per k</title><desc>Stacked bars show findings first seen in each round and the harness refinements applied in that round.</desc>";
   [0, yMax / 2, yMax].forEach((tick) => {
     const yy = y(tick).toFixed(1);
