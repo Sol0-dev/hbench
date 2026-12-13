@@ -769,7 +769,7 @@ def _run_from_args(args, intent: str) -> int:
                     if event.get(key) is not None
                 }
                 trace.append(row)
-                live["trace"] = trace[-30:]
+                live["trace"] = trace[-200:]
                 doc_live["live"] = live
                 doc_live["status"] = "running"
                 store.save(run_id, doc_live)
