@@ -972,6 +972,15 @@ def _health(url: str, timeout: float = 1.0) -> bool:
         return False
 
 
+def _server_matches(status: dict, host: str, port: int) -> bool:
+    try:
+        same_host = str(status.get("host") or "") == str(host)
+        same_port = int(status.get("port") or 0) == int(port)
+    except (TypeError, ValueError):
+        return False
+    return same_host and same_port
+
+
 def start_background(
     store: RunStore,
     *,
@@ -981,7 +990,10 @@ def start_background(
 ) -> dict:
     status = server_status(store)
     if status.get("running"):
-        return status
+        if _server_matches(status, host, port):
+            return status
+        # The requested bind address or port changed, so restart on the new one.
+        stop_background(store)
     render(store)
     admin_token = secrets.token_urlsafe(24)
     env = dict(os.environ)

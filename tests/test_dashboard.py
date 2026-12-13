@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from oh2 import dashboard, standards
 from oh2.domains import Task
@@ -54,6 +56,36 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(data["currentRunId"], "run-empty")
             self.assertIn("web2025", data["catalogs"])
             self.assertIn("api2023", data["catalogs"])
+
+    def test_server_matches_requires_same_host_and_port(self) -> None:
+        self.assertTrue(dashboard._server_matches({"host": "0.0.0.0", "port": 8787}, "0.0.0.0", 8787))
+        self.assertFalse(dashboard._server_matches({"host": "127.0.0.1", "port": 8787}, "0.0.0.0", 8787))
+        self.assertFalse(dashboard._server_matches({"host": "0.0.0.0", "port": 9000}, "0.0.0.0", 8787))
+
+    def test_start_background_restarts_on_a_new_bind_address(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = RunStore(tmp)
+            status = {"running": True, "host": "127.0.0.1", "port": 8787, "local": "http://127.0.0.1:8787/index.html"}
+            with mock.patch.object(dashboard, "server_status", return_value=status), \
+                 mock.patch.object(dashboard, "stop_background") as stop, \
+                 mock.patch.object(dashboard, "render"), \
+                 mock.patch.object(dashboard, "_health", return_value=True), \
+                 mock.patch.object(dashboard.subprocess, "Popen") as popen:
+                popen.return_value.pid = os.getpid()
+                meta = dashboard.start_background(store, host="0.0.0.0", port=8787, tunnel=False)
+            stop.assert_called_once()
+            self.assertEqual(meta["host"], "0.0.0.0")
+            self.assertEqual(meta["port"], 8787)
+
+    def test_start_background_reuses_the_same_bind(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = RunStore(tmp)
+            status = {"running": True, "host": "0.0.0.0", "port": 8787}
+            with mock.patch.object(dashboard, "server_status", return_value=status), \
+                 mock.patch.object(dashboard, "stop_background") as stop:
+                meta = dashboard.start_background(store, host="0.0.0.0", port=8787, tunnel=False)
+            stop.assert_not_called()
+            self.assertEqual(meta, status)
 
     def test_export_run_builds_cot_and_events(self) -> None:
         from oh2.dashboard import export_run
