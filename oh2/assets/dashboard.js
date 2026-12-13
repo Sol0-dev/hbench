@@ -55,6 +55,24 @@ function roundFlagCount(row) {
   if (Array.isArray(row.flags)) return row.flags.length;
   return Number(row.flags || row.flag_count || 0);
 }
+function listValue(value) {
+  if (Array.isArray(value)) return value.filter((item) => item !== "" && item != null);
+  if (value == null || value === "") return [];
+  return [value];
+}
+function roleText(row) {
+  const roles = listValue(row.role);
+  return roles.length ? roles.join(", ") : "-";
+}
+function harnessText(row) {
+  const sources = listValue(row.harness_from);
+  let text = sources.length ? sources.join(", ") : "project-base";
+  const fromK = listValue(row.harness_from_k);
+  if (fromK.length) text += " k" + fromK.join("/k");
+  const adopted = listValue(row.adopted_from).slice().sort((a, b) => Number(a) - Number(b));
+  if (adopted.length) text += " + " + adopted.map((k) => "k" + k).join(", ");
+  return text;
+}
 function probeText(row) {
   const probes = row.probe_scores || [];
   return probes.length ? probes.map(score).join(" / ") : "-";
@@ -165,13 +183,15 @@ function findingsChart(rows) {
   if (!data.length) return emptyChart("No rounds recorded yet", true);
   const W = chartWidth(520), H = 140, L = 34, R = 14, T = 18, B = 32;
   const iw = W - L - R, ih = H - T - B;
-  const top = Math.max(1, Math.max.apply(null, data.map((r) => Number(r.new || 0) + Number(r.refined || 0))));
+  const freshOf = (r) => Number(r.new_findings != null ? r.new_findings : (r.new || 0));
+  const refinedOf = (r) => Number(r.refined || 0);
+  const top = Math.max(1, Math.max.apply(null, data.map((r) => freshOf(r) + refinedOf(r))));
   const yMax = top <= 4 ? 4 : Math.ceil(top / 2) * 2;
   const y = (v) => T + ih - (Math.max(0, Number(v) || 0) / yMax) * ih;
   const slot = iw / data.length;
   const barW = Math.max(16, Math.min(88, slot * 0.64));
-  let out = '<svg class="compact-chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="New findings and refinements per k">' +
-    "<title>New findings and refinements per k</title><desc>Stacked bars show new findings and refined findings for each round.</desc>";
+  let out = '<svg class="compact-chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="New findings and harness refinements per k">' +
+    "<title>New findings and harness refinements per k</title><desc>Stacked bars show findings first seen in each round and the harness refinements applied in that round.</desc>";
   [0, yMax / 2, yMax].forEach((tick) => {
     const yy = y(tick).toFixed(1);
     out += '<line class="gridline" x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '"/>';
@@ -180,14 +200,14 @@ function findingsChart(rows) {
   out += '<line class="axis" x1="' + L + '" x2="' + (W - R) + '" y1="' + (T + ih) + '" y2="' + (T + ih) + '"/>';
   data.forEach((r, i) => {
     const cx = L + slot * (i + 0.5);
-    const fresh = Number(r.new || 0), refined = Number(r.refined || 0);
+    const fresh = freshOf(r), refined = refinedOf(r);
     const yFresh = y(fresh), yAll = y(fresh + refined);
     out += '<rect class="bar-new" x="' + (cx - barW / 2).toFixed(1) + '" y="' + yFresh.toFixed(1) + '" width="' + barW.toFixed(1) +
       '" height="' + Math.max(0, y(0) - yFresh).toFixed(1) + '">' +
       "<title>k" + r.k + " new findings: " + fresh + "</title></rect>";
     out += '<rect class="bar-refined" x="' + (cx - barW / 2).toFixed(1) + '" y="' + yAll.toFixed(1) + '" width="' + barW.toFixed(1) +
       '" height="' + Math.max(0, yFresh - yAll).toFixed(1) + '">' +
-      "<title>k" + r.k + " refined findings: " + refined + "</title></rect>";
+      "<title>k" + r.k + " harness refinements: " + refined + "</title></rect>";
     if (fresh + refined > 0) {
       out += '<text class="val" x="' + cx.toFixed(1) + '" y="' + (yAll - 5).toFixed(1) + '" text-anchor="middle">' + (fresh + refined) + "</text>";
     }
@@ -363,7 +383,7 @@ function renderHead() {
   }
   $("#count-flags").textContent = flagCount;
   $("#count-perk").textContent = perK.length;
-  $("#count-activity").textContent = ((run.live || {}).trace || []).length;
+  $("#count-activity").textContent = activityView(run).trace.length;
   $("#count-updates").textContent = updateItems(run);
 }
 
@@ -432,9 +452,9 @@ function overviewHTML(run) {
         '<div class="chart">' + trendChart(perK) + "</div>" +
         (perK.length ? '<div class="legend"><span><i></i>adopted score</span><span><i class="gray"></i>probe</span><span><i class="hollow"></i>confirmation</span><span><i class="dash"></i>pending</span></div>' : "") +
       "</div>" +
-      '<div class="card"><div class="card-head"><h2>Findings per k <span class="sub">new and refined</span></h2></div>' +
+      '<div class="card"><div class="card-head"><h2>Findings per k <span class="sub">new findings and harness refinements</span></h2></div>' +
         '<div class="chart">' + findingsChart(perK) + "</div>" +
-        (perK.length ? '<div class="legend"><span><i></i>new</span><span><i class="tint"></i>refined</span></div>' : "") +
+        (perK.length ? '<div class="legend"><span><i></i>new finding</span><span><i class="tint"></i>harness refinement</span></div>' : "") +
       "</div>" +
     "</div>" +
     '<div class="triple">' +
@@ -472,18 +492,21 @@ function taskInspector(run, task) {
   const rows = task.per_k || [];
   const perKTable = rows.length
     ? '<div class="table-wrap"><table class="small-table task-rounds"><caption class="sr-only">Round breakdown for ' + esc(task.title) + '</caption><thead><tr>' +
-        "<th>k</th><th class=\"num\">Score</th><th>Probes</th><th>Confirm</th><th class=\"num\">New</th><th class=\"num\">Refined</th><th>Flags</th><th class=\"num\">Time</th>" +
+        "<th>k</th><th class=\"num\">Score</th><th>Role</th><th>Harness</th><th>Probes</th><th>Confirm</th><th class=\"num\">New</th><th class=\"num\">Repeats</th><th class=\"num\">Extra</th><th class=\"num\">Refined</th><th>Flags</th>" +
       "</tr></thead><tbody>" +
       rows.map((row) =>
         '<tr class="' + (state.focusK === row.k ? "is-focus" : "") + '">' +
           '<td class="mono">k' + esc(row.k) + "</td>" +
           '<td class="num">' + score(row.score) + "</td>" +
+          '<td>' + esc(roleText(row)) + "</td>" +
+          '<td class="mono">' + esc(harnessText(row)) + "</td>" +
           '<td class="mono">' + esc(probeText(row)) + "</td>" +
           "<td>" + confirmBadge(row, true) + "</td>" +
-          '<td class="num">' + int(row.new) + "</td>" +
+          '<td class="num">' + int(row.unique_new != null ? row.unique_new : row.new) + "</td>" +
+          '<td class="num">' + int(row.repeat_count) + "</td>" +
+          '<td class="num">' + int(row.extra_count) + "</td>" +
           '<td class="num">' + int(row.refined) + "</td>" +
           '<td class="mono">' + int(roundFlagCount(row)) + "</td>" +
-          '<td class="num">' + dur(row.time_s) + "</td>" +
         "</tr>"
       ).join("") + "</tbody></table></div>"
     : '<div class="empty small">No rounds recorded for this task.</div>';
@@ -651,9 +674,69 @@ async function downloadExport(kind) {
   }
 }
 
-function activityHTML(run) {
+function attemptActivity(run) {
+  let best = null;
+  (run.tasks || []).forEach((task) => {
+    (task.attempts || []).forEach((attempt) => {
+      if (!attempt) return;
+      const has = (attempt.transcript || []).length || (attempt.reasoning || []).length;
+      if (!has) return;
+      const k = Number(attempt.k || 0);
+      if (!best || k >= best.k) best = {task: task, attempt: attempt, k: k};
+    });
+  });
+  return best;
+}
+
+function attemptTrace(attempt) {
+  const trace = [];
+  const transcript = attempt.transcript || [];
+  if (transcript.length) {
+    transcript.forEach((item) => {
+      if (!item || typeof item !== "object") return;
+      const type = String(item.type || "");
+      if (type === "tool") {
+        const input = typeof item.input === "string" ? item.input : JSON.stringify(item.input || {});
+        const row = {activity: "tool", name: item.name || "tool", input: input};
+        if (item.output) row.output = String(item.output);
+        if (item.status) row.status = String(item.status);
+        trace.push(row);
+      } else if (type === "reasoning") {
+        trace.push({activity: "reasoning", text: String(item.text || "")});
+      } else if (item.text) {
+        trace.push({activity: "text", text: String(item.text)});
+      }
+    });
+  } else {
+    (attempt.reasoning || []).forEach((text) => trace.push({activity: "reasoning", text: String(text)}));
+  }
+  return trace;
+}
+
+function activityView(run) {
   const live = (run && run.live) || {};
   const trace = live.trace || [];
+  if (trace.length) return {trace: trace, live: live, completed: null};
+  const completed = attemptActivity(run);
+  if (completed) {
+    return {
+      trace: attemptTrace(completed.attempt),
+      live: {
+        task_id: completed.task.task_id || "",
+        k: completed.attempt.k,
+        candidate: completed.attempt.candidate || "",
+        status: "completed"
+      },
+      completed: completed
+    };
+  }
+  return {trace: [], live: live, completed: null};
+}
+
+function activityHTML(run) {
+  const view = activityView(run);
+  const live = view.live || {};
+  const trace = view.trace || [];
   if (!trace.length) {
     return '<div class="card"><div class="card-head"><h2>Activity</h2><p>Live agent stream</p></div><div class="empty"><strong>No live activity yet.</strong>Reasoning, text, and tool calls appear here while a probe runs.</div></div>';
   }
@@ -664,13 +747,16 @@ function activityHTML(run) {
         (item.status ? ' <span class="badge">' + esc(item.status) + "</span>" : "") +
         (item.input ? '<br><code>' + esc(item.input) + "</code>" : "") +
         (item.output ? '<br><span class="muted">' + esc(item.output) + "</span>" : "") +
-        '<br><span class="muted mono" style="font-size:9px">' + esc(at) + "</span></li>";
+        (at ? '<br><span class="muted mono" style="font-size:9px">' + esc(at) + "</span>" : "") + "</li>";
     }
     const label = item.activity === "reasoning" ? "reasoning" : "text";
     return '<li><span class="badge accent">' + label + "</span> " + esc(item.text || "") +
-      '<br><span class="muted mono" style="font-size:9px">' + esc(at) + "</span></li>";
+      (at ? '<br><span class="muted mono" style="font-size:9px">' + esc(at) + "</span>" : "") + "</li>";
   }).join("");
-  return '<div class="notice"><strong>Live activity.</strong><span>This is the current k probe stream. It updates every second. Download it as JSON for the exact entries shown here.</span></div>' +
+  const notice = view.completed
+    ? '<div class="notice"><strong>Completed run.</strong><span>Live streaming stopped, so this shows the final attempt recorded in the results. Download it as JSON for the exact entries shown here.</span></div>'
+    : '<div class="notice"><strong>Live activity.</strong><span>This is the current k probe stream. It updates every second. Download it as JSON for the exact entries shown here.</span></div>';
+  return notice +
     '<div class="card"><div class="card-head"><h2>Activity</h2><p>' + esc(live.task_id || "") + " | k" + esc(live.k == null ? "" : live.k) + " | " + esc(live.candidate || "") + "</p></div>" +
     '<div class="toolbar"><button class="btn" type="button" data-activity-export="json">Download activity JSON</button>' +
     '<button class="btn" type="button" data-export="events">Download raw events JSON</button></div>' +
@@ -680,7 +766,8 @@ function activityHTML(run) {
 function downloadActivity() {
   const run = currentRun();
   if (!run) return;
-  const live = run.live || {};
+  const view = activityView(run);
+  const live = view.live || {};
   const payload = {
     run_id: run.id,
     domain: run.domain,
@@ -689,8 +776,9 @@ function downloadActivity() {
     k: live.k == null ? null : live.k,
     candidate: live.candidate || "",
     status: live.status || "",
+    source: view.completed ? "completed attempt" : "live trace",
     exported_at: new Date().toISOString(),
-    trace: live.trace || []
+    trace: view.trace || []
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], {type: "application/json"});
   const link = document.createElement("a");
@@ -740,25 +828,26 @@ function perkHTML(run) {
     }).join("") + "</tbody></table></div></div>";
 
   const table = '<div class="card"><div class="card-head"><h2>Round table <span class="sub">aggregate across all tasks</span></h2><p>' + perK.length + " rounds</p></div>" +
-    '<p class="scroll-hint">Compact view. Swipe the table for tokens and time.</p>' +
+    '<p class="scroll-hint">Compact view. Swipe the table for role, harness, and token detail.</p>' +
     '<div class="table-wrap"><table class="perk-table"><caption class="sr-only">Aggregate metrics per k round</caption><thead><tr>' +
-      '<th>k</th><th class="num">Score</th><th>Probes</th><th>Confirmation</th><th class="num">New</th><th class="num">Refined</th><th class="num">Flags</th><th class="num">Achieved</th><th class="num">Time</th><th class="num">Tokens</th><th class="num">Token eff.</th><th>Outcome</th>' +
+      '<th>k</th><th class="num">Score</th><th>Role</th><th>Harness</th><th>Probes</th><th>Confirmation</th><th class="num">New</th><th class="num">Repeats</th><th class="num">Extra</th><th class="num">Refined</th><th class="num">Accepted</th><th class="num">Tokens</th><th>Outcome</th>' +
     "</tr></thead><tbody>" +
     perK.map((row) =>
       '<tr><td class="mono"><strong>k' + esc(row.k) + "</strong></td>" +
         '<td class="num">' + score(row.score) + "</td>" +
+        '<td>' + esc(roleText(row)) + "</td>" +
+        '<td class="mono">' + esc(harnessText(row)) + "</td>" +
         '<td class="mono">' + esc(probeText(row)) + "</td>" +
         "<td>" + confirmBadge(row, false) + "</td>" +
-        '<td class="num">' + int(row.new) + "</td>" +
+        '<td class="num">' + int(row.unique_new != null ? row.unique_new : row.new) + "</td>" +
+        '<td class="num">' + int(row.repeat_count) + "</td>" +
+        '<td class="num">' + int(row.extra_count) + "</td>" +
         '<td class="num">' + int(row.refined) + "</td>" +
         '<td class="num">' + int(roundFlagCount(row)) + "</td>" +
-        '<td class="num">' + int(row.achieved) + "/" + int(row.total) + "</td>" +
-        '<td class="num">' + dur(row.time_s) + "</td>" +
         '<td class="num">' + compact(row.tokens) + "</td>" +
-        '<td class="num">' + score(row.token_efficiency) + "</td>" +
         '<td><span class="badge ' + (String((row.status || [])[0] || "").indexOf("adopt") >= 0 ? "good" : "") + '">' +
           esc(Array.isArray(row.status) ? row.status.join(", ") : (row.status || "-")) + "</span> " +
-          '<span class="muted mono" style="font-size:9px">' + esc(row.adopted_candidate || "") + "</span></td>" +
+          '<span class="muted mono" style="font-size:9px">' + esc(listValue(row.adopted_candidate).join(", ") || "") + "</span></td>" +
       "</tr>"
     ).join("") + "</tbody></table></div></div>";
 

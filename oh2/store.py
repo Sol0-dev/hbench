@@ -666,6 +666,10 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
     flags_first: dict[int, int] = {}
     for first_k in flag_first.values():
         flags_first[first_k] = flags_first.get(first_k, 0) + 1
+    finding_first: dict[int, int] = {}
+    for finding in findings:
+        first_k = int(finding.get("first_k", 0) or 0)
+        finding_first[first_k] = finding_first.get(first_k, 0) + 1
 
     per_k = []
     all_k = sorted({int(row.get("k", 0) or 0) for task in tasks for row in task.get("per_k", [])})
@@ -752,6 +756,30 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
             if tokens_per_achieved_task
             else 0.0
         )
+        roles = sorted({str(r.get("role") or "") for r in rows if r.get("role")})
+        harness_sources = sorted(
+            {str(r.get("harness_from") or "") for r in rows if r.get("harness_from")}
+        )
+        harness_from_ks = sorted(
+            {
+                int(r.get("harness_from_k"))
+                for r in rows
+                if r.get("harness_from_k") is not None
+                and str(r.get("harness_from_k")).lstrip("-").isdigit()
+            }
+        )
+        adopted_from_ks = sorted(
+            {
+                int(item)
+                for r in rows
+                for item in (r.get("adopted_from") or [])
+                if isinstance(item, (int, float)) or str(item).isdigit()
+            }
+        )
+        new_findings = finding_first.get(k, 0)
+        cumulative_findings = sum(
+            count for first_k, count in finding_first.items() if first_k <= k
+        )
         per_k.append(
             {
                 "k": k,
@@ -772,6 +800,8 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
                 "confirm_score": round(sum(confirm_scores) / len(confirm_scores), 1) if confirm_scores else None,
                 "confirmed": all(bool(r.get("confirmed")) for r in rows) if rows else False,
                 "new": len(k_new) if has_flag_data else first_seen.get(k, 0),
+                "new_findings": new_findings,
+                "finding_total": cumulative_findings,
                 "flags": len(k_flags) if has_flag_data else flags_first.get(k, 0),
                 "flag_values": k_flags,
                 "extra_count": len(k_extra),
@@ -787,6 +817,10 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
                 "notes": [note for r in rows for note in (r.get("notes") or [])][:8],
                 "edits": [edit for r in rows for edit in (r.get("edits") or [])][:8],
                 "adopted_candidate": [r.get("adopted_candidate", "") for r in rows],
+                "role": roles[0] if len(roles) == 1 else roles,
+                "harness_from": harness_sources[0] if len(harness_sources) == 1 else harness_sources,
+                "harness_from_k": harness_from_ks[0] if len(harness_from_ks) == 1 else harness_from_ks,
+                "adopted_from": adopted_from_ks,
             }
         )
 

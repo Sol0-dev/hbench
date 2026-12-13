@@ -116,7 +116,6 @@ def build_data(store: RunStore, current: str | None = None) -> dict:
         if not meta.get("goal_hint"):
             meta["goal_hint"] = intent_goal(meta.get("intent", ""))
         meta["status"] = doc.get("status", "unknown")
-        raw_tasks_snapshot = copy.deepcopy(doc.get("tasks", []) if isinstance(doc.get("tasks"), list) else [])
         try:
             requested_flags = int((meta.get("requested") or {}).get("flags") or 0)
             overall = aggregate(doc.get("tasks", []), requested_flags)
@@ -125,6 +124,9 @@ def build_data(store: RunStore, current: str | None = None) -> dict:
             meta["overall"] = overall
         except Exception:
             meta["overall"] = {}
+        # Snapshot after aggregation so task flags, token totals, and scorecards
+        # match the aggregate shown on the dashboard.
+        raw_tasks_snapshot = copy.deepcopy(doc.get("tasks", []) if isinstance(doc.get("tasks"), list) else [])
         raw_tasks = raw_tasks_snapshot
         tasks_payload = []
         for task in raw_tasks:
