@@ -146,10 +146,13 @@ main{width:100%;max-width:1540px;margin:0 auto;padding:15px 26px 34px;min-width:
 .kpi-value small{font-size:11px;color:var(--muted);font-weight:500;letter-spacing:0;margin-left:1px}
 .kpi-sub{display:block;font-size:9.5px;color:var(--muted);margin-top:2px;line-height:1.35;min-height:13px}
 .chart-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
-.chart-grid.perk-charts{align-items:start}
+.chart-grid.perk-charts{align-items:stretch}
 .triple{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .chart{overflow-x:auto;overflow-y:hidden}
 .chart svg{display:block;width:100%;height:auto;min-width:0}
+.efficiency-card{display:flex;flex-direction:column}
+.efficiency-card .chart{flex:1;display:flex;align-items:center;min-height:0}
+.efficiency-card .chart svg{height:100%;width:100%}
 .chart text{fill:var(--muted);font-family:var(--mono);font-size:11px}
 .chart .val{fill:var(--ink);font-size:10px;font-weight:600;paint-order:stroke;stroke:var(--surface);stroke-width:2.4px;stroke-linejoin:round}
 .chart .gridline{stroke:#edf0f5;stroke-width:1}

@@ -341,7 +341,7 @@ function efficiencyChart(rows) {
   const points = data.map((row, index) => ({row: row, index: index, value: effOf(row)}));
   const valid = points.filter((point) => point.value != null);
   if (!valid.length) return emptyChart("No token efficiency recorded yet", true);
-  const W = chartWidth(520), H = 174, L = 42, R = 18, T = 38, B = 34;
+  const W = chartWidth(520), H = 200, L = 42, R = 18, T = 38, B = 34;
   const iw = W - L - R, ih = H - T - B;
   const peak = Math.max.apply(null, valid.map((point) => point.value).concat([1]));
   const maxVal = Math.max(10, Math.min(100, Math.ceil(peak / 10) * 10));
@@ -933,7 +933,7 @@ function perkHTML(run) {
         '<div class="chart">' + probeChart(perK) + "</div>" +
         '<div class="legend"><span><i class="gray"></i>probe</span><span><i class="dash"></i>probe range</span><span><i class="hollow"></i>confirmation</span></div>' +
       "</div>" +
-      '<div class="card"><div class="card-head"><h2>Token efficiency <span class="sub">0 to 100, higher is better</span></h2>' +
+      '<div class="card efficiency-card"><div class="card-head"><h2>Token efficiency <span class="sub">0 to 100, higher is better</span></h2>' +
         '<div class="legend inline-legend"><span><i></i>efficiency</span></div></div>' +
         '<div class="chart">' + efficiencyChart(perK) + "</div>" +
         '<p class="chart-caption">tokens per accomplished task | rounds without an accomplished task show n/a</p>' +
