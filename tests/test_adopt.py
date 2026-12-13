@@ -214,6 +214,51 @@ class AdoptTests(unittest.TestCase):
             )
             self.assertEqual(target.read_text(encoding="utf-8"), "user owned\n")
 
+    def test_project_guidance_is_idempotent(self) -> None:
+        from oh2 import adopt
+
+        task_runs = [
+            {"best_score": 90, "best_harness": {"systemprompt": "careful researcher"}},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            path = project / "AGENTS.md"
+            path.write_text("# User rules\n\nKeep this text.\n", encoding="utf-8")
+            adopt.apply_project_guidance(project_root=project, task_runs=task_runs)
+            first = path.read_text(encoding="utf-8")
+            for _ in range(5):
+                adopt.apply_project_guidance(project_root=project, task_runs=task_runs)
+            last = path.read_text(encoding="utf-8")
+            self.assertEqual(first, last)
+            self.assertEqual(last.count(adopt.PROJECT_START), 1)
+            self.assertEqual(last.count(adopt.PROJECT_END), 1)
+            self.assertIn("Keep this text.", last)
+
+    def test_project_guidance_repairs_stray_markers(self) -> None:
+        from oh2 import adopt
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            path = project / "AGENTS.md"
+            body = (
+                "# User rules\n\n"
+                + (adopt.PROJECT_START + "\nold block\n" + adopt.PROJECT_END + "\n") * 50
+                + adopt.PROJECT_END * 50
+                + adopt.PROJECT_START
+                + "\nunterminated block\n" * 10
+            )
+            path.write_text(body, encoding="utf-8")
+            adopt.apply_project_guidance(
+                project_root=project,
+                task_runs=[{"best_score": 90, "best_harness": {"systemprompt": "careful"}}],
+            )
+            text = path.read_text(encoding="utf-8")
+            self.assertIn("# User rules", text)
+            self.assertNotIn("unterminated block", text)
+            self.assertEqual(text.count(adopt.PROJECT_START), 1)
+            self.assertEqual(text.count(adopt.PROJECT_END), 1)
+            self.assertLess(len(text), 2_000)
+
 
 if __name__ == "__main__":
     unittest.main()

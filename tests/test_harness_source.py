@@ -81,6 +81,39 @@ class HarnessSourceTests(unittest.TestCase):
             self.assertEqual(info.copied, [])
             self.assertFalse((workspace / "AGENTS.md").exists())
 
+    def test_huge_project_agents_text_is_capped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "project"
+            workspace = Path(tmp) / "rollout"
+            workspace.mkdir()
+            root.mkdir()
+            filler = "project rule line\n" * 400_000
+            (root / "AGENTS.md").write_text("# Rules\n" + filler, encoding="utf-8")
+            domain = resolve_domain("Web Application and API Security Researcher")
+            task = make_custom_task("find a flag", 1)
+
+            base = harness_source.build_project_base(root, domain, task, scope="project")
+            prompt = base.components["systemprompt"]
+            self.assertLess(len(prompt), harness_source.MAX_AGENTS_CHARS + 20_000)
+            self.assertIn("truncated", prompt)
+
+            harness_source.install(workspace, root, "project")
+            saved = (workspace / "history" / "project-agents.md").read_text(encoding="utf-8")
+            self.assertLessEqual(len(saved), harness_source.MAX_AGENTS_CHARS + 200)
+            self.assertIn("truncated", saved)
+
+    def test_doctor_finds_oversized_ancestor_agents(self) -> None:
+        from oh2 import cli
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            nested = home / "code" / "project"
+            nested.mkdir(parents=True)
+            (home / "AGENTS.md").write_text("small\n", encoding="utf-8")
+            (home / "code" / "AGENTS.md").write_text("x" * 120_000, encoding="utf-8")
+            found = cli._oversized_instruction_files(nested, home=home)
+            self.assertEqual(found, [home / "code" / "AGENTS.md"])
+
 
 if __name__ == "__main__":
     unittest.main()

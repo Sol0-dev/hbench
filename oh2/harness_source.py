@@ -30,6 +30,8 @@ PROJECT_DIRS = (
 )
 GLOBAL_DIRS = ("agent", "agents", "skill", "skills", "plugin", "plugins", "command", "commands", "tool", "tools")
 HARNESS_CONFIG_KEYS = ("mcp", "instructions", "plugin", "agent", "command", "formatter", "lsp", "share")
+MAX_AGENTS_CHARS = 24_000
+MAX_LESSONS_CHARS = 8_000
 
 IGNORED_DIRS = {
     ".git",
@@ -180,16 +182,19 @@ def _list_names(path: Path, suffixes: tuple[str, ...]) -> list[str]:
     return names
 
 
-def _read_text(path: Path) -> str:
+def _read_text(path: Path, limit: int | None = None) -> str:
     try:
-        return path.read_text(encoding="utf-8", errors="replace")
+        text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
+    if limit is not None and len(text) > limit:
+        text = text[:limit] + "\n\n[truncated: file exceeded the harness text limit]\n"
+    return text
 
 
 def _lessons(project_root: Path) -> list[str]:
     path = project_root / ".opencode" / "agent-harness" / "lessons.md"
-    text = _read_text(path)
+    text = _read_text(path, MAX_LESSONS_CHARS)
     return [
         line.strip()[2:].strip()
         for line in text.splitlines()
@@ -266,7 +271,7 @@ def install(workspace: Path, project_root: Path | None, scope: str = "project") 
             else:
                 _link(root / name, workspace / name, info, workspace)
         # Keep the original AGENTS text available to the solver as reference.
-        agents = _read_text(root / "AGENTS.md")
+        agents = _read_text(root / "AGENTS.md", MAX_AGENTS_CHARS)
         if agents.strip():
             history = workspace / "history"
             history.mkdir(parents=True, exist_ok=True)
@@ -283,7 +288,7 @@ def install(workspace: Path, project_root: Path | None, scope: str = "project") 
         target = workspace / ".config" / "opencode"
         for name in GLOBAL_DIRS:
             _link(global_root / name, target / name, info, workspace)
-        global_agents = _read_text(global_root / "AGENTS.md")
+        global_agents = _read_text(global_root / "AGENTS.md", MAX_AGENTS_CHARS)
         if global_agents.strip():
             history = workspace / "history"
             history.mkdir(parents=True, exist_ok=True)
@@ -356,9 +361,9 @@ def build_project_base(
     components = dict(base.components)
     texts: list[str] = []
     if scope in ("project", "both"):
-        texts.append(_read_text(root / "AGENTS.md"))
+        texts.append(_read_text(root / "AGENTS.md", MAX_AGENTS_CHARS))
     if scope in ("global", "both"):
-        texts.append(_read_text(config.CONFIG_HOME / "opencode" / "AGENTS.md"))
+        texts.append(_read_text(config.CONFIG_HOME / "opencode" / "AGENTS.md", MAX_AGENTS_CHARS))
     agents_text = "\n\n".join(text.strip() for text in texts if text.strip())
     if agents_text:
         parsed = _parse_agents(agents_text)

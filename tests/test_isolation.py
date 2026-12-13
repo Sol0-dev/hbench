@@ -76,11 +76,8 @@ class IsolationTests(unittest.TestCase):
             harness_files = sorted((task_dir / "harness").glob("k*.json"))
             self.assertTrue(harness_files)
             last = workspaces[-1]
-            steps = (last / "history" / "previous-steps.md").read_text(encoding="utf-8")
             sandbox = (last / "history" / "sandbox-check.txt").read_text(encoding="utf-8")
-            self.assertIn("mock-check", steps)
-            self.assertNotIn("findings.json", steps)
-            self.assertNotIn("k0 base", steps.lower())
+            self.assertFalse((last / "history" / "previous-steps.md").exists())
             self.assertFalse((last / "history" / "previous-scores.md").exists())
             self.assertFalse((last / "history" / "other-runs.md").exists())
             self.assertIn("wrapper outside workspace: True", sandbox)
@@ -89,6 +86,44 @@ class IsolationTests(unittest.TestCase):
                 item = json.loads(path.read_text())
                 self.assertIn("components", item)
                 self.assertNotIn("score", item.get("components", {}))
+
+    def test_work_root_lives_outside_the_project(self) -> None:
+        from unittest import mock
+
+        from oh2 import cli, config
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "project"
+            project.mkdir()
+            with mock.patch.object(config, "WORKSPACE_ROOT", Path(tmp) / "state" / "agent-work"):
+                real = cli._project_work_root(project)
+                link = project / ".hbench" / "work"
+                self.assertTrue(link.is_symlink())
+                self.assertEqual(link.resolve(), real.resolve())
+                self.assertFalse(str(real.resolve()).startswith(str(project.resolve()) + "/"))
+                # Calling again reuses the same real root.
+                self.assertEqual(cli._project_work_root(project).resolve(), real.resolve())
+
+    def test_adoption_repairs_an_oversized_agents_file(self) -> None:
+        from oh2 import adopt
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            path = project / "AGENTS.md"
+            path.write_text(
+                "# User rules\n"
+                + (adopt.PROJECT_START + "\nrepeat\n" + adopt.PROJECT_END + "\n") * 20_000
+                + adopt.PROJECT_END * 20_000,
+                encoding="utf-8",
+            )
+            adopt.apply_project_guidance(
+                project_root=project,
+                task_runs=[{"best_score": 90, "best_harness": {"systemprompt": "careful"}}],
+            )
+            text = path.read_text(encoding="utf-8")
+            self.assertLess(len(text), 50_000)
+            self.assertIn("# User rules", text)
+            self.assertEqual(text.count(adopt.PROJECT_END), 1)
 
 
 if __name__ == "__main__":

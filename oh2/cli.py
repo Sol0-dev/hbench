@@ -7,6 +7,7 @@ this CLI, which can also be used directly for automation.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -415,8 +416,45 @@ def _mock_target(target: str) -> TargetInfo:
 
 
 def _project_work_root(project_root: Path) -> Path:
-    """Rollout workspaces live inside the project that launched /hbench."""
-    return Path(project_root) / ".hbench" / "work"
+    """Keep the project-visible workspace path while storing the real work outside.
+
+    OpenCode loads every ancestor AGENTS.md between the workspace and home. A
+    benchmark project can have a very large root AGENTS.md, which makes
+    compaction impossible. The real workspace lives in the agent work state
+    directory, and <project>/.hbench/work is a symlink to it.
+    """
+    project_root = Path(project_root).expanduser().resolve()
+    link = project_root / ".hbench" / "work"
+    if link.is_symlink():
+        target = link.resolve()
+        if target.is_dir():
+            return target
+        try:
+            link.unlink()
+        except OSError:
+            pass
+    digest = hashlib.sha1(str(project_root).encode("utf-8")).hexdigest()[:10]
+    real = Path(config.WORKSPACE_ROOT) / f"project-{digest}"
+    real.mkdir(parents=True, exist_ok=True)
+    if link.is_dir() and not link.is_symlink():
+        for child in list(link.iterdir()):
+            target = real / child.name
+            if target.exists():
+                continue
+            try:
+                shutil.move(str(child), str(target))
+            except OSError:
+                pass
+        try:
+            link.rmdir()
+        except OSError:
+            return link
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        link.symlink_to(real, target_is_directory=True)
+    except OSError:
+        return link
+    return real
 
 
 def _print_plan(domain: DomainPack, tasks: list[Task], k: int, probes: int, model: str, target: str, engine: str, standard: standards.Standard | None = None, selection: str = "auto", harness: str = "project") -> int:
@@ -1332,6 +1370,24 @@ def cmd_demo(args) -> int:
     return _run_from_args(args, "")
 
 
+def _oversized_instruction_files(start: Path, home: Path | None = None, limit: int = 100_000) -> list[Path]:
+    """Return ancestor AGENTS.md files large enough to make compaction fail."""
+    current = Path(start).expanduser().resolve()
+    home = Path(home or Path.home()).expanduser().resolve()
+    found: list[Path] = []
+    while True:
+        candidate = current / "AGENTS.md"
+        try:
+            if candidate.is_file() and candidate.stat().st_size > limit:
+                found.append(candidate)
+        except OSError:
+            pass
+        if current == home or current.parent == current:
+            break
+        current = current.parent
+    return found
+
+
 def cmd_doctor(args) -> int:
     choice = config.detect_model(args.model)
     agent = config.detect_agent()
@@ -1362,6 +1418,18 @@ def cmd_doctor(args) -> int:
             print(f"mysql:           unavailable ({exc})")
     server = dash.server_status(RunStore(args.runs_dir or config.DEFAULT_RUNS_DIR, mirror=False, require_db=False))
     print(f"dashboard server:{' running at ' + str(server.get('url')) if server.get('running') else ' stopped'}")
+    oversized = _oversized_instruction_files(Path.cwd())
+    global_agents = config.CONFIG_HOME / "opencode" / "AGENTS.md"
+    try:
+        if global_agents.is_file() and global_agents.stat().st_size > 100_000:
+            oversized.append(global_agents)
+    except OSError:
+        pass
+    if oversized:
+        print("instruction check:")
+        for path in oversized:
+            print(f"  {path} ({path.stat().st_size // 1024} KB) is loaded by OpenCode and can block compaction")
+        print("  trim the file; rollout workspaces already live outside the project")
     print()
     profile = discovery.scan_project(Path.cwd())
     print("first pass project scan:")
