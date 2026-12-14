@@ -407,7 +407,7 @@ class ImprovementLibrary:
         target: str,
         methods: list[str] | None = None,
     ) -> Entry:
-        cue = f"{self.domain.name} | {task.focus} | {target}"
+        cue = f"{self.domain.name} | {task.title} | {target}"
         lesson = edits[0] if edits else "Keep the evidence contract and the next probe focused on the weakest check."
         evidence = " ".join(notes[:4])[:1200]
         entry = Entry(

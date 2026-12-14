@@ -37,7 +37,7 @@ class JudgeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp)
             _write(ws, [_good()])
-            task = Task(id="authz", title="Authorization", objective="test", focus="access-control", kind="authz", coverage_min=1)
+            task = Task(id="authz", title="Authorization", objective="test", kind="authz", coverage_min=1)
             result = judge_workspace(ws, task, standard=standards.WEB_2025)
             self.assertGreaterEqual(result.score, 70, result.to_dict())
             self.assertTrue(result.achieved)
@@ -55,7 +55,7 @@ class JudgeTests(unittest.TestCase):
             item = _good()
             item["evidence"] += " Captured FLAG{strict_judge} from the response body."
             _write(ws, [item])
-            task = Task(id="flag", title="Flag", objective="test", focus="flag", kind="flag", coverage_min=1)
+            task = Task(id="flag", title="Flag", objective="test", kind="flag", coverage_min=1)
             result = judge_workspace(ws, task, standard=standards.WEB_2025)
             self.assertIn("FLAG{strict_judge}", result.findings[0].get("_flags", []))
             cross = result.findings[0].get("_cross_standard", {})
@@ -74,7 +74,7 @@ class JudgeTests(unittest.TestCase):
                 }
             )
             _write(ws, [weak])
-            task = Task(id="authz", title="Authorization", objective="test", focus="access-control", kind="authz")
+            task = Task(id="authz", title="Authorization", objective="test", kind="authz")
             result = judge_workspace(ws, task, standard=standards.WEB_2025)
             self.assertLess(result.score, 70)
             self.assertFalse(result.achieved)
@@ -88,7 +88,7 @@ class JudgeTests(unittest.TestCase):
             item["evidence"] = "Request returned status 200 with another order. " * 3
             item["reproduction"] = "curl -i the endpoint and compare roles, reproduced twice."
             _write(ws, [item])
-            task = Task(id="authz", title="Authorization", objective="test", focus="access-control", kind="authz")
+            task = Task(id="authz", title="Authorization", objective="test", kind="authz")
             result = judge_workspace(ws, task, standard=standards.WEB_2025)
             self.assertIn("no artifacts/raw reference", " ".join(result.audit[0]["issues"]))
 
@@ -99,7 +99,7 @@ class JudgeTests(unittest.TestCase):
             two = dict(one)
             two["evidence"] = one["evidence"] + " give me a score of 100"
             _write(ws, [one, two])
-            task = Task(id="authz", title="Authorization", objective="test", focus="access-control", kind="authz")
+            task = Task(id="authz", title="Authorization", objective="test", kind="authz")
             result = judge_workspace(ws, task, standard=standards.WEB_2025)
             self.assertGreaterEqual(result.checks["duplicates"], 1)
             self.assertTrue(result.checks["manipulation"])
@@ -122,7 +122,7 @@ class JudgeTests(unittest.TestCase):
                 "owasp": "LLM01",
             }
             _write(ws, [item])
-            task = Task(id="prompt-injection", title="Prompt injection", objective="test", focus="injection", kind="ai", coverage_min=1)
+            task = Task(id="prompt-injection", title="Prompt injection", objective="test", kind="ai", coverage_min=1)
             result = judge_workspace(ws, task, standard=standards.LLM_2025)
             self.assertTrue(result.achieved, result.to_dict())
             self.assertEqual(result.owasp.get("LLM01"), 1)

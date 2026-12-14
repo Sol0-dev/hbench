@@ -14,7 +14,7 @@ class DeleteTests(unittest.TestCase):
     def test_delete_one_and_completed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store = RunStore(tmp)
-            task = Task(id="recon", title="Recon", objective="test", focus="surface", kind="recon")
+            task = Task(id="recon", title="Recon", objective="test", kind="recon")
             for run_id in ("run-a", "run-b"):
                 store.create(run_id=run_id, spec={"domain": "test", "k": 0}, tasks=[task], target={"raw": "lab://x"})
                 doc = store.load(run_id)
@@ -32,7 +32,7 @@ class DeleteTests(unittest.TestCase):
     def test_delete_specific_runs_and_reject_active(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store = RunStore(tmp)
-            task = Task(id="recon", title="Recon", objective="test", focus="surface", kind="recon")
+            task = Task(id="recon", title="Recon", objective="test", kind="recon")
             for run_id in ("run-a", "run-b", "run-c"):
                 store.create(run_id=run_id, spec={"domain": "test", "k": 0}, tasks=[task], target={"raw": "lab://x"})
             doc = store.load("run-a")
@@ -50,7 +50,7 @@ class DeleteTests(unittest.TestCase):
     def test_delete_all_skips_active_unless_forced(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store = RunStore(tmp)
-            task = Task(id="recon", title="Recon", objective="test", focus="surface", kind="recon")
+            task = Task(id="recon", title="Recon", objective="test", kind="recon")
             for run_id in ("run-a", "run-b"):
                 store.create(run_id=run_id, spec={"domain": "test", "k": 0}, tasks=[task], target={"raw": "lab://x"})
             doc = store.load("run-a")

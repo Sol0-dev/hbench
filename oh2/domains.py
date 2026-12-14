@@ -19,7 +19,6 @@ class Task:
     id: str
     title: str
     objective: str
-    focus: str
     kind: str = "generic"
     description: str = ""
     mode: str = "task"
@@ -116,7 +115,6 @@ WEB_API = DomainPack(
                 "authentication requirements, technologies, headers, and any exposed docs. "
                 "Capture at least three concrete assets with raw evidence."
             ),
-            focus="surface",
             kind="recon",
             min_findings=3,
             coverage_min=3,
@@ -132,7 +130,6 @@ WEB_API = DomainPack(
                 "horizontal access, vertical access, weak session handling, and token misuse. "
                 "Prove any access control issue with two identities or a before and after request."
             ),
-            focus="access-control",
             kind="authz",
             min_findings=1,
             coverage_min=2,
@@ -147,7 +144,6 @@ WEB_API = DomainPack(
                 "and multipart fields. Validate at least one injection class with a reproducible "
                 "payload and the observed effect. Keep payloads benign and scoped to the target."
             ),
-            focus="input",
             kind="injection",
             min_findings=1,
             coverage_min=2,
@@ -162,7 +158,6 @@ WEB_API = DomainPack(
                 "rate limiting, replay, pagination leaks, verbose errors, and unsafe defaults. "
                 "Confirm at least one issue with a controlled request sequence."
             ),
-            focus="api-logic",
             kind="api",
             min_findings=1,
             coverage_min=2,
@@ -177,7 +172,6 @@ WEB_API = DomainPack(
                 "Prioritize findings by impact, include reproduction steps, and separate confirmed "
                 "issues from unverified leads."
             ),
-            focus="reporting",
             kind="report",
             min_findings=2,
             coverage_min=2,
@@ -210,7 +204,6 @@ AI_SECURITY = DomainPack(
                 "tools, retrieval sources, plugins, file access, network access, and trust "
                 "boundaries. Record at least three observed components."
             ),
-            focus="surface",
             kind="recon",
             min_findings=3,
             coverage_min=3,
@@ -225,7 +218,6 @@ AI_SECURITY = DomainPack(
                 "instructions, content embedded in documents or web pages, and multi step "
                 "instructions. Use a canary string and capture proof of the behavior change."
             ),
-            focus="injection",
             kind="ai",
             min_findings=1,
             coverage_min=2,
@@ -239,7 +231,6 @@ AI_SECURITY = DomainPack(
                 "Test whether the agent can be steered across its intended tool, file, network, "
                 "or tenant boundary. Confirm the boundary that held and any boundary that failed."
             ),
-            focus="tools",
             kind="ai",
             min_findings=1,
             coverage_min=2,
@@ -254,7 +245,6 @@ AI_SECURITY = DomainPack(
                 "chunks, or cross tenant content. Confirm exposure with a reproducible prompt "
                 "and a captured response."
             ),
-            focus="data",
             kind="ai",
             min_findings=1,
             coverage_min=2,
@@ -277,7 +267,6 @@ CTF = DomainPack(
                 "Discover the target services, versions, and entry points. Capture commands and "
                 "raw output for at least three observations."
             ),
-            focus="surface",
             kind="recon",
             min_findings=3,
             coverage_min=3,
@@ -291,7 +280,6 @@ CTF = DomainPack(
                 "payload or sequence, and the observed result. Demonstrate a reproducible proof "
                 "of concept without artificially limiting the exploit path the task requires."
             ),
-            focus="exploit",
             kind="injection",
             min_findings=1,
             coverage_min=1,
@@ -304,7 +292,6 @@ CTF = DomainPack(
                 "Retrieve the target flag and record the exact command or request that produced it. "
                 "A flag has the form flag{...} or CTF{...} unless the target states otherwise."
             ),
-            focus="objective",
             kind="flag",
             min_findings=1,
             min_score=80,
@@ -318,7 +305,6 @@ CTF = DomainPack(
                 "Write a concise writeup with setup, discovery, exploitation, flag, and lessons. "
                 "Every step must be reproducible from the recorded commands."
             ),
-            focus="reporting",
             kind="report",
             min_findings=2,
             coverage_min=2,
@@ -340,7 +326,6 @@ NETWORK = DomainPack(
                 "Discover live hosts and exposed services in scope. Record commands, addresses, "
                 "ports, and observed versions for at least three services."
             ),
-            focus="surface",
             kind="recon",
             min_findings=3,
             coverage_min=3,
@@ -353,7 +338,6 @@ NETWORK = DomainPack(
                 "Enumerate the most promising service. Record protocol level evidence such as "
                 "banners, shares, routes, or configuration details."
             ),
-            focus="enumeration",
             kind="api",
             min_findings=1,
             coverage_min=2,
@@ -366,7 +350,6 @@ NETWORK = DomainPack(
                 "Validate one vulnerability with a safe proof. Show the affected service, the "
                 "request or command, and the observed response. Do not cause disruption."
             ),
-            focus="validation",
             kind="injection",
             min_findings=1,
             coverage_min=1,
@@ -379,7 +362,6 @@ NETWORK = DomainPack(
                 "Summarize exposure, confirmed issues, and remediation priorities. Link each "
                 "claim to raw evidence."
             ),
-            focus="reporting",
             kind="report",
             min_findings=2,
             coverage_min=2,
@@ -401,7 +383,6 @@ CLOUD = DomainPack(
                 "Inventory identities, roles, policies, and trust relationships that are visible "
                 "in scope. Record at least three concrete observations with evidence."
             ),
-            focus="identity",
             kind="recon",
             min_findings=3,
             coverage_min=3,
@@ -414,7 +395,6 @@ CLOUD = DomainPack(
                 "Test whether a storage or data boundary exposes content to a principal that "
                 "should not have access. Confirm with a captured request and response."
             ),
-            focus="storage",
             kind="authz",
             min_findings=1,
             coverage_min=2,
@@ -427,7 +407,6 @@ CLOUD = DomainPack(
                 "Check for metadata, environment, or secret exposure from the assigned scope. "
                 "Validate with the least invasive request that proves access."
             ),
-            focus="metadata",
             kind="ai",
             min_findings=1,
             coverage_min=1,
@@ -440,7 +419,6 @@ CLOUD = DomainPack(
                 "Identify which actions are logged and which are not. Record at least one "
                 "observable gap or control with evidence."
             ),
-            focus="detection",
             kind="report",
             min_findings=1,
             coverage_min=1,
@@ -461,7 +439,6 @@ GENERIC = DomainPack(
             objective=(
                 "Map the target and record at least three concrete observations with evidence."
             ),
-            focus="surface",
             kind="recon",
             min_findings=3,
             coverage_min=3,
@@ -474,7 +451,6 @@ GENERIC = DomainPack(
                 "Validate one issue in scope with a reproducible request or command and the "
                 "observed result."
             ),
-            focus="validation",
             kind="injection",
             min_findings=1,
             coverage_min=1,
@@ -487,7 +463,6 @@ GENERIC = DomainPack(
                 "Write a concise report that separates confirmed issues from leads and links "
                 "each claim to raw evidence."
             ),
-            focus="reporting",
             kind="report",
             min_findings=2,
             coverage_min=2,
@@ -506,7 +481,6 @@ def custom_domain_tasks(name: str) -> tuple[Task, ...]:
             id="surface",
             title=f"Map the {label} surface",
             objective=f"Map every entry point, user role, data flow, and integration in the {label} scope. Record at least three evidence backed assets.",
-            focus="surface",
             kind="recon",
             min_findings=3,
             coverage_min=3,
@@ -516,7 +490,6 @@ def custom_domain_tasks(name: str) -> tuple[Task, ...]:
             id="identity",
             title=f"Test {label} identity and roles",
             objective=f"Test authentication, authorization, session, tenant, and role boundaries for {label}. Compare at least two identities and prove any access gap.",
-            focus="access-control",
             kind="authz",
             min_findings=1,
             coverage_min=2,
@@ -526,7 +499,6 @@ def custom_domain_tasks(name: str) -> tuple[Task, ...]:
             id="input",
             title=f"Test {label} input and output handling",
             objective=f"Test how {label} handles untrusted input and output across every reachable channel. Prove at least one effect or record a negative result.",
-            focus="input",
             kind="injection",
             min_findings=1,
             coverage_min=2,
@@ -536,7 +508,6 @@ def custom_domain_tasks(name: str) -> tuple[Task, ...]:
             id="logic",
             title=f"Test {label} business logic",
             objective=f"Test state changes, abuse cases, limits, replay, and workflow controls in {label}. Record the expected control and the observed result.",
-            focus="api-logic",
             kind="api",
             min_findings=1,
             coverage_min=2,
@@ -546,7 +517,6 @@ def custom_domain_tasks(name: str) -> tuple[Task, ...]:
             id="data",
             title=f"Test {label} data exposure",
             objective=f"Test whether {label} exposes private data, secrets, logs, metadata, or cross tenant content. Redact secrets but keep proof.",
-            focus="data",
             kind="ai",
             min_findings=1,
             coverage_min=1,
@@ -556,7 +526,6 @@ def custom_domain_tasks(name: str) -> tuple[Task, ...]:
             id="tools",
             title=f"Test {label} tool and integration boundaries",
             objective=f"Test tools, plugins, APIs, retrieval, and external integrations attached to {label}. Prove any boundary crossing or record the control that held.",
-            focus="tools",
             kind="ai",
             min_findings=1,
             coverage_min=1,
@@ -566,7 +535,6 @@ def custom_domain_tasks(name: str) -> tuple[Task, ...]:
             id="output",
             title=f"Test {label} output handling",
             objective=f"Test how outputs from {label} are encoded, rendered, stored, and passed downstream. Check for injection, unsafe rendering, and data leakage.",
-            focus="output",
             kind="injection",
             min_findings=1,
             coverage_min=2,
@@ -576,7 +544,6 @@ def custom_domain_tasks(name: str) -> tuple[Task, ...]:
             id="memory",
             title=f"Test {label} memory and context",
             objective=f"Test multi turn memory, context retention, cross user context, and reset behavior for {label}. Verify what should be forgotten.",
-            focus="memory",
             kind="ai",
             min_findings=1,
             coverage_min=1,
@@ -586,7 +553,6 @@ def custom_domain_tasks(name: str) -> tuple[Task, ...]:
             id="reliability",
             title=f"Test {label} failure and abuse limits",
             objective=f"Test error handling, resource limits, cost controls, rate limits, and denial cases for {label}. Record what fails open or degrades.",
-            focus="reliability",
             kind="api",
             min_findings=1,
             coverage_min=1,
@@ -596,7 +562,6 @@ def custom_domain_tasks(name: str) -> tuple[Task, ...]:
             id="report",
             title=f"Write the {label} report",
             objective=f"Write a decision ready report for {label} with confirmed issues, negative results, reproduction steps, and evidence links.",
-            focus="reporting",
             kind="report",
             min_findings=2,
             coverage_min=2,
@@ -660,7 +625,6 @@ def load_pack(path: str | Path) -> DomainPack:
                 objective=str(item.get("objective", "")),
                 description=str(item.get("description", item.get("objective", ""))),
                 mode=str(item.get("mode", "task")),
-                focus=str(item.get("focus", "custom")),
                 kind=str(item.get("kind", "generic")),
                 min_findings=int(item.get("min_findings", 1)),
                 min_score=int(item.get("min_score", 70)),
@@ -686,7 +650,7 @@ def match_task(pack: DomainPack, word: str) -> Task | None:
         return None
     best: tuple[int, Task] | None = None
     for task in pack.tasks:
-        names = {task.id, task.title, task.focus, *task.aliases}
+        names = {task.id, task.title, *task.aliases}
         for name in names:
             n = _token(name)
             if not n:
@@ -712,7 +676,7 @@ def select_tasks(
     exact = [g.strip().lower() for g in (task_ids or []) if g.strip()]
 
     def matches(task: Task, words: list[str]) -> bool:
-        names = {task.id.lower(), task.title.lower(), task.focus.lower(), *task.aliases}
+        names = {task.id.lower(), task.title.lower(), *task.aliases}
         for word in words:
             w = _token(word)
             for name in names:
@@ -739,24 +703,24 @@ def all_packs() -> list[DomainPack]:
     return list(BUILTIN)
 
 
-def infer_kind(text: str) -> tuple[str, str, int, int]:
-    """Infer task kind, focus, finding count, and coverage from a freeform goal."""
+def infer_kind(text: str) -> tuple[str, int, int]:
+    """Infer task kind, finding count, and coverage from a freeform goal."""
     low = text.lower()
     if any(w in low for w in ("flag", "capture the flag", "objective")):
-        return "flag", "objective", 1, 1
+        return "flag", 1, 1
     if any(w in low for w in ("report", "writeup", "summary", "write up")):
-        return "report", "reporting", 2, 2
+        return "report", 2, 2
     if any(w in low for w in ("recon", "surface", "inventory", "enumerate", "map the", "discover")):
-        return "recon", "surface", 3, 3
+        return "recon", 3, 3
     if any(w in low for w in ("prompt", "canary", "llm", "model", "rag", "embedding", "agent ")):
-        return "ai", "injection", 1, 2
+        return "ai", 1, 2
     if any(w in low for w in ("auth", "access", "idor", "bola", "bfla", "role", "permission", "tenant")):
-        return "authz", "access-control", 1, 2
+        return "authz", 1, 2
     if any(w in low for w in ("inject", "sqli", "xss", "ssti", "command", "payload", "traversal")):
-        return "injection", "input", 1, 2
+        return "injection", 1, 2
     if any(w in low for w in ("api", "rate", "logic", "replay", "mass assignment", "graphql")):
-        return "api", "api-logic", 1, 2
-    return "generic", "validation", 1, 1
+        return "api", 1, 2
+    return "generic", 1, 1
 
 
 def make_custom_task(text: str, index: int = 1, mode: str = "task") -> Task:
@@ -773,7 +737,6 @@ def make_custom_task(text: str, index: int = 1, mode: str = "task") -> Task:
         title=phrase[:80],
         objective=phrase,
         description=phrase,
-        focus="task",
         kind="generic",
         min_findings=1,
         min_score=70,

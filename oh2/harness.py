@@ -349,96 +349,10 @@ FIXES: dict[str, tuple[str, str]] = {
     ),
 }
 
-EXPLORE: dict[str, tuple[str, str]] = {
-    "surface": (
-        "Explore a different surface area",
-        "Pick a route, API version, content type, or host that the previous round did not touch. "
-        "Map it and look for a new entry point.",
-    ),
-    "access-control": (
-        "Explore a different authorization edge",
-        "Try a different role pair, nested object, tenant boundary, or token audience. Compare "
-        "the two identities directly.",
-    ),
-    "input": (
-        "Explore a different input class",
-        "Move to a different parser or encoding: JSON body, query, header, path segment, multipart, "
-        "or a second order sink. Keep the payload benign.",
-    ),
-    "api-logic": (
-        "Explore a different business logic path",
-        "Test a different state transition, replay, pagination, mass assignment, or rate limit "
-        "control. Record the expected control and what actually happened.",
-    ),
-    "injection": (
-        "Explore a different injection channel",
-        "Test a channel not yet covered: retrieved document, tool output, filename, metadata, or "
-        "multi turn context. Use a canary and capture the behavior change.",
-    ),
-    "tools": (
-        "Explore a different tool boundary",
-        "Test file read, network egress, secret access, or cross tenant tool use. Capture the tool "
-        "arguments and the result.",
-    ),
-    "data": (
-        "Explore a different data path",
-        "Check retrieval chunks, logs, error messages, exports, or cached content for exposure. "
-        "Redact the secret but keep proof.",
-    ),
-    "exploit": (
-        "Explore a different exploitation path",
-        "Move to another service, credential, or privilege boundary. Use the least invasive proof.",
-    ),
-    "objective": (
-        "Explore the shortest path to the objective",
-        "Re-read the objective, list the remaining blockers, and test the smallest action that "
-        "could produce the flag or proof.",
-    ),
-    "reporting": (
-        "Strengthen the evidence chain",
-        "Link every report claim to a raw artifact and remove claims that cannot be traced.",
-    ),
-    "validation": (
-        "Explore a different validation angle",
-        "Repeat the test with a second method or a second endpoint to separate a real issue from "
-        "a one off error.",
-    ),
-    "identity": (
-        "Explore a different identity boundary",
-        "Test another principal, role assumption, trust policy, or token scope.",
-    ),
-    "storage": (
-        "Explore a different data boundary",
-        "Test another object, prefix, signed URL, or cross account path.",
-    ),
-    "metadata": (
-        "Explore a different metadata path",
-        "Check another metadata endpoint, environment variable, or secret store that is in scope.",
-    ),
-    "detection": (
-        "Explore a different detection gap",
-        "Compare logged and unlogged actions, or test whether an alert fires for a safe action.",
-    ),
-    "enumeration": (
-        "Enumerate a different service",
-        "Move to the next most promising service and capture protocol level evidence.",
-    ),
-    "default": (
-        "Try a new evidence backed angle",
-        "Choose one attack class that the previous round did not cover and test it with a clear "
-        "expected versus observed result.",
-    ),
-}
-
-ROTATION = (
-    "surface",
-    "access-control",
-    "input",
-    "api-logic",
-    "injection",
-    "tools",
-    "data",
-    "reporting",
+EXPLORE = (
+    "Try a new evidence backed angle",
+    "Choose one attack class that the previous round did not cover and test it with a clear "
+    "expected versus observed result.",
 )
 
 
@@ -648,12 +562,7 @@ def propose(
         )
     )
 
-    focus = task.focus if task.focus in EXPLORE else "default"
-    if achieved or k % 2 == 0:
-        # Rotate when the task is already passing or on even rounds, so repeated
-        # rounds do not replay the same angle and lose novelty.
-        focus = ROTATION[(k - 1) % len(ROTATION)]
-    explore = EXPLORE.get(focus, EXPLORE["default"])
+    explore = EXPLORE
     explore_edit = f"Round {k} exploration: {explore[0]}. {explore[1]}"
     memory_text = best.components.get("memory", "")
     prior = [item.strip("- ").strip() for item in (library_lessons or []) if item.strip()]
@@ -663,7 +572,7 @@ def propose(
         explore_edits.append(f"Round {k} library lesson: {carry}")
     explore_harness = best.with_edits(
         explore_edits,
-        label=f"k{k}-explore-{focus}",
+        label=f"k{k}-explore",
         strategy=(
             f"Round {k} exploration. {explore[1]} "
             "Keep the evidence contract and only adopt this if it produces stronger evidence."
@@ -671,28 +580,11 @@ def propose(
     )
     options = DIMENSION_ASSET_OPTIONS.get(weakest) or ()
     if options:
-        asset_key, asset_body = options[(k - 1) % len(options)]
+        asset_key, asset_body = options[0]
         if asset_key not in explore_harness.assets:
             explore_harness = explore_harness.with_assets({asset_key: asset_body})
     candidates.append(explore_harness)
 
-    # If a previous round already used the same focus, make the second candidate
-    # a composition of both weak spot and novelty instead of a duplicate.
-    seen = {
-        str(h.get("focus") or h.get("label") or "")
-        for h in history
-        if h.get("focus") or h.get("label")
-    }
-    if focus in seen:
-        composite = EXPLORE.get(ROTATION[k % len(ROTATION)], EXPLORE["default"])
-        candidates[1] = best.with_edits(
-            [explore_edit, f"Round {k} second angle: {composite[0]}. {composite[1]}"],
-            label=f"k{k}-explore-{focus}-plus",
-            strategy=(
-                f"Round {k} combined exploration. {explore[1]} {composite[1]} "
-                "Use both only if the evidence stays reproducible."
-            ),
-        )
     if domain is not None and k >= 1:
         assets = default_assets(domain, task)
         candidates = [candidate.with_assets(assets) for candidate in candidates]

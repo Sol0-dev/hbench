@@ -477,7 +477,7 @@ class CoreFixTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             store = RunStore(tmp)
-            task = Task(id="recon", title="Recon", objective="test", focus="surface", kind="recon")
+            task = Task(id="recon", title="Recon", objective="test", kind="recon")
             store.create(run_id="run-active", spec={"domain": "test", "k": 0, "pid": 999999}, tasks=[task], target={"raw": "lab://x"})
             doc = store.load("run-active")
             doc["status"] = "running"
@@ -567,6 +567,23 @@ class CoreFixTests(unittest.TestCase):
             )
             self.assertEqual(runlock.active_other(Path(tmp)).get("run_id"), "run-live")
             self.assertEqual(runlock.active_other(Path(tmp), "run-live"), {})
+
+    def test_exploration_is_constant_and_never_rotates(self) -> None:
+        from oh2.domains import Task, make_custom_task
+        from oh2.harness import EXPLORE, build_base, propose
+
+        self.assertIsInstance(EXPLORE, tuple)
+        self.assertNotIn("focus", Task.__dataclass_fields__)
+        custom = make_custom_task("test access control on orders", 1)
+        self.assertEqual(custom.description, custom.objective)
+        domain = resolve_domain("Web Application and API Security Researcher")
+        base = build_base(domain, domain.tasks[0])
+        for k in range(1, 20):
+            candidates = propose(base, domain.tasks[0], "evidence", k, [], False, domain=domain)
+            self.assertEqual(candidates[1].label, f"k{k}-explore")
+            edits = [item for item in candidates[1].edits if "exploration:" in item]
+            self.assertEqual(len(edits), 1)
+            self.assertIn("Try a new evidence backed angle", edits[0])
 
     def test_flag_classification_works_for_every_k(self) -> None:
         from oh2.flag_review import classify_flags
@@ -689,7 +706,7 @@ class CoreFixTests(unittest.TestCase):
                 "# Report\n\n## Scope\nx\n## Method\ny\n## Findings\nz\n## Evidence\ne\n## Limitations\nnone\n",
                 encoding="utf-8",
             )
-            task = Task(id="authz", title="Authorization", objective="test", focus="access-control", kind="authz")
+            task = Task(id="authz", title="Authorization", objective="test", kind="authz")
             result = judge_workspace(ws, task, standard=standards.WEB_2025)
             self.assertFalse(result.checks["evidence_ok"] > 0)
             self.assertFalse(result.achieved)
@@ -726,7 +743,7 @@ class CoreFixTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             store = RunStore(tmp)
-            task = Task(id="recon", title="Recon", objective="test", focus="surface", kind="recon")
+            task = Task(id="recon", title="Recon", objective="test", kind="recon")
             store.create(run_id="run-a", spec={"domain": "test", "k": 0, "pid": 0}, tasks=[task], target={"raw": "lab://x"})
             doc = store.load("run-a")
             doc["status"] = "running"
@@ -741,7 +758,7 @@ class CoreFixTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             store = RunStore(tmp)
-            task = Task(id="recon", title="Recon", objective="test", focus="surface", kind="recon")
+            task = Task(id="recon", title="Recon", objective="test", kind="recon")
             for run_id, status in (("complete-run", "complete"), ("paused-run", "paused")):
                 store.create(run_id=run_id, spec={"domain": "test", "k": 0, "pid": 0}, tasks=[task], target={"raw": "lab://x"})
                 doc = store.load(run_id)
@@ -756,7 +773,7 @@ class CoreFixTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             store = RunStore(tmp)
-            task = Task(id="recon", title="Recon", objective="test", focus="surface", kind="recon")
+            task = Task(id="recon", title="Recon", objective="test", kind="recon")
             store.create(run_id="run-a", spec={"domain": "test", "k": 0, "pid": 0}, tasks=[task], target={"raw": "lab://x"})
             doc = store.load("run-a")
             doc["status"] = "running"

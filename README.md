@@ -154,8 +154,6 @@ Each k round runs `propose -> probe -> judge -> adopt -> confirm -> judge`.
 
 ## Harness
 
-The default is `--harness project`.
-
 The agent runs in the current project directory, not a copy. The candidate
 harness is supplied as the worker agent system prompt, so hbench never rewrites
 the project `AGENTS.md` or project config. Run records and judged deliverables
@@ -177,8 +175,7 @@ lessons, and proposals preserve open-ended research instead of one fixed path.
 The dashboard binds to `0.0.0.0:8787`. The CLI prints tokenized URLs. Data
 requests without the token return 403.
 
-Restart the database and dashboard with `scripts/hbench-restart.sh`. Add
-`--no-db` to skip the database restart.
+Restart both with `scripts/hbench-restart.sh`; add `--no-db` to skip the database.
 
 Tabs: Overview, Tasks, Flags, Per-k, Activity, and Updates. The dashboard
 refreshes every second. Updates is read only.

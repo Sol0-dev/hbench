@@ -23,7 +23,7 @@ class ControlTests(unittest.TestCase):
     def test_stop_all_runs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store = RunStore(tmp)
-            task = Task(id="recon", title="Recon", objective="test", focus="surface", kind="recon")
+            task = Task(id="recon", title="Recon", objective="test", kind="recon")
             store.create(run_id="run-a", spec={"domain": "test", "k": 0, "pid": 0}, tasks=[task], target={"raw": "lab://x"})
             doc = store.load("run-a")
             doc["status"] = "running"
@@ -35,7 +35,7 @@ class ControlTests(unittest.TestCase):
     def test_web_control_actions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store = RunStore(tmp)
-            task = Task(id="recon", title="Recon", objective="test", focus="surface", kind="recon")
+            task = Task(id="recon", title="Recon", objective="test", kind="recon")
             store.create(run_id="run-a", spec={"domain": "test", "k": 0, "pid": 0}, tasks=[task], target={"raw": "lab://x"})
             doc = store.load("run-a")
             doc["status"] = "running"

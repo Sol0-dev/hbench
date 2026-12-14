@@ -32,7 +32,7 @@ class ImprovementTests(unittest.TestCase):
     def test_library_persists_lessons_and_context_has_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             domain = resolve_domain("Web Application and API Security Researcher")
-            task = Task(id="authz", title="Auth", objective="test", focus="access-control", kind="authz")
+            task = Task(id="authz", title="Auth", objective="test", kind="authz")
             base = build_base(domain, task)
             library = improvement.ImprovementLibrary(Path(tmp) / "library", domain)
             library.add(task=task, harness=base, score=81, edits=["Use a role matrix"], notes=["score 81"], target="lab://x")
@@ -61,7 +61,7 @@ class ImprovementTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             domain = resolve_domain("AI Security Researcher")
-            task = Task(id="prompt-injection", title="Prompt", objective="test", focus="injection", kind="ai")
+            task = Task(id="prompt-injection", title="Prompt", objective="test", kind="ai")
             base = build_base(domain, task)
             context = improvement.build_context(
                 root / "context", task=task, domain=domain, target="lab://x", target_kind="lab",

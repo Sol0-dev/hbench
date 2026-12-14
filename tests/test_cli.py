@@ -331,7 +331,7 @@ class CliTests(unittest.TestCase):
             from oh2.domains import Task
             from oh2.store import RunStore
             store = RunStore(tmp)
-            task = Task(id="recon", title="Recon", objective="test", focus="surface", kind="recon")
+            task = Task(id="recon", title="Recon", objective="test", kind="recon")
             store.create(run_id="run-running", spec={"domain": "test", "k": 0, "pid": 12345}, tasks=[task], target={"raw": "lab://x"})
             doc = store.load("run-running")
             doc["status"] = "running"

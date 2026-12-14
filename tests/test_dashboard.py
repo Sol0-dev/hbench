@@ -16,7 +16,7 @@ class DashboardTests(unittest.TestCase):
     def test_empty_dashboard_has_monitoring_and_live_server_shell(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store = RunStore(tmp)
-            task = Task(id="recon", title="Recon", objective="test", focus="surface", kind="recon")
+            task = Task(id="recon", title="Recon", objective="test", kind="recon")
             store.create(run_id="run-empty", spec={"domain": "test", "k": 0}, tasks=[task], target={"raw": "lab://x"})
             path = dashboard.render(store, "run-empty")
             html = path.read_text(encoding="utf-8")
@@ -149,7 +149,7 @@ class DashboardTests(unittest.TestCase):
     def test_delete_run_removes_work_state_only_inside_store(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store = RunStore(tmp)
-            task = Task(id="recon", title="Recon", objective="test", focus="surface", kind="recon")
+            task = Task(id="recon", title="Recon", objective="test", kind="recon")
             store.create(run_id="run-del", spec={"domain": "test", "k": 0}, tasks=[task], target={"raw": "lab://x"})
             work = Path(tmp) / "work" / "agent-test"
             work.mkdir(parents=True)

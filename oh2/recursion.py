@@ -83,7 +83,6 @@ class TaskRun:
     objective: str = ""
     description: str = ""
     mode: str = "task"
-    focus: str = ""
     kind: str = ""
     flag_target: int = 0
     attempts: list[AttemptRecord] = field(default_factory=list)
@@ -111,7 +110,6 @@ class TaskRun:
             "objective": self.objective,
             "description": self.description,
             "mode": self.mode,
-            "focus": self.focus,
             "kind": self.kind,
             "flag_target": self.flag_target,
             "attempts": [a.to_dict() for a in self.attempts],
@@ -418,7 +416,6 @@ def start_task(
         objective=task.objective,
         description=task.description,
         mode=task.mode,
-        focus=task.focus,
         kind=task.kind,
         flag_target=flag_target,
     )
@@ -629,7 +626,7 @@ def refine_round(
     scores_text_now = ""
     weakest = weakest_dimension(best_judged) if best_judged else "evidence"
     history_labels = [
-        {"focus": h.get("label", ""), "k": h.get("k")} for h in run.harness_history
+        {"label": h.get("label", ""), "k": h.get("k")} for h in run.harness_history
     ]
     candidates = None
     if proposer_mode in ("model", "auto") and engine == "opencode" and model:

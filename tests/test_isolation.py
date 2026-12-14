@@ -18,7 +18,7 @@ ENTRY = REPO / "hbench.py"
 class IsolationTests(unittest.TestCase):
     def test_attempt_workspace_is_cleaned_before_rollout(self) -> None:
         domain = resolve_domain("Web Application and API Security Researcher")
-        task = Task(id="authz", title="Auth", objective="test", focus="access-control", kind="authz")
+        task = Task(id="authz", title="Auth", objective="test", kind="authz")
         with tempfile.TemporaryDirectory() as tmp:
             workspace = Path(tmp) / "workspace"
             workspace.mkdir()
@@ -89,7 +89,7 @@ class IsolationTests(unittest.TestCase):
 
     def test_agent_runs_in_project_without_writing_to_it(self) -> None:
         domain = resolve_domain("Web Application and API Security Researcher")
-        task = Task(id="authz", title="Auth", objective="test", focus="access-control", kind="authz")
+        task = Task(id="authz", title="Auth", objective="test", kind="authz")
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp) / "project"
             project.mkdir()

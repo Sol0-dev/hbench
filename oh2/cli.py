@@ -53,7 +53,6 @@ OPEN_ENDED_TASK = Task(
         "question, and test it. Record whether it produced a new lead, a confirmed issue, or a "
         "negative result. Mark novel findings with a novelty note."
     ),
-    focus="novelty",
     kind="open",
     min_findings=1,
     min_score=65,
@@ -297,7 +296,6 @@ def _flag_tasks(count: int, goal_text: str = "") -> list[Task]:
                 id=f"flag-{index}",
                 title=f"Flag {index}",
                 objective=objective,
-                focus="flag",
                 kind="flag",
                 min_findings=1,
                 min_score=70,
