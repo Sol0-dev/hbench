@@ -500,14 +500,13 @@ function renderHead() {
       '<div class="hero-line"><span class="hero-value">' + score(overall.avg_score) + '</span><span class="hero-den">/100</span></div>' +
       '<div class="hero-sub">weighted ' + score((overall.scorecard || {}).total_score) + " | " + (provisional ? "provisional" : "final") + "</div>" +
     "</div>";
-  const tabs = {overview: "overview", tasks: "tasks", flags: "flags", perk: "perk", activity: "activity", updates: "updates"};
+  const tabs = {overview: "overview", flags: "flags", perk: "perk", activity: "activity", updates: "updates"};
   Object.keys(tabs).forEach((key) => {
     const tab = $("#tab-" + key);
     const active = key === state.tab;
     tab.setAttribute("aria-selected", active ? "true" : "false");
     tab.setAttribute("tabindex", active ? "0" : "-1");
   });
-  $("#count-tasks").textContent = (run.tasks || []).length;
   let flagCount = Number((run.overall || {}).flag_count || 0);
   if (!flagCount) {
     const seenFlags = new Set();
@@ -1006,12 +1005,11 @@ function updatesHTML(run) {
 function renderPanels() {
   const run = currentRun();
   $("#panel-overview").innerHTML = overviewHTML(run);
-  $("#panel-tasks").innerHTML = tasksHTML(run);
   $("#panel-flags").innerHTML = flagsHTML(run);
   $("#panel-perk").innerHTML = perkHTML(run);
   $("#panel-activity").innerHTML = activityHTML(run);
   $("#panel-updates").innerHTML = updatesHTML(run);
-  const panels = {overview: "panel-overview", tasks: "panel-tasks", flags: "panel-flags", perk: "panel-perk", activity: "panel-activity", updates: "panel-updates"};
+  const panels = {overview: "panel-overview", flags: "panel-flags", perk: "panel-perk", activity: "panel-activity", updates: "panel-updates"};
   Object.keys(panels).forEach((key) => {
     $("#" + panels[key]).hidden = key !== state.tab;
   });
@@ -1054,11 +1052,8 @@ function selectTask(taskId, k) {
   if (!task) return;
   state.taskId = taskId;
   state.focusK = (k === undefined || k === null) ? null : Number(k);
-  state.tab = "tasks";
   render();
   announce("Task " + task.title + (state.focusK == null ? " selected" : " at k" + state.focusK + " selected"));
-  const heading = $("#panel-tasks [data-inspector-title]");
-  if (heading) heading.focus({preventScroll: false});
 }
 
 function selectTab(tab) {
@@ -1257,7 +1252,7 @@ function renderEmpty() {
   if (count) count.textContent = "0 runs";
   const head = document.getElementById("headTop");
   if (head) head.innerHTML = '<div class="eyebrow">hbench</div><h1>No runs yet</h1><p class="sub">Start a run to populate the workbench.</p>';
-  ["overview", "tasks", "perk", "updates"].forEach((key) => {
+  ["overview", "perk", "updates"].forEach((key) => {
     const panel = document.getElementById("panel-" + key);
     if (panel) panel.innerHTML = "";
   });
