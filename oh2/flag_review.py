@@ -36,6 +36,22 @@ class FlagReview:
         }
 
 
+def classify_flags(flags: list[str], seen: set[str], *, first_round: bool = False) -> tuple[list[str], list[str]]:
+    """Split the flags found in one k into normal and unique.
+
+    Classification happens before the caller adds this k to the seen set.
+    A flag is unique only when it never appeared in any earlier k. Duplicate
+    flags inside one k collapse to one entry, and an empty k returns two empty
+    lists. The first round has no earlier k, so every flag is normal there.
+    """
+    current = sorted({str(flag) for flag in flags if flag})
+    if first_round:
+        return current, []
+    normal = [flag for flag in current if flag in seen]
+    unique = [flag for flag in current if flag not in seen]
+    return normal, unique
+
+
 class FlagAcceptor:
     """Accept flags up to the task target.
 

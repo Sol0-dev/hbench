@@ -568,6 +568,32 @@ class CoreFixTests(unittest.TestCase):
             self.assertEqual(runlock.active_other(Path(tmp)).get("run_id"), "run-live")
             self.assertEqual(runlock.active_other(Path(tmp), "run-live"), {})
 
+    def test_flag_classification_works_for_every_k(self) -> None:
+        from oh2.flag_review import classify_flags
+
+        rounds = [
+            ["a", "b", "c"],
+            ["a", "c", "d"],
+            ["c", "d", "e"],
+            ["b", "e", "f"],
+        ]
+        seen: set[str] = set()
+        result = []
+        for index, flags in enumerate(rounds):
+            normal, unique = classify_flags(flags, seen, first_round=index == 0)
+            result.append((normal, unique, sorted(set(flags))))
+            seen.update(flags)
+
+        self.assertEqual(result[0], (["a", "b", "c"], [], ["a", "b", "c"]))
+        self.assertEqual(result[1], (["a", "c"], ["d"], ["a", "c", "d"]))
+        self.assertEqual(result[2], (["c", "d"], ["e"], ["c", "d", "e"]))
+        # b reappears after k0 and is normal; f is new.
+        self.assertEqual(result[3], (["b", "e"], ["f"], ["b", "e", "f"]))
+        # Duplicate flags inside one k collapse to one entry.
+        self.assertEqual(classify_flags(["a", "a", "b"], {"a"}, first_round=False), (["a"], ["b"]))
+        # An empty k adds nothing.
+        self.assertEqual(classify_flags([], {"a"}, first_round=False), ([], []))
+
     def test_dimension_asset_is_proposed_for_weakest(self) -> None:
         from oh2.harness import build_base, propose
 

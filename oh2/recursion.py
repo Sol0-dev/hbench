@@ -22,6 +22,7 @@ from . import history as history_mod
 from . import improvement, standards, workspace_updates
 from .domains import DomainPack, Task
 from .executor import AttemptOutput, AttemptRequest, run_attempt
+from .flag_review import classify_flags
 from .judge import JudgeResult, judge_workspace, review_flags, weakest_dimension
 from .store import finding_flags, now_iso
 
@@ -839,9 +840,7 @@ def refine_round(
         row for row in finding_rows if row["id"] not in unique_finding_ids
     ]
 
-    unique_flags = list(new_flags)
-    cumulative_flags = set(session.known_flags) | set(round_flags)
-    normal_flags = sorted(cumulative_flags - set(unique_flags))
+    normal_flags, unique_flags = classify_flags(round_flags, session.known_flags)
     for rec, judged_probe, _h, _d in all_results:
         rec.new_ids = sorted(set(judged_probe.finding_ids) - seen_ids)
     seen_ids.update(
