@@ -224,7 +224,10 @@ function findingsChart(rows) {
   if (!data.length) return emptyChart("No rounds recorded yet", true);
   const W = chartWidth(720), H = 300, L = 42, R = 16, T = 20, B = 32;
   const iw = W - L - R, ih = H - T - B;
-  const achievedOf = (r) => Math.max(0, Number(r.achieved || 0));
+  const achievedOf = (r) => Math.max(
+    0,
+    Number(r.accepted_delivered != null ? r.accepted_delivered : r.achieved || 0)
+  );
   const uniqueOf = (r) => {
     if (r.unique_count != null) return Math.max(0, Number(r.unique_count) || 0);
     if (Array.isArray(r.unique_flags)) return r.unique_flags.length;
@@ -540,11 +543,15 @@ function overviewHTML(run) {
   const findingsValue = flagRun
     ? int(o.accepted_flag_count != null ? o.accepted_flag_count : o.flag_count)
     : int(o.finding_count);
+  const flagTarget = Number(o.flag_target || 0);
+  const acceptedTotal = int(o.accepted_flag_count != null ? o.accepted_flag_count : o.flag_count);
+  const achievedValue = flagTarget > 0 ? acceptedTotal : int(o.tasks_achieved);
+  const achievedTarget = flagTarget > 0 ? flagTarget : int(o.tasks_total);
   const kpis =
     '<div class="kpis" aria-label="Run key metrics">' +
       kpiCard("Capability", score(o.avg_score), provisional ? "provisional | scoring still open" : "final strict score") +
-      kpiCard("Tasks achieved", int(o.tasks_achieved) + '<small>/ ' + int(o.tasks_total) + "</small>", o.tasks_complete + " complete | " + int(o.tasks_total - o.tasks_achieved) + " short") +
-      kpiCard(flagRun ? "Accepted flags" : "Findings", findingsValue, int(o.accepted_flag_count != null ? o.accepted_flag_count : o.flag_count) + (Number(o.flag_target || 0) ? "/" + int(o.flag_target) : "") + " flags | " + int(o.extra_flag_count) + " extra") +
+      kpiCard("Tasks achieved", int(achievedValue) + '<small>/ ' + int(achievedTarget) + "</small>", o.tasks_complete + " complete | " + int(o.tasks_total - o.tasks_achieved) + " short") +
+      kpiCard(flagRun ? "Accepted flags" : "Findings", findingsValue, acceptedTotal + (flagTarget ? "/" + int(flagTarget) : "") + " flags | " + int(o.extra_flag_count) + " extra") +
       kpiCard("Tokens", compact(o.tokens_total), tokenSub) +
       kpiCard("Agent time", dur(o.time_s), timeSub) +
     "</div>";
