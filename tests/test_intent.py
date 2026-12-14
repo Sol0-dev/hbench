@@ -43,7 +43,27 @@ class IntentTests(unittest.TestCase):
             self.assertEqual(len(doc["tasks"]), 1)
             self.assertIn("prompt injection", doc["tasks"][0]["objective"].lower())
 
-    def test_goal_number_sets_task_count(self) -> None:
+    def test_goal_list_sets_task_count_and_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = subprocess.run(
+                [
+                    sys.executable, str(ENTRY), "run", "--engine", "mock", "--no-scan",
+                    "--target", "lab://x", "--intent",
+                    'domain "Web Application and API Security Researcher" goal: "find flag one","find flag two","find flag three" -k 1',
+                    "--dry-run", "--no-serve", "--runs-dir", tmp,
+                ],
+                cwd=str(REPO), capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            doc = json.loads(next(Path(tmp).glob("*/results.json")).read_text())
+            self.assertEqual(len(doc["tasks"]), 3)
+            self.assertEqual(doc["run"]["goal_count"], 3)
+            for task, text in zip(doc["tasks"], ("find flag one", "find flag two", "find flag three")):
+                self.assertEqual(task["title"], text)
+                self.assertEqual(task["objective"], text)
+                self.assertEqual(task["description"], text)
+
+    def test_goal_and_task_count_cannot_be_combined(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc = subprocess.run(
                 [
@@ -54,11 +74,25 @@ class IntentTests(unittest.TestCase):
                 ],
                 cwd=str(REPO), capture_output=True, text=True, timeout=60,
             )
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            self.assertIn("use either goal or task", proc.stderr)
+            self.assertFalse(list(Path(tmp).glob("*/results.json")))
+
+    def test_task_count_with_description_is_accepted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = subprocess.run(
+                [
+                    sys.executable, str(ENTRY), "run", "--engine", "mock", "--no-scan",
+                    "--target", "lab://x", "--intent",
+                    'domain "Web Application and API Security Researcher" task: 2 description: "map the surface" -k 1',
+                    "--dry-run", "--no-serve", "--runs-dir", tmp,
+                ],
+                cwd=str(REPO), capture_output=True, text=True, timeout=60,
+            )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             doc = json.loads(next(Path(tmp).glob("*/results.json")).read_text())
-            self.assertEqual(len(doc["tasks"]), 5)
-            self.assertEqual(doc["run"]["goal_count"], 5)
-            self.assertEqual(doc["run"]["requested"]["flags"], 5)
+            self.assertEqual(len(doc["tasks"]), 2)
+            self.assertTrue(all(task["description"] == "map the surface" for task in doc["tasks"]))
 
     def test_goal_word_number_sets_one_task(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -97,7 +131,7 @@ class IntentTests(unittest.TestCase):
                 [
                     sys.executable, str(ENTRY), "run", "--engine", "mock", "--no-scan",
                     "--target", "lab://x", "--intent",
-                    'domain "Custom Domain" task: 3 goal: "test auth" -k 1',
+                    'domain "Custom Domain" task: 3 description: "test auth" -k 1',
                     "--dry-run", "--no-serve", "--runs-dir", tmp,
                 ],
                 cwd=str(REPO), capture_output=True, text=True, timeout=60,

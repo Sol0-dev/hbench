@@ -476,6 +476,13 @@ def _run_from_args(args, intent: str) -> int:
         selection = "one"
     explicit_goals = bool(args.goal or args.goals or parsed.get("goals"))
     explicit_description = bool(str(parsed.get("description") or "").strip())
+    task_count_given = bool(parsed.get("max_tasks") or args.max_tasks or args.task)
+    if explicit_goals and task_count_given:
+        print(
+            "error: use either goal or task in one prompt, not both",
+            file=sys.stderr,
+        )
+        return 2
     if explicit_description and explicit_goals:
         print(
             "error: use either description or goals in one prompt, not both",
@@ -1353,7 +1360,6 @@ def cmd_demo(args) -> int:
     args.target = args.target or "lab://demo"
     args.k = args.k if args.k is not None else 3
     args.goals = args.goals or ["recon", "authz", "injection"]
-    args.max_tasks = args.max_tasks or 3
     args.probes = args.probes or 2
     if not hasattr(args, "standard"):
         args.standard = None
