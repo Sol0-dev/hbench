@@ -177,6 +177,9 @@ lessons, and proposals preserve open-ended research instead of one fixed path.
 The dashboard binds to `0.0.0.0:8787`. The CLI prints tokenized URLs. Data
 requests without the token return 403.
 
+Restart the database and dashboard with `scripts/hbench-restart.sh`. Add
+`--no-db` to skip the database restart.
+
 Tabs: Overview, Tasks, Flags, Per-k, Activity, and Updates. The dashboard
 refreshes every second. Updates is read only.
 
