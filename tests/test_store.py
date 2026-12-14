@@ -98,6 +98,8 @@ class AggregateTests(unittest.TestCase):
                         "time_s": 5,
                         "findings": [],
                         "flags": ["FLAG{one}", "FLAG{two}", "FLAG{three}"],
+                        "normal_flags": ["FLAG{one}", "FLAG{two}"],
+                        "unique_flags": ["FLAG{three}"],
                     }
                 ],
                 "attempts": [],
@@ -109,6 +111,9 @@ class AggregateTests(unittest.TestCase):
         self.assertEqual(row["accepted_count"], 1)
         self.assertEqual(row["extra_count"], 2)
         self.assertEqual(row["accepted_delivered"], 1)
+        self.assertEqual(row["unique_count"], 1)
+        self.assertEqual(row["normal_count"], 2)
+        self.assertEqual(row["unique_flags"], ["FLAG{three}"])
 
     def test_accepted_flags_determine_achieved_without_going_over_total(self) -> None:
         base = {
@@ -171,6 +176,8 @@ class AggregateTests(unittest.TestCase):
                         "time_s": 5,
                         "findings": [],
                         "flags": ["FLAG{one}", "FLAG{two}", "FLAG{three}"],
+                        "normal_flags": ["FLAG{one}", "FLAG{two}"],
+                        "unique_flags": ["FLAG{three}"],
                         "flag_target": 2,
                     }
                 ],

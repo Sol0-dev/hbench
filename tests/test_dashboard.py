@@ -46,6 +46,8 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("findingsChart", html)
             self.assertIn("acceptedFlagCount", html)
             self.assertIn("candidate_probe_scores", html)
+            self.assertIn("tasks achieved", html)
+            self.assertIn("unique flags", html)
             self.assertIn("flags accepted", html)
             self.assertIn("Accepted flags", html)
             self.assertIn("probeChart", html)

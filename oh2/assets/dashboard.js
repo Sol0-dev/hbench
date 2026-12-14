@@ -224,20 +224,20 @@ function findingsChart(rows) {
   if (!data.length) return emptyChart("No rounds recorded yet", true);
   const W = chartWidth(720), H = 300, L = 42, R = 16, T = 20, B = 32;
   const iw = W - L - R, ih = H - T - B;
-  const totalOf = (r) => Math.max(0, Number(r.task_total || r.total || 0));
-  const foundOf = (r) => {
-    const total = totalOf(r);
-    const found = acceptedFlagCount(r);
-    return total > 0 ? Math.min(found, total) : found;
+  const achievedOf = (r) => Math.max(0, Number(r.achieved || 0));
+  const uniqueOf = (r) => {
+    if (r.unique_count != null) return Math.max(0, Number(r.unique_count) || 0);
+    if (Array.isArray(r.unique_flags)) return r.unique_flags.length;
+    return Math.max(0, Number(r.unique_new != null ? r.unique_new : r.new || 0));
   };
-  const top = Math.max(1, Math.max.apply(null, data.map((r) => Math.max(totalOf(r), foundOf(r)))));
+  const top = Math.max(1, Math.max.apply(null, data.map((r) => Math.max(achievedOf(r), uniqueOf(r)))));
   const yMax = top <= 4 ? 4 : Math.ceil(top / 2) * 2;
   const y = (v) => T + ih - (Math.max(0, Number(v) || 0) / yMax) * ih;
   const slot = iw / data.length;
   const barW = Math.max(14, Math.min(48, slot * 0.5));
   const baseY = y(0);
-  let out = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Tasks prompted and flags found per k">' +
-    "<title>Tasks prompted and flags found per k</title><desc>Each round has one bar. The gray height is the number of tasks prompted for that k. The colored height is the flags found, limited to the prompted task total.</desc>";
+  let out = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Tasks achieved and unique flags per k">' +
+    "<title>Tasks achieved and unique flags per k</title><desc>Each round has one bar. The gray height is the number of tasks or goals achieved in that k. The blue height is the unique flags found in that k, meaning flags not seen in any earlier k.</desc>";
   [0, yMax / 2, yMax].forEach((tick) => {
     const yy = y(tick).toFixed(1);
     out += '<line class="gridline" x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '"/>';
@@ -247,18 +247,18 @@ function findingsChart(rows) {
   data.forEach((r, i) => {
     const cx = L + slot * (i + 0.5);
     const x0 = cx - barW / 2;
-    const total = totalOf(r), found = foundOf(r);
-    if (total > 0) {
-      out += '<rect class="bar-total" x="' + x0.toFixed(1) + '" y="' + y(total).toFixed(1) + '" width="' + barW.toFixed(1) +
-        '" height="' + Math.max(0, baseY - y(total)).toFixed(1) + '" rx="3.5">' +
-        "<title>k" + r.k + " tasks prompted: " + total + "</title></rect>";
+    const achieved = achievedOf(r), unique = uniqueOf(r);
+    if (achieved > 0) {
+      out += '<rect class="bar-total" x="' + x0.toFixed(1) + '" y="' + y(achieved).toFixed(1) + '" width="' + barW.toFixed(1) +
+        '" height="' + Math.max(0, baseY - y(achieved)).toFixed(1) + '" rx="3.5">' +
+        "<title>k" + r.k + " tasks achieved: " + achieved + "</title></rect>";
     }
-    if (found > 0) {
-      out += '<path class="bar-new" d="' + topBarPath(x0, y(found), barW, baseY - y(found), 3.5) + '">' +
-        "<title>k" + r.k + " flags found: " + found + " of " + total + " prompted</title></path>";
+    if (unique > 0) {
+      out += '<path class="bar-new" d="' + topBarPath(x0, y(unique), barW, baseY - y(unique), 3.5) + '">' +
+        "<title>k" + r.k + " unique flags: " + unique + "</title></path>";
     }
-    out += '<text class="val" x="' + cx.toFixed(1) + '" y="' + (Math.min(y(total || found), y(found || total)) - 7).toFixed(1) +
-      '" text-anchor="middle">' + found + "/" + total + "</text>";
+    out += '<text class="val" x="' + cx.toFixed(1) + '" y="' + (Math.min(y(achieved || unique), y(unique || achieved)) - 7).toFixed(1) +
+      '" text-anchor="middle">' + unique + "/" + achieved + "</text>";
     out += '<text x="' + cx.toFixed(1) + '" y="' + (H - 10) + '" text-anchor="middle">k' + esc(r.k) + "</text>";
   });
   return out + "</svg>";
@@ -570,7 +570,6 @@ function overviewHTML(run) {
       ).join("")
     : '<div class="empty small">No mapped OWASP categories yet.</div>';
 
-  const flagBars = perK.some((r) => Number(r.flag_target || 0) > 0);
   const facts =
     '<dl class="facts">' +
       "<dt>Standard</dt><dd>" + esc(run.standard_name || "-") + "</dd>" +
@@ -590,13 +589,9 @@ function overviewHTML(run) {
         '<div class="chart">' + trendChart(perK) + "</div>" +
         (perK.length ? '<div class="legend"><span><i></i>adopted score</span><span><i class="gray"></i>probe</span><span><i class="hollow"></i>confirmation</span><span><i class="dash"></i>pending</span></div>' : "") +
       "</div>" +
-      '<div class="card"><div class="card-head"><h2>Findings per k <span class="sub">' +
-        (flagBars ? "gray tasks prompted, color flags found" : "normal and unique findings") +
-        '</span></h2></div>' +
+      '<div class="card"><div class="card-head"><h2>Findings per k <span class="sub">gray tasks achieved, blue unique flags</span></h2></div>' +
         '<div class="chart">' + findingsChart(perK) + "</div>" +
-        (perK.length ? '<div class="legend chart-bars">' +
-          (flagBars ? '<span><i class="total"></i>tasks prompted</span><span><i></i>flags found</span>' : '<span><i class="tint"></i>normal</span><span><i></i>unique</span>') +
-          "</div>" : "") +
+        (perK.length ? '<div class="legend chart-bars"><span><i class="total"></i>tasks achieved</span><span><i></i>unique flags</span></div>' : "") +
       "</div>" +
     "</div>" +
     '<div class="triple">' +
