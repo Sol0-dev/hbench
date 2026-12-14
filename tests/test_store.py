@@ -105,9 +105,9 @@ class AggregateTests(unittest.TestCase):
         ]
         overall = aggregate(tasks)
         row = overall["per_k"][0]
-        self.assertEqual(row["flag_target"], 2)
+        self.assertEqual(row["flag_target"], 1)
         self.assertEqual(row["accepted_count"], 3)
-        self.assertEqual(row["accepted_delivered"], 2)
+        self.assertEqual(row["accepted_delivered"], 1)
 
     def test_accepted_flags_determine_achieved_without_going_over_total(self) -> None:
         base = {
@@ -189,9 +189,9 @@ class AggregateTests(unittest.TestCase):
         ]
         overall = aggregate(tasks, requested_flags=2)
         row = overall["per_k"][0]
-        self.assertEqual(row["flag_target"], 2)
+        self.assertEqual(row["flag_target"], 1)
         self.assertEqual(row["accepted_count"], 3)
-        self.assertEqual(row["accepted_delivered"], 2)
+        self.assertEqual(row["accepted_delivered"], 1)
         self.assertEqual(overall["flag_target"], 2)
         self.assertEqual(overall["accepted_flag_count"], 2)
         self.assertEqual(overall["over_flag_count"], 1)

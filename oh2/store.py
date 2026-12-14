@@ -968,9 +968,10 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
                 if isinstance(item, (int, float)) or str(item).isdigit()
             }
         )
-        row_flag_target = sum(int(r.get("flag_target") or 0) for r in rows)
-        if not row_flag_target:
-            row_flag_target = sum(int(task.get("flag_target") or 0) for task in tasks) or requested_flags
+        # The prompted task count is the per-k limit for flags and bars.
+        row_flag_target = len(tasks) or sum(
+            int(r.get("flag_target") or 0) for r in rows
+        ) or requested_flags
         accepted_count = len(k_flags)
         accepted_delivered = (
             min(accepted_count, row_flag_target) if row_flag_target > 0 else accepted_count
@@ -982,6 +983,7 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
                 "achieved": row_completed,
                 "completed": row_completed,
                 "total": len(rows),
+                "task_total": len(tasks),
                 "time_s": round(sum(float(r.get("time_s", 0.0)) for r in rows), 1),
                 "tokens": row_tokens,
                 "tokens_per_task": tokens_per_task,

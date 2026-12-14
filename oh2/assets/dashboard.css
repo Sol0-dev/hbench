@@ -166,6 +166,7 @@ main{width:100%;max-width:1540px;margin:0 auto;padding:15px 26px 34px;min-width:
 .chart .confirm{fill:#fff;stroke:var(--accent);stroke-width:1.8}
 .chart .range{stroke:var(--accent-line);stroke-width:3;stroke-linecap:round}
 .chart .bar-new{fill:var(--accent)}
+.chart .bar-total{fill:#dfe4ec}
 .chart .bar-refined{fill:var(--accent);opacity:.28}
 .compact-chart text{font-size:9px}
 .compact-chart .val{font-size:8.5px}
@@ -182,6 +183,7 @@ main{width:100%;max-width:1540px;margin:0 auto;padding:15px 26px 34px;min-width:
 .legend i.gray{background:#95a1b3}
 .legend i.hollow{background:#fff;border:2px solid var(--accent);width:8px;height:8px;flex-basis:8px}
 .legend i.tint{background:var(--accent);opacity:.28;border-radius:3px}
+.legend i.total{background:#dfe4ec;border-radius:3px}
 .legend i.dash{width:16px;height:0;flex-basis:16px;border-top:2px solid var(--accent-line);border-radius:0;background:none}
 .legend.chart-bars i{border-radius:3px}
 
