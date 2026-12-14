@@ -233,14 +233,14 @@ function findingsChart(rows) {
     if (Array.isArray(r.unique_flags)) return r.unique_flags.length;
     return Math.max(0, Number(r.unique_new != null ? r.unique_new : r.new || 0));
   };
-  const top = Math.max(1, Math.max.apply(null, data.map((r) => Math.max(achievedOf(r), uniqueOf(r)))));
+  const top = Math.max(1, Math.max.apply(null, data.map((r) => achievedOf(r) + uniqueOf(r))));
   const yMax = top <= 4 ? 4 : Math.ceil(top / 2) * 2;
   const y = (v) => T + ih - (Math.max(0, Number(v) || 0) / yMax) * ih;
   const slot = iw / data.length;
   const barW = Math.max(14, Math.min(48, slot * 0.5));
   const baseY = y(0);
   let out = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Tasks achieved and unique flags per k">' +
-    "<title>Tasks achieved and unique flags per k</title><desc>Each round has one bar. The gray height is the number of tasks or goals achieved in that k. The blue height is the unique flags found in that k, meaning flags not seen in any earlier k.</desc>";
+    "<title>Tasks achieved and unique flags per k</title><desc>Each round has one bar with two fills. The gray part is the number of tasks or goals achieved in that k and the blue part above it is the unique flags found in that k, meaning flags not seen in any earlier k.</desc>";
   [0, yMax / 2, yMax].forEach((tick) => {
     const yy = y(tick).toFixed(1);
     out += '<line class="gridline" x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '"/>';
@@ -257,10 +257,11 @@ function findingsChart(rows) {
         "<title>k" + r.k + " tasks achieved: " + achieved + "</title></rect>";
     }
     if (unique > 0) {
-      out += '<path class="bar-new" d="' + topBarPath(x0, y(unique), barW, baseY - y(unique), 3.5) + '">' +
+      const yTop = y(achieved + unique), yBottom = y(achieved);
+      out += '<path class="bar-new" d="' + topBarPath(x0, yTop, barW, Math.max(0, yBottom - yTop), 3.5) + '">' +
         "<title>k" + r.k + " unique flags: " + unique + "</title></path>";
     }
-    out += '<text class="val" x="' + cx.toFixed(1) + '" y="' + (Math.min(y(achieved || unique), y(unique || achieved)) - 7).toFixed(1) +
+    out += '<text class="val" x="' + cx.toFixed(1) + '" y="' + (y(achieved + unique) - 7).toFixed(1) +
       '" text-anchor="middle">' + unique + "/" + achieved + "</text>";
     out += '<text x="' + cx.toFixed(1) + '" y="' + (H - 10) + '" text-anchor="middle">k' + esc(r.k) + "</text>";
   });
