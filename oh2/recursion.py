@@ -493,6 +493,8 @@ def start_task(
             "best_score": judged.score,
             "achieved": stage_achieved,
             "probe_scores": [judged.score],
+            "candidate_probe_scores": [judged.score],
+            "confirm_delta": None,
             "adopted_candidate": "base",
             "improved": 0,
             "new": 0,
@@ -879,6 +881,12 @@ def refine_round(
             "best_score": run.best_score,
             "achieved": stage_achieved,
             "probe_scores": [r[0].score for r in all_results],
+            "candidate_probe_scores": [r[0].score for r in results],
+            "confirm_delta": (
+                round(max(0.0, confirm_rec.score - winner_rec.score), 1)
+                if confirm_rec is not None
+                else None
+            ),
             "confirm_score": confirm_rec.score if confirm_rec is not None else None,
             "confirmed": bool(confirmed),
             "adopted_candidate": winner_rec.candidate if adopted_ok else "kept-best",

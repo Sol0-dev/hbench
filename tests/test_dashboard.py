@@ -45,6 +45,7 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("trendChart", html)
             self.assertIn("findingsChart", html)
             self.assertIn("acceptedFlagCount", html)
+            self.assertIn("candidate_probe_scores", html)
             self.assertIn("flags accepted", html)
             self.assertIn("Accepted flags", html)
             self.assertIn("probeChart", html)

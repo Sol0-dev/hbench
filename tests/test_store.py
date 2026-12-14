@@ -200,6 +200,54 @@ class AggregateTests(unittest.TestCase):
         self.assertEqual(tasks[0]["accepted_flag_count"], 2)
         self.assertEqual(tasks[0]["scorecard"]["goal"], 100.0)
 
+    def test_per_k_candidate_probes_and_confirm_delta(self) -> None:
+        tasks = [
+            {
+                "task_id": "a",
+                "status": "complete",
+                "best_score": 80,
+                "achieved": True,
+                "cumulative_s": 5,
+                "per_k": [
+                    {
+                        "k": 1,
+                        "score": 80,
+                        "achieved": True,
+                        "time_s": 5,
+                        "probe_scores": [70, 80, 81],
+                        "candidate_probe_scores": [70, 80],
+                        "confirm_delta": 1.0,
+                        "confirm_score": 81,
+                    }
+                ],
+                "attempts": [],
+            },
+            {
+                "task_id": "b",
+                "status": "complete",
+                "best_score": 75,
+                "achieved": True,
+                "cumulative_s": 5,
+                "per_k": [
+                    {
+                        "k": 1,
+                        "score": 75,
+                        "achieved": True,
+                        "time_s": 5,
+                        "probe_scores": [60, 75, 75],
+                        "candidate_probe_scores": [60, 75],
+                        "confirm_delta": 0.0,
+                        "confirm_score": 75,
+                    }
+                ],
+                "attempts": [],
+            },
+        ]
+        row = aggregate(tasks)["per_k"][0]
+        self.assertEqual(row["candidate_probe_scores"], [70.0, 80.0, 60.0, 75.0])
+        self.assertEqual(row["confirm_delta"], 0.5)
+        self.assertEqual(row["probe_scores"], [70.0, 80.0, 81.0, 60.0, 75.0, 75.0])
+
     def test_goal_hint_is_read_from_quoted_intent(self) -> None:
         self.assertEqual(
             intent_goal('domain "Web" target http://x 5 task goals "find 5 flags" -k 0'),

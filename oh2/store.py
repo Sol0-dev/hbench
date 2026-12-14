@@ -752,6 +752,20 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
             if r.get("confirm_score") is not None
             and (isinstance(r.get("confirm_score"), (int, float)) or str(r.get("confirm_score")).replace(".", "", 1).isdigit())
         ]
+        candidate_probe_scores = [
+            float(value)
+            for r in rows
+            for value in (r.get("candidate_probe_scores") or [])
+            if isinstance(value, (int, float)) or str(value).replace(".", "", 1).isdigit()
+        ]
+        if not candidate_probe_scores:
+            candidate_probe_scores = list(probe_scores)
+        confirm_deltas = [
+            float(r.get("confirm_delta"))
+            for r in rows
+            if r.get("confirm_delta") is not None
+            and (isinstance(r.get("confirm_delta"), (int, float)) or str(r.get("confirm_delta")).replace(".", "", 1).isdigit())
+        ]
         new_flags = sorted(
             {
                 str(item)
@@ -1006,6 +1020,8 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
                 "score_per_1k_tokens": round(row_score / (row_tokens / 1000), 2) if row_tokens else 0,
                 "improved": sum(int(r.get("improved", 0)) for r in rows),
                 "probe_scores": probe_scores,
+                "candidate_probe_scores": candidate_probe_scores,
+                "confirm_delta": round(sum(confirm_deltas) / len(confirm_deltas), 1) if confirm_deltas else None,
                 "confirm_score": round(sum(confirm_scores) / len(confirm_scores), 1) if confirm_scores else None,
                 "confirmed": all(bool(r.get("confirmed")) for r in rows) if rows else False,
                 "new": (

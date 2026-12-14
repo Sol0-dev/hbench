@@ -89,8 +89,9 @@ function harnessText(row) {
   return text;
 }
 function probeText(row) {
-  const probes = row.probe_scores || [];
-  return probes.length ? probes.map(score).join(" / ") : "-";
+  const probes = row.candidate_probe_scores || row.probe_scores || [];
+  const text = probes.length ? probes.map(score).join(" / ") : "-";
+  return row.confirm_delta != null ? text + " +" + score(row.confirm_delta) : text;
 }
 function probeSummary(row) {
   const probes = (row.probe_scores || []).map(Number).filter((v) => isFinite(v));
