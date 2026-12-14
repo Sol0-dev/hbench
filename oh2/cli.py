@@ -475,6 +475,13 @@ def _run_from_args(args, intent: str) -> int:
     if selection == "specific":
         selection = "one"
     explicit_goals = bool(args.goal or args.goals or parsed.get("goals"))
+    explicit_description = bool(str(parsed.get("description") or "").strip())
+    if explicit_description and explicit_goals:
+        print(
+            "error: use either description or goals in one prompt, not both",
+            file=sys.stderr,
+        )
+        return 2
     if selection == "all" and explicit_goals:
         print("note: all tasks selected, goals are ignored")
     tasks = _resolve_tasks(args, parsed, domain, profile)

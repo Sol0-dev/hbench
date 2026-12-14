@@ -296,6 +296,30 @@ class CliTests(unittest.TestCase):
             self.assertTrue(all(task.get("description") for task in tasks))
             self.assertEqual(len({task["task_id"] for task in tasks}), 5)
 
+    def test_description_and_goals_cannot_be_combined(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = self.run_cli(
+                "run", "--engine", "mock", "--no-scan", "--no-serve", "--dry-run",
+                "--domain", "Web Application and API Security Researcher",
+                "--target", "lab://flags",
+                "--intent", 'description: "map the surface" goals "test authz"',
+                "--runs-dir", tmp,
+            )
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            self.assertIn("use either description or goals", proc.stderr)
+            self.assertFalse(list(Path(tmp).glob("*/results.json")))
+
+    def test_description_alone_is_accepted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = self.run_cli(
+                "run", "--engine", "mock", "--no-scan", "--no-serve", "--dry-run",
+                "--domain", "Web Application and API Security Researcher",
+                "--target", "lab://flags",
+                "--intent", 'description: "map the surface"',
+                "--runs-dir", tmp,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
     def test_all_selection_uses_description_tasks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc = self.run_cli(
