@@ -617,7 +617,7 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
         if int(finding.get("quality", 0) or 0) >= 70 and finding.get("verified")
     ]
     found_flags = list(flags)
-    flag_target_total = sum(int(t.get("flag_target") or 0) for t in tasks) or requested_flags
+    flag_target_total = requested_flags or sum(int(t.get("flag_target") or 0) for t in tasks)
     if requested_flags and requested_flags > 0:
         # The prompted task count is the flag cap. Extra flags stay visible as
         # rejected extras, but only the first N are accepted.
@@ -809,6 +809,17 @@ def aggregate(tasks: list[dict], requested_flags: int = 0) -> dict:
                 if item
             }
         )
+        # Never accept more flags than the user prompted. Overflow stays
+        # visible as rejected extras instead of inflating the accepted count.
+        accepted_limit = len(tasks) or requested_flags
+        if accepted_limit and len(k_flags) > accepted_limit:
+            keep = set(k_flags[:accepted_limit])
+            k_extra = sorted(set(k_extra) | (set(k_flags) - keep))
+            k_flags = k_flags[:accepted_limit]
+            new_flags = [item for item in new_flags if item in keep]
+            repeat_flags = [item for item in repeat_flags if item in keep]
+            normal_flags_union = [item for item in normal_flags_union if item in keep]
+            unique_flags_union = [item for item in unique_flags_union if item in keep]
         has_flag_novelty = any(isinstance(r.get("unique_flags"), list) for r in rows)
         normal_findings_map: dict[str, str] = {}
         unique_findings_map: dict[str, str] = {}
